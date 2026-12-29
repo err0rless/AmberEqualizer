@@ -1,0 +1,34 @@
+//! Cleans up a microphone signal so that only the user's voice is left.
+//!
+//! * [`VoiceProcessor`] removes noise from a live signal. With the speaker lock
+//!   it also holds back voices that are not the user's.
+//! * [`VoiceConfig`] describes what the processor should do.
+//! * [`Enroller`] listens to the user once and creates the [`VoicePrint`] that
+//!   the speaker lock needs.
+//!
+//! All audio is mono at [`SAMPLE_RATE`].
+
+mod config;
+mod enroll;
+mod processor;
+
+pub use config::{VoiceConfig, VoicePrint};
+pub use enroll::{EnrollError, Enroller, SignalProblem};
+pub use processor::{LockState, VoiceProcessor, VoiceState};
+
+pub const SAMPLE_RATE: u32 = 48_000;
+
+/// Audio is processed in frames of this many samples, 10 ms.
+pub const FRAME: usize = 480;
+
+/// The processor could not be started.
+#[derive(Debug)]
+pub struct Error(String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
