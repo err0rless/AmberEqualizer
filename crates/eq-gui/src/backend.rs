@@ -33,7 +33,10 @@ pub use system::SystemBackend;
 #[cfg(windows)]
 mod system {
     use super::*;
-    use eq_audio::{Engine, apo::Apo};
+    use eq_audio::{
+        Engine,
+        apo::{Apo, Setup},
+    };
 
     pub struct SystemBackend {
         engine: Engine,
@@ -76,7 +79,10 @@ mod system {
 
         fn apply_apo(&mut self, profile: Option<&Profile>) -> io::Result<()> {
             match &mut self.apo {
-                Some(apo) => apo.apply(profile),
+                Some(apo) => apo.apply(&Setup {
+                    profile,
+                    microphone: None,
+                }),
                 None => Err(io::ErrorKind::NotFound.into()),
             }
         }

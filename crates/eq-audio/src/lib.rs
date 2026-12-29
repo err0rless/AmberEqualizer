@@ -9,20 +9,34 @@
 pub mod apo;
 #[cfg(windows)]
 mod engine;
+mod mic;
+#[cfg(any(windows, test))]
+mod rates;
 #[cfg(windows)]
 mod wasapi;
 
 #[cfg(windows)]
 pub use engine::Engine;
+#[cfg(windows)]
+pub use mic::{MicEngine, record};
+pub use mic::{MicStatus, VoiceFilter};
 
-/// An active playback device.
+/// An active playback or recording device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
+    /// Windows endpoint id, `{0.0.0.00000000}.{guid}`.
     pub id: String,
     pub name: String,
     pub is_default: bool,
     /// Equalizer APO is installed on this device.
     pub has_apo: bool,
+}
+
+impl Device {
+    /// The unique part of the id, including the braces.
+    pub fn guid(&self) -> &str {
+        self.id.rsplit_once('.').map_or(&self.id, |(_, guid)| guid)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

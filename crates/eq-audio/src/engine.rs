@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eq_core::{DriftController, Processor, Profile, Resampler};
 
-use crate::wasapi::{Com, Enumerator, Loopback, Playback, ProAudio};
+use crate::wasapi::{Com, Enumerator, Playback, ProAudio, Recorder};
 use crate::{Device, Mode, State, Status};
 
 const DEVICE_POLL: Duration = Duration::from_secs(1);
@@ -47,6 +47,7 @@ struct Routing {
     mode: Mode,
     /// `None` until the first device scan has finished.
     devices: Option<Vec<Device>>,
+    microphones: Vec<Device>,
 }
 
 #[derive(Default)]
@@ -63,15 +64,15 @@ struct Tap {
 
 /// Highest value since the last reset.
 #[derive(Default)]
-struct Meter(AtomicU32);
+pub(crate) struct Meter(AtomicU32);
 
 impl Meter {
-    fn record(&self, value: f32) {
+    pub(crate) fn record(&self, value: f32) {
         // Bit patterns of non negative floats order like the floats.
         self.0.fetch_max(value.max(0.0).to_bits(), Relaxed);
     }
 
-    fn take(&self) -> f32 {
+    pub(crate) fn take(&self) -> f32 {
         f32::from_bits(self.0.swap(0, Relaxed))
     }
 }
@@ -122,6 +123,11 @@ impl Engine {
             .devices
             .clone()
             .unwrap_or_default()
+    }
+
+    /// Like [`devices`](Self::devices) for microphones.
+    pub fn microphones(&self) -> Vec<Device> {
+        lock(&self.shared.routing).microphones.clone()
     }
 
     pub fn status(&self) -> Status {
@@ -199,9 +205,13 @@ fn watch_devices(shared: &Shared) {
         if enumerator.is_none() {
             enumerator = Enumerator::new(&com).ok();
         }
-        match enumerator.as_ref().map(Enumerator::outputs) {
-            Some(Ok(devices)) => {
+        let scan = enumerator
+            .as_ref()
+            .map(|e| Ok::<_, windows::core::Error>((e.outputs()?, e.microphones()?)));
+        match scan {
+            Some(Ok((devices, microphones))) => {
                 let mut routing = lock(&shared.routing);
+                routing.microphones = microphones;
                 if routing.devices.as_ref() != Some(&devices) {
                     routing.devices = Some(devices);
                     shared.routing_epoch.fetch_add(1, Relaxed);
@@ -307,7 +317,7 @@ fn run_audio(shared: &Shared) {
 }
 
 fn monitor(com: &Com, mut watch: RouteWatch, source: &str) -> windows::core::Result<()> {
-    let loopback = Loopback::open(&Enumerator::new(com)?, source)?;
+    let loopback = Recorder::loopback(&Enumerator::new(com)?, source)?;
     let shared = watch.shared;
     shared.set_state(State::Monitoring);
     let mut audio = Vec::new();
@@ -328,7 +338,7 @@ fn relay(
 ) -> windows::core::Result<()> {
     let shared = watch.shared;
     let enumerator = Enumerator::new(com)?;
-    let loopback = Loopback::open(&enumerator, source)?;
+    let loopback = Recorder::loopback(&enumerator, source)?;
     let sample_rate = loopback.sample_rate();
     let playback = Playback::open(&enumerator, output, sample_rate)?;
 
@@ -467,7 +477,14 @@ mod tests {
         let relay = |output: Option<&str>| Mode::Relay {
             output: output.map(Into::into),
         };
-        let route = |mode, devices| Routing { mode, devices }.route();
+        let route = |mode, devices| {
+            Routing {
+                mode,
+                devices,
+                ..Default::default()
+            }
+            .route()
+        };
         let both = || Some(vec![device("a", true), device("b", false)]);
 
         assert!(route(relay(None), None) == Route::Idle(State::Starting));
@@ -527,8 +544,8 @@ mod tests {
             bands: vec![Band::peak(1000.0, gain, 1.0)],
         };
         let tone = Playback::open(&enumerator, &source.id, 48_000).unwrap();
-        let before = Loopback::open(&enumerator, &source.id).unwrap();
-        let after = Loopback::open(&enumerator, &output.id).unwrap();
+        let before = Recorder::loopback(&enumerator, &source.id).unwrap();
+        let after = Recorder::loopback(&enumerator, &output.id).unwrap();
         let engine = Engine::start().unwrap();
         // Set the attenuation first so nothing is played at full level.
         engine.set_profile(&profile(0.0), true);

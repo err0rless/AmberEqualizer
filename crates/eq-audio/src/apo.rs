@@ -15,6 +15,22 @@ const BACKUP_FILE: &str = "config.txt.rust-eq.bak";
 const INCLUDE: &str = "Include: rust-eq.txt";
 const HEADER: &str = "# rust-eq가 자동으로 관리하는 파일입니다. 직접 수정하지 마십시오.\n";
 
+/// What Equalizer APO should do.
+#[derive(Clone, Copy, Default)]
+pub struct Setup<'a> {
+    /// Applied to all outputs.
+    pub profile: Option<&'a Profile>,
+    pub microphone: Option<Microphone<'a>>,
+}
+
+/// Routes a microphone through the bridge plugin.
+#[derive(Clone, Copy)]
+pub struct Microphone<'a> {
+    /// [`Device::guid`](crate::Device::guid)
+    pub guid: &'a str,
+    pub plugin: &'a Path,
+}
+
 pub struct Apo {
     config_dir: PathBuf,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -46,21 +62,14 @@ impl Apo {
         (install.is_dir() && config.is_dir()).then(|| Self::new(install, config))
     }
 
-    /// Makes `profile` audible, or bypasses the equalizer with `None`.
-    pub fn apply(&mut self, profile: Option<&Profile>) -> io::Result<()> {
-        let body = match profile {
-            // Without the condition, microphones would be equalized, too.
-            Some(profile) => format!(
-                "If: stage != \"capture\"\n{}EndIf:\n",
-                eq_core::apo::export(profile)
-            ),
-            None => "# 꺼짐\n".into(),
-        };
+    /// Makes the setup effective. The empty one bypasses everything.
+    pub fn apply(&mut self, setup: &Setup) -> io::Result<()> {
+        let body = setup.render();
         if self.written.as_ref() == Some(&body) {
             return Ok(());
         }
         fs::write(self.config_dir.join(OWN_FILE), format!("{HEADER}{body}"))?;
-        if profile.is_some() {
+        if !body.is_empty() {
             self.ensure_included()?;
         }
         self.written = Some(body);
@@ -70,7 +79,7 @@ impl Apo {
     /// Bypasses the equalizer if this app ever set it up.
     pub fn release(&mut self) -> io::Result<()> {
         if self.config_dir.join(OWN_FILE).exists() {
-            self.apply(None)
+            self.apply(&Setup::default())
         } else {
             Ok(())
         }
@@ -103,6 +112,27 @@ impl Apo {
             .find(|path| path.is_file())
             .ok_or(io::ErrorKind::NotFound)?;
         crate::wasapi::shell_open(&tool.to_string_lossy())
+    }
+}
+
+impl Setup<'_> {
+    fn render(&self) -> String {
+        let mut text = String::new();
+        if let Some(profile) = self.profile {
+            // Without the condition, microphones would be equalized, too.
+            text += "If: stage != \"capture\"\n";
+            text += &eq_core::apo::export(profile);
+            text += "EndIf:\n";
+        }
+        if let Some(mic) = &self.microphone {
+            // Equalizer APO resets the device selection at the end of the file.
+            text += &format!(
+                "Device: {}\nVSTPlugin: Library \"{}\"\n",
+                mic.guid,
+                mic.plugin.display()
+            );
+        }
+        text
     }
 }
 
@@ -139,9 +169,9 @@ fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
     Ok(Some([bom, INCLUDE.as_bytes(), b"\r\n", rest].concat()))
 }
 
-/// Whether Equalizer APO processes the device with this endpoint id.
+/// Whether Equalizer APO processes this device.
 #[cfg(windows)]
-pub(crate) fn is_attached(endpoint_id: &str) -> bool {
+pub(crate) fn is_attached(device: &crate::Device, capture: bool) -> bool {
     use winreg::enums::HKEY_LOCAL_MACHINE;
 
     // Class ids of the pre-mix and post-mix effects.
@@ -149,12 +179,10 @@ pub(crate) fn is_attached(endpoint_id: &str) -> bool {
         "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}",
         "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}",
     ];
-    // "{0.0.0.00000000}.{guid}"
-    let Some((_, guid)) = endpoint_id.rsplit_once('.') else {
-        return false;
-    };
+    let flow = if capture { "Capture" } else { "Render" };
+    let guid = device.guid();
     let path = format!(
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}\FxProperties"
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{flow}\{guid}\FxProperties"
     );
     let Ok(key) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else {
         return false;
@@ -177,13 +205,35 @@ mod tests {
         (Apo::new(dir.clone(), dir.clone()), dir)
     }
 
+    fn eq(profile: &Profile) -> Setup<'_> {
+        Setup {
+            profile: Some(profile),
+            microphone: None,
+        }
+    }
+
+    #[test]
+    fn microphone_is_limited_to_its_device() {
+        let setup = Setup {
+            profile: None,
+            microphone: Some(Microphone {
+                guid: "{19e50bcb}",
+                plugin: Path::new("C:\\Program Data\\x.dll"),
+            }),
+        };
+        assert_eq!(
+            setup.render(),
+            "Device: {19e50bcb}\nVSTPlugin: Library \"C:\\Program Data\\x.dll\"\n"
+        );
+    }
+
     #[test]
     fn include_is_added_once_and_the_rest_is_preserved() {
         // Not valid UTF-8 on purpose.
         let original = b"\xef\xbb\xbfChannel: L\r\n# \xb0\xa1\r\nPreamp: -3 dB";
         let (mut apo, dir) = setup("include", original);
-        apo.apply(Some(&Profile::flat())).unwrap();
-        apo.apply(Some(&Profile::octaves([1.0; 10]))).unwrap();
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        apo.apply(&eq(&Profile::octaves([1.0; 10]))).unwrap();
 
         let content = fs::read(dir.join(MAIN_FILE)).unwrap();
         let expected = [&b"\xef\xbb\xbfInclude: rust-eq.txt\r\n"[..], &original[3..]].concat();
@@ -198,7 +248,7 @@ mod tests {
         assert!(!dir.join(OWN_FILE).exists());
 
         let profile = Profile::octaves([3.0; 10]);
-        apo.apply(Some(&profile)).unwrap();
+        apo.apply(&eq(&profile)).unwrap();
         let text = fs::read_to_string(dir.join(OWN_FILE)).unwrap();
         let import = eq_core::apo::parse(&text).unwrap();
         assert_eq!(import.profile.bands, profile.bands);
@@ -211,7 +261,7 @@ mod tests {
     #[test]
     fn utf16_config_is_refused() {
         let (mut apo, dir) = setup("utf16", b"\xff\xfeP\0");
-        assert!(apo.apply(Some(&Profile::flat())).is_err());
+        assert!(apo.apply(&eq(&Profile::flat())).is_err());
         assert_eq!(fs::read(dir.join(MAIN_FILE)).unwrap(), b"\xff\xfeP\0");
     }
 }

@@ -9,9 +9,9 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, IAudioCaptureClient,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient,
     IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    WAVEFORMATEX, eConsole, eRender,
+    WAVEFORMATEX, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -32,7 +32,7 @@ const E_NOTFOUND: HRESULT = HRESULT(0x8007_0490_u32 as i32);
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const FRAME_BYTES: u16 = 8;
 /// In units of 100 ns.
-const LOOPBACK_BUFFER: i64 = 2_000_000;
+const RECORD_BUFFER: i64 = 2_000_000;
 
 pub fn shell_open(target: &str) -> io::Result<()> {
     let target = HSTRING::from(target);
@@ -109,36 +109,43 @@ impl<'a> Enumerator<'a> {
         })
     }
 
-    /// Id of the default output, `None` if there is no output at all.
-    pub fn default_output(&self) -> Result<Option<String>> {
+    pub fn outputs(&self) -> Result<Vec<Device>> {
+        self.devices(eRender)
+    }
+
+    pub fn microphones(&self) -> Result<Vec<Device>> {
+        self.devices(eCapture)
+    }
+
+    fn default(&self, flow: EDataFlow) -> Result<Option<String>> {
         // SAFETY: plain COM call.
-        match unsafe { self.inner.GetDefaultAudioEndpoint(eRender, eConsole) } {
+        match unsafe { self.inner.GetDefaultAudioEndpoint(flow, eConsole) } {
             Ok(device) => device_id(&device).map(Some),
             Err(e) if e.code() == E_NOTFOUND => Ok(None),
             Err(e) => Err(e),
         }
     }
 
-    pub fn outputs(&self) -> Result<Vec<Device>> {
-        let default = self.default_output()?;
+    fn devices(&self, flow: EDataFlow) -> Result<Vec<Device>> {
+        let default = self.default(flow)?;
         let mut devices = Vec::new();
         // SAFETY: indices stay below `GetCount`.
         unsafe {
-            let list = self
-                .inner
-                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let list = self.inner.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
             for i in 0..list.GetCount()? {
                 // A device may vanish at any time, skip it then.
                 let Ok(device) = list.Item(i) else { continue };
                 let (Ok(id), Ok(name)) = (device_id(&device), friendly_name(&device)) else {
                     continue;
                 };
-                devices.push(Device {
+                let mut device = Device {
                     is_default: default.as_ref() == Some(&id),
-                    has_apo: crate::apo::is_attached(&id),
+                    has_apo: false,
                     id,
                     name,
-                });
+                };
+                device.has_apo = crate::apo::is_attached(&device, flow == eCapture);
+                devices.push(device);
             }
         }
         Ok(devices)
@@ -193,28 +200,42 @@ fn stereo(sample_rate: u32) -> WAVEFORMATEX {
     }
 }
 
-/// Records what is being played on an output device.
-pub struct Loopback {
+/// Records from a microphone or from what is being played on an output.
+pub struct Recorder {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     sample_rate: u32,
 }
 
-impl Loopback {
-    pub fn open(enumerator: &Enumerator, id: &str) -> Result<Self> {
+impl Recorder {
+    pub fn loopback(enumerator: &Enumerator, output: &str) -> Result<Self> {
+        Self::open(enumerator, output, AUDCLNT_STREAMFLAGS_LOOPBACK, None)
+    }
+
+    pub fn microphone(enumerator: &Enumerator, id: &str, sample_rate: u32) -> Result<Self> {
+        Self::open(enumerator, id, 0, Some(sample_rate))
+    }
+
+    /// Uses the rate of the device unless one is given.
+    fn open(
+        enumerator: &Enumerator,
+        id: &str,
+        flags: u32,
+        sample_rate: Option<u32>,
+    ) -> Result<Self> {
         let client = enumerator.client(id)?;
         // SAFETY: the mix format is freed after its last use, and the format
         // passed to `Initialize` lives until the call returns.
         unsafe {
             let mix = client.GetMixFormat()?;
-            let sample_rate = (*mix).nSamplesPerSec;
+            let sample_rate = sample_rate.unwrap_or((*mix).nSamplesPerSec);
             CoTaskMemFree(Some(mix as _));
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK
+                flags
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                LOOPBACK_BUFFER,
+                RECORD_BUFFER,
                 0,
                 &stereo(sample_rate),
                 None,
@@ -233,8 +254,8 @@ impl Loopback {
         self.sample_rate
     }
 
-    /// Appends everything recorded so far as interleaved stereo. Nothing is
-    /// recorded while no application plays audio.
+    /// Appends everything recorded so far as interleaved stereo. A loopback
+    /// records nothing while no application plays audio.
     pub fn read(&self, out: &mut Vec<f32>) -> Result<()> {
         // SAFETY: between `GetBuffer` and `ReleaseBuffer`, `data` points to
         // `frames` stereo float frames, unless the silent flag is set.
@@ -258,7 +279,7 @@ impl Loopback {
     }
 }
 
-impl Drop for Loopback {
+impl Drop for Recorder {
     fn drop(&mut self) {
         // SAFETY: plain COM call.
         let _ = unsafe { self.client.Stop() };
