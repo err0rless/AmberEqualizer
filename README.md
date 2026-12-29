@@ -1,0 +1,33 @@
+# rust-eq
+
+Windows용 게임·음악 이퀄라이저입니다. 마이크 소음 제거와 내 목소리만 전달하는 기능을 포함합니다.
+
+## 구성
+
+| 크레이트 | 역할 |
+| --- | --- |
+| `eq-core` | 필터, 리미터, 작은 소리 키우기, 프리셋, Equalizer APO 텍스트 형식 |
+| `eq-audio` | WASAPI 입출력, Equalizer APO 설정 파일, 마이크 처리 스레드 |
+| `eq-bridge` | Equalizer APO가 오디오 엔진 안에서 불러오는 플러그인 DLL |
+| `eq-voice` | 소음 제거와 화자 구분 |
+| `eq-gui` | 화면 (`rust-eq.exe`) |
+
+소리는 Equalizer APO를 통해 지연 없이 보정합니다. 마이크는 DLL이 공유 메모리로 앱에 넘기고, 앱이 처리한 소리를 되돌려 받습니다. 앱이 꺼져 있으면 마이크 소리는 그대로 통과합니다.
+
+## 빌드 (WSL)
+
+Visual Studio C++ 도구와 Windows SDK가 Windows에 설치되어 있어야 합니다.
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+scripts/build-windows.sh              # dist/rust-eq.exe
+cargo test                            # 플랫폼과 무관한 테스트
+scripts/windows-hardware-test.sh plugin_exchanges   # 실제 DLL 시험
+scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
+```
+
+## 파일
+
+- 설정과 프리셋: `%APPDATA%\rust-eq`
+- 플러그인: `%ProgramData%\rust-eq`
+- Equalizer APO 설정 폴더의 `rust-eq.txt`, 그리고 `config.txt` 첫 줄의 `Include: rust-eq.txt`. 처음 수정하기 전에 `config.txt.rust-eq.bak`으로 백업합니다.
