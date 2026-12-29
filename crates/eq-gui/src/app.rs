@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -694,8 +697,9 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+impl App {
+    /// Runs one frame.
+    fn show(&mut self, ctx: &Context) {
         self.poll_audio(ctx);
         self.handle_close(ctx);
         self.shortcuts(ctx);
@@ -746,6 +750,12 @@ impl eframe::App for App {
 
         self.settle(ctx);
         self.sync_audio(ctx);
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.show(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
