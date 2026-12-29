@@ -3,13 +3,16 @@ name = "eq-voice"
 description = "Keeps the user's voice and removes everything else from a microphone signal"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# The first version with AVX-512.
+rust-version = "1.89"
 publish.workspace = true
 
 [dependencies]
+realfft = "3.5"
 serde.workspace = true
 
 [dev-dependencies]
+hound = "3.5"
 serde_json.workspace = true
 
 [lints]
