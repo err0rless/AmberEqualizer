@@ -97,7 +97,8 @@ impl Lock {
             (true, Verdict::Other) => (0.0, 0.0),
             // Noise makes the follower lose parts of the voice.
             (true, Verdict::User) => (0.5 * self.recognised, 1.0),
-            _ => (0.0, 1.0),
+            (true, _) => (0.25 * self.recognised, 1.0),
+            (false, _) => (0.0, 1.0),
         };
         // In doubt for the user until the judge has heard enough.
         let doubt = (self.judge.open(), self.judge.verdict()) == (false, Verdict::Pending);
