@@ -8,6 +8,7 @@ mod model;
 mod platform;
 mod theme;
 mod ui;
+mod voice;
 
 use std::path::PathBuf;
 

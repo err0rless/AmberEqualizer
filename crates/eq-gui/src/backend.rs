@@ -2,9 +2,21 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use eq_audio::{Device, Mode, Status};
+use eq_audio::{Device, MicStatus, Mode, Status};
 use eq_core::Profile;
+use eq_voice::{LockState, VoiceConfig};
+
+/// Receives mono 48 kHz audio on another thread until it returns false.
+pub type Sink = Box<dyn FnMut(&[f32]) -> bool + Send>;
+
+/// A recording or playback in the background. Dropping it stops it.
+pub trait Job {
+    fn is_finished(&self) -> bool;
+    /// Waits for the end and tells what went wrong.
+    fn finish(self: Box<Self>) -> Result<(), String>;
+}
 
 pub trait Backend {
     fn devices(&self) -> Vec<Device>;
@@ -15,13 +27,21 @@ pub trait Backend {
     fn set_profile(&mut self, profile: &Profile, enabled: bool);
 
     fn apo_installed(&self) -> bool;
-    /// Hands the profile to Equalizer APO, `None` bypasses it.
-    fn apply_apo(&mut self, profile: Option<&Profile>) -> io::Result<()>;
-    /// Bypasses Equalizer APO if it was ever configured by this app.
-    fn release_apo(&mut self) -> io::Result<()>;
+    /// Hands the profile and the guid of the microphone to filter to Equalizer
+    /// APO. It does nothing on its own without them.
+    fn apply_apo(&mut self, profile: Option<&Profile>, microphone: Option<&str>) -> io::Result<()>;
     fn open_apo_device_selector(&self) -> io::Result<()>;
     fn open_apo_website(&self) -> io::Result<()>;
     fn open_sound_settings(&self) -> io::Result<()>;
+
+    fn microphones(&self) -> Vec<Device>;
+    fn mic_status(&self) -> (MicStatus, LockState);
+    /// Filters the microphone with these settings, `None` stops that.
+    fn set_voice(&mut self, config: Option<&VoiceConfig>);
+    /// Records the unprocessed microphone with the given endpoint id.
+    fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
+    /// Plays mono 48 kHz audio.
+    fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>>;
 
     fn pick_import(&self) -> Option<PathBuf>;
     fn pick_export(&self, file_name: &str) -> Option<PathBuf>;
@@ -33,8 +53,9 @@ pub use system::SystemBackend;
 #[cfg(windows)]
 mod system {
     use super::*;
+    use crate::voice::Live;
     use eq_audio::{
-        Engine,
+        Engine, MicEngine, Player, Recording,
         apo::{Apo, Setup},
     };
 
@@ -43,6 +64,9 @@ mod system {
 
     pub struct SystemBackend {
         engine: Engine,
+        microphone: MicEngine,
+        live: Arc<Live>,
+        filtering: bool,
         apo: Option<Apo>,
         plugin: Option<PathBuf>,
     }
@@ -56,9 +80,32 @@ mod system {
                 .flatten();
             Ok(Self {
                 engine: Engine::start()?,
+                microphone: MicEngine::start("Global")?,
+                live: Arc::default(),
+                filtering: false,
                 apo,
                 plugin,
             })
+        }
+    }
+
+    impl Job for Recording {
+        fn is_finished(&self) -> bool {
+            Recording::is_finished(self)
+        }
+
+        fn finish(self: Box<Self>) -> Result<(), String> {
+            Recording::finish(*self)
+        }
+    }
+
+    impl Job for Player {
+        fn is_finished(&self) -> bool {
+            Player::is_finished(self)
+        }
+
+        fn finish(self: Box<Self>) -> Result<(), String> {
+            Ok(())
         }
     }
 
@@ -95,19 +142,26 @@ mod system {
             self.apo.is_some()
         }
 
-        fn apply_apo(&mut self, profile: Option<&Profile>) -> io::Result<()> {
-            match &mut self.apo {
-                Some(apo) => apo.apply(&Setup {
-                    profile,
-                    microphone: None,
-                    plugin: self.plugin.as_deref(),
-                }),
-                None => Err(io::ErrorKind::NotFound.into()),
+        fn apply_apo(
+            &mut self,
+            profile: Option<&Profile>,
+            microphone: Option<&str>,
+        ) -> io::Result<()> {
+            let Some(apo) = &mut self.apo else {
+                return Err(io::ErrorKind::NotFound.into());
+            };
+            if profile.is_none() && microphone.is_none() {
+                return apo.release();
             }
-        }
-
-        fn release_apo(&mut self) -> io::Result<()> {
-            self.apo.as_mut().map_or(Ok(()), Apo::release)
+            apo.apply(&Setup {
+                profile,
+                microphone,
+                plugin: self.plugin.as_deref(),
+            })?;
+            if microphone.is_some() && self.plugin.is_none() {
+                return Err(io::Error::other("마이크 플러그인을 설치하지 못했습니다"));
+            }
+            Ok(())
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
@@ -123,6 +177,37 @@ mod system {
 
         fn open_sound_settings(&self) -> io::Result<()> {
             eq_audio::open_sound_settings()
+        }
+
+        fn microphones(&self) -> Vec<Device> {
+            self.engine.microphones()
+        }
+
+        fn mic_status(&self) -> (MicStatus, LockState) {
+            (self.microphone.status(), self.live.lock_state())
+        }
+
+        fn set_voice(&mut self, config: Option<&VoiceConfig>) {
+            if let Some(config) = config {
+                self.live.set(config);
+            }
+            // A new filter would interrupt the voice, so only when needed.
+            if self.filtering != config.is_some() {
+                self.filtering = config.is_some();
+                let live = self.live.clone();
+                let filtering = self.filtering;
+                self.microphone.set_filter(
+                    filtering.then(|| -> eq_audio::Factory { Arc::new(move || live.filter()) }),
+                );
+            }
+        }
+
+        fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
+            Ok(Box::new(self.microphone.record(device.into(), sink)?))
+        }
+
+        fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
+            Ok(Box::new(Player::start(audio)?))
         }
 
         fn pick_import(&self) -> Option<PathBuf> {
@@ -157,15 +242,31 @@ pub mod demo {
         pub mode: Mode,
         pub profile: Option<(Profile, bool)>,
         pub apo: Option<Option<Profile>>,
+        pub microphone: Option<String>,
+        pub voice: Option<VoiceConfig>,
+        pub played: usize,
         pub opened: Vec<&'static str>,
     }
 
     pub struct DemoBackend {
         pub log: Rc<RefCell<Log>>,
         pub devices: Vec<Device>,
+        pub microphones: Vec<Device>,
         pub apo_installed: bool,
         pub import: Option<PathBuf>,
         phase: usize,
+    }
+
+    struct DemoJob(std::thread::JoinHandle<()>);
+
+    impl Job for DemoJob {
+        fn is_finished(&self) -> bool {
+            self.0.is_finished()
+        }
+
+        fn finish(self: Box<Self>) -> Result<(), String> {
+            self.0.join().map_err(|_| "panic".into())
+        }
     }
 
     impl DemoBackend {
@@ -181,6 +282,10 @@ pub mod demo {
                 devices: vec![
                     device("a", "헤드폰(FiiO K11)", true),
                     device("b", "스피커(Realtek(R) Audio)", false),
+                ],
+                microphones: vec![
+                    device("m.{mic}", "마이크(fifine Microphone)", true),
+                    device("n.{cam}", "마이크(HD Webcam)", false),
                 ],
                 apo_installed: true,
                 import: None,
@@ -236,13 +341,15 @@ pub mod demo {
             self.apo_installed
         }
 
-        fn apply_apo(&mut self, profile: Option<&Profile>) -> io::Result<()> {
-            self.log.borrow_mut().apo = Some(profile.cloned());
+        fn apply_apo(
+            &mut self,
+            profile: Option<&Profile>,
+            microphone: Option<&str>,
+        ) -> io::Result<()> {
+            let mut log = self.log.borrow_mut();
+            log.apo = Some(profile.cloned());
+            log.microphone = microphone.map(Into::into);
             Ok(())
-        }
-
-        fn release_apo(&mut self) -> io::Result<()> {
-            self.apply_apo(None)
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
@@ -258,6 +365,40 @@ pub mod demo {
         fn open_sound_settings(&self) -> io::Result<()> {
             self.log.borrow_mut().opened.push("sound settings");
             Ok(())
+        }
+
+        fn microphones(&self) -> Vec<Device> {
+            self.microphones.clone()
+        }
+
+        fn mic_status(&self) -> (MicStatus, LockState) {
+            let active = self.log.borrow().voice.is_some();
+            let status = MicStatus {
+                connected: active,
+                streams: active as usize,
+                input_peak: if active { 0.2 } else { 0.0 },
+                output_peak: if active { 0.15 } else { 0.0 },
+            };
+            (status, LockState::Off)
+        }
+
+        fn set_voice(&mut self, config: Option<&VoiceConfig>) {
+            self.log.borrow_mut().voice = config.cloned();
+        }
+
+        /// A short tone, much faster than in reality.
+        fn record(&mut self, _: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
+            let tone: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();
+            Ok(Box::new(DemoJob(std::thread::spawn(
+                move || {
+                    while sink(&tone) {}
+                },
+            ))))
+        }
+
+        fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
+            self.log.borrow_mut().played += 1;
+            Ok(Box::new(DemoJob(std::thread::spawn(|| {}))))
         }
 
         fn pick_import(&self) -> Option<PathBuf> {

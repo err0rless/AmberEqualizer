@@ -6,9 +6,10 @@ use eframe::egui::{
 };
 use eq_audio::{Device, State, Status};
 
-use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon};
+use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress};
 use crate::model::{OutputMethod, Session};
 use crate::theme;
+use crate::voice::Enrollment;
 
 pub enum Dialog {
     Output,
@@ -18,7 +19,13 @@ pub enum Dialog {
         id: String,
         name: String,
     },
-    ConfirmClose,
+    ConfirmClose {
+        relaying: bool,
+    },
+    /// Setup of the microphone.
+    Microphone,
+    /// Learning the user's voice.
+    Enroll,
 }
 
 pub enum Outcome {
@@ -30,6 +37,8 @@ pub enum Outcome {
     OpenDeviceSelector,
     OpenApoWebsite,
     OpenSoundSettings,
+    StartEnrollment,
+    Minimize,
 }
 
 /// What the output dialog needs to know about the system.
@@ -37,6 +46,10 @@ pub struct System<'a> {
     pub devices: &'a [Device],
     pub status: &'a Status,
     pub apo_installed: bool,
+    pub microphone: Option<&'a Device>,
+    /// The microphone is set up, but Windows has not picked it up yet.
+    pub needs_reboot: bool,
+    pub enrollment: Option<&'a Enrollment>,
 }
 
 /// Shows the dialog and returns what happened in it.
@@ -48,7 +61,7 @@ pub fn show(
     just_opened: bool,
 ) -> Outcome {
     let width = match dialog {
-        Dialog::Output => 500.0,
+        Dialog::Output | Dialog::Microphone | Dialog::Enroll => 500.0,
         _ => 380.0,
     };
     let modal = Modal::new(Id::new("dialog"))
@@ -79,7 +92,9 @@ pub fn show(
                     Form::Cancel => Outcome::Close,
                     Form::Editing => Outcome::Open,
                 },
-                Dialog::ConfirmClose => confirm_close(ui),
+                Dialog::ConfirmClose { relaying } => confirm_close(ui, *relaying),
+                Dialog::Microphone => microphone(ui, system),
+                Dialog::Enroll => enroll(ui, system.enrollment),
             }
         });
     if matches!(modal.inner, Outcome::Open) && modal.should_close() {
@@ -143,15 +158,21 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
     })
 }
 
-fn confirm_close(ui: &mut Ui) -> Outcome {
+fn confirm_close(ui: &mut Ui, relaying: bool) -> Outcome {
     title(ui, "종료할까요?");
     ui.add_space(4.0);
     muted(
         ui,
-        "중계 방식은 앱이 실행 중일 때만 소리가 납니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다.",
+        if relaying {
+            "중계 방식은 앱이 실행 중일 때만 소리가 납니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다."
+        } else {
+            "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다."
+        },
     );
     footer(ui, |ui| {
-        if button(ui, "종료", Emphasis::Danger, true).clicked() {
+        if button(ui, "최소화", Emphasis::Primary, true).clicked() {
+            Outcome::Minimize
+        } else if button(ui, "종료", Emphasis::Normal, true).clicked() {
             Outcome::Quit
         } else if button(ui, "취소", Emphasis::Normal, true).clicked() {
             Outcome::Close
@@ -161,23 +182,138 @@ fn confirm_close(ui: &mut Ui) -> Outcome {
     })
 }
 
-fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
-    let mut outcome = Outcome::Open;
+/// Title with a close button, returns whether it was clicked.
+fn closable_title(ui: &mut Ui, text: &str) -> bool {
     ui.horizontal(|ui| {
-        title(ui, "소리에 적용하기");
+        title(ui, text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, Icon::Close, "닫기", true).clicked() {
-                outcome = Outcome::Close;
+            icon_button(ui, Icon::Close, "닫기", true).clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
+fn microphone(ui: &mut Ui, system: &System) -> Outcome {
+    if closable_title(ui, "마이크에 적용하기") {
+        return Outcome::Close;
+    }
+    if !system.apo_installed {
+        return install_apo(ui, "마이크는 Capture devices 탭에서").unwrap_or(Outcome::Open);
+    }
+    let Some(device) = system.microphone else {
+        muted(ui, "마이크가 연결되어 있지 않습니다.");
+        return Outcome::Open;
+    };
+    if device.has_apo {
+        ui.add_space(4.0);
+        if system.needs_reboot {
+            check(ui, false, "PC를 재부팅하면 적용됩니다", None);
+        } else {
+            check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+        }
+        return Outcome::Open;
+    }
+    muted(
+        ui,
+        &format!(
+            "{}에 한 번만 설정하면 Discord와 모든 게임에 적용됩니다.",
+            device.name
+        ),
+    );
+    ui.add_space(8.0);
+    steps(
+        ui,
+        &[
+            "설정 시작을 누르고 관리자 승인을 허용합니다.",
+            &format!(
+                "Capture devices 탭에서 {} 항목을 체크하고 확인을 누릅니다.",
+                device.name
+            ),
+            "재부팅하라는 안내가 나오면 PC를 재부팅합니다.",
+        ],
+    );
+    let start = footer(ui, |ui| {
+        button(ui, "설정 시작", Emphasis::Primary, true).clicked()
+    });
+    if start {
+        Outcome::OpenDeviceSelector
+    } else {
+        Outcome::Open
+    }
+}
+
+/// Varied sentences, so that the voice print covers all kinds of sounds.
+const READING: &str = "\
+오늘은 날씨가 맑아서 친구와 함께 강가를 천천히 걸었습니다.
+작은 카페에 들러 따뜻한 커피와 달콤한 케이크를 주문했습니다.
+창밖으로 자전거를 탄 아이들이 웃으며 지나갔습니다.
+저녁에는 집에 돌아와 좋아하는 게임을 켜고 팀원들과 이야기했습니다.
+왼쪽 통로를 조심해. 나는 뒤쪽 계단으로 빠르게 올라갈게.";
+
+fn enroll(ui: &mut Ui, enrollment: Option<&Enrollment>) -> Outcome {
+    if closable_title(ui, "내 목소리 등록") {
+        return Outcome::Close;
+    }
+    muted(
+        ui,
+        "아래 글을 평소 말하는 크기로 읽어 주세요. 다른 말을 해도 됩니다. 녹음은 저장하지 않고, 목소리 특징만 이 PC에 저장합니다.",
+    );
+    ui.add_space(8.0);
+    Frame::new()
+        .fill(theme::BG)
+        .corner_radius(theme::RADIUS)
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for line in READING.lines() {
+                ui.label(RichText::new(line).size(15.0));
             }
         });
+    ui.add_space(8.0);
+    let Some(enrollment) = enrollment else {
+        let start = footer(ui, |ui| {
+            button(ui, "읽기 시작", Emphasis::Primary, true).clicked()
+        });
+        return if start {
+            Outcome::StartEnrollment
+        } else {
+            Outcome::Open
+        };
+    };
+    let done = enrollment.progress();
+    progress(ui, done, theme::ACCENT);
+    let (text, color) = match enrollment.hint() {
+        _ if done >= 1.0 => ("마무리하는 중입니다.", theme::MUTED),
+        Some(hint) => (hint, theme::WARNING),
+        None => (
+            "듣고 있습니다. 막대가 다 찰 때까지 계속 읽어 주세요.",
+            theme::MUTED,
+        ),
+    };
+    ui.label(RichText::new(text).color(color));
+    let cancel = footer(ui, |ui| {
+        button(ui, "취소", Emphasis::Normal, true).clicked()
     });
+    if cancel {
+        Outcome::Close
+    } else {
+        Outcome::Open
+    }
+}
+
+fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
+    if closable_title(ui, "소리에 적용하기") {
+        return Outcome::Close;
+    }
     let relay = session.method == OutputMethod::Relay;
     let details = if relay {
         relay_details(ui, &mut session.relay_output, system)
     } else {
         apo_details(ui, system)
     };
-    outcome = details.unwrap_or(outcome);
+    let outcome = details.unwrap_or(Outcome::Open);
 
     ui.add_space(4.0);
     let (other, text) = if relay {
@@ -232,25 +368,31 @@ fn check(ui: &mut Ui, ok: bool, text: &str, action: Option<&str>) -> bool {
     .inner
 }
 
+fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
+    muted(
+        ui,
+        "무료 프로그램 Equalizer APO를 한 번 설치하면 모든 게임과 앱에 적용됩니다.",
+    );
+    ui.add_space(8.0);
+    steps(
+        ui,
+        &[
+            "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
+            &format!(
+                "설치 중 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다. {what} 체크하세요."
+            ),
+            "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
+        ],
+    );
+    footer(ui, |ui| {
+        button(ui, "다운로드 페이지", Emphasis::Primary, true).clicked()
+    })
+    .then_some(Outcome::OpenApoWebsite)
+}
+
 fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
     if !system.apo_installed {
-        muted(
-            ui,
-            "무료 프로그램 Equalizer APO를 한 번 설치하면 모든 게임과 음악에 지연 없이 적용됩니다.",
-        );
-        ui.add_space(8.0);
-        steps(
-            ui,
-            &[
-                "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
-                "설치 중 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다.",
-                "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
-            ],
-        );
-        return footer(ui, |ui| {
-            button(ui, "다운로드 페이지", Emphasis::Primary, true).clicked()
-        })
-        .then_some(Outcome::OpenApoWebsite);
+        return install_apo(ui, "마이크 소음을 지우려면 Capture devices 탭의 마이크도");
     }
     let device = system.devices.iter().find(|d| d.is_default)?;
     if device.has_apo {
@@ -272,7 +414,7 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
         &[
             "설정 시작을 누르고 관리자 승인을 허용합니다.",
             &format!("목록에서 {} 항목을 체크하고 확인을 누릅니다.", device.name),
-            "PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
+            "재부팅하라는 안내가 나오면 PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
         ],
     );
     footer(ui, |ui| {

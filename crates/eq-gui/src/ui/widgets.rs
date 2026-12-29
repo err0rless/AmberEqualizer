@@ -19,6 +19,9 @@ pub enum Icon {
     Warning,
     Check,
     Close,
+    Mic,
+    Play,
+    Stop,
 }
 
 /// Draws an icon of 16 points centred in `rect`.
@@ -91,6 +94,31 @@ pub fn paint_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(4.0, 4.0), (12.0, 12.0)]);
             line(&[(12.0, 4.0), (4.0, 12.0)]);
         }
+        Icon::Mic => {
+            let capsule = Rect::from_center_size(at(8.0, 5.8), vec2(5.0, 8.4));
+            painter.rect_stroke(
+                capsule,
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            let arc: Vec<(f32, f32)> = (0..=12)
+                .map(|i| {
+                    let a = (180.0 * i as f32 / 12.0).to_radians();
+                    (8.0 + 4.8 * a.cos(), 7.2 + 4.6 * a.sin())
+                })
+                .collect();
+            line(&arc);
+            line(&[(8.0, 11.8), (8.0, 14.2)]);
+        }
+        Icon::Play => {
+            let points = vec![at(5.0, 3.0), at(13.0, 8.0), at(5.0, 13.0)];
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Icon::Stop => {
+            let square = Rect::from_center_size(rect.center(), Vec2::splat(9.0));
+            painter.rect_filled(square, CornerRadius::same(2), color);
+        }
     }
 }
 
@@ -134,7 +162,6 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
 pub enum Emphasis {
     Primary,
     Normal,
-    Danger,
 }
 
 pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Response {
@@ -142,7 +169,6 @@ pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Res
         _ if !enabled => (theme::SURFACE, theme::FAINT),
         Emphasis::Primary => (theme::ACCENT, theme::ON_ACCENT),
         Emphasis::Normal => (theme::RAISED, theme::TEXT),
-        Emphasis::Danger => (theme::DANGER, theme::BG),
     };
     let button = Button::new(RichText::new(text).color(color).font(theme::semibold(13.0)))
         .corner_radius(theme::RADIUS)
@@ -184,6 +210,112 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A button with an icon in front of the text.
+pub fn labelled_icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    text: &str,
+    emphasis: Emphasis,
+    enabled: bool,
+) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = 14.0;
+        // Leaves room for the icon.
+        let response = button(ui, &format!("      {text}"), emphasis, enabled);
+        let center = pos2(response.rect.left() + 21.0, response.rect.center().y);
+        let color = match emphasis {
+            _ if !enabled => theme::FAINT,
+            Emphasis::Primary => theme::ON_ACCENT,
+            Emphasis::Normal => theme::ACCENT,
+        };
+        paint_icon(
+            ui,
+            Rect::from_center_size(center, Vec2::splat(16.0)),
+            icon,
+            color,
+        );
+        response
+    })
+    .inner
+}
+
+/// A horizontal slider from 0 to 1 in percent steps.
+pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
+    const HANDLE: f32 = 10.0;
+    let size = vec2(ui.available_width(), 24.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let track = rect.shrink2(vec2(HANDLE, 0.0));
+    let before = *value;
+    if let Some(pointer) = response.interact_pointer_pos() {
+        *value = (pointer.x - track.left()) / track.width();
+    }
+    if response.hovered() {
+        *value += wheel_notches(ui) * 0.05;
+    }
+    if response.has_focus() {
+        let filter = egui::EventFilter {
+            horizontal_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+        ui.input(|i| {
+            *value += i.num_presses(egui::Key::ArrowRight) as f32 * 0.05;
+            *value -= i.num_presses(egui::Key::ArrowLeft) as f32 * 0.05;
+        });
+    }
+    if *value != before {
+        *value = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        response.mark_changed();
+    }
+    response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *value as f64, label));
+
+    let color = if on { theme::ACCENT } else { theme::FAINT };
+    let x = egui::lerp(track.x_range(), *value);
+    let y = rect.center().y;
+    let bar = |to: f32| Rect::from_min_max(pos2(track.left(), y - 2.0), pos2(to, y + 2.0));
+    let painter = ui.painter();
+    painter.rect_filled(bar(track.right()), CornerRadius::same(2), theme::TRACK);
+    painter.rect_filled(bar(x), CornerRadius::same(2), color);
+    let handle = Rect::from_center_size(pos2(x, y), vec2(HANDLE, 20.0));
+    painter.rect_filled(handle, CornerRadius::same(5), color);
+    focus_ring(ui, &response, rect);
+    response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+}
+
+/// A level or progress bar, `t` from 0 to 1.
+pub fn progress(ui: &mut Ui, t: f32, color: Color32) -> Response {
+    let size = vec2(ui.available_width(), 8.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let round = CornerRadius::same(4);
+    ui.painter().rect_filled(rect, round, theme::TRACK);
+    let mut filled = rect;
+    filled.max.x = egui::lerp(rect.x_range(), t.clamp(0.0, 1.0));
+    ui.painter().rect_filled(filled, round, color);
+    response
+}
+
+/// Two or more exclusive choices next to each other.
+pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, options: &[(T, &str)]) {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    for &(value, text) in options {
+        let selected = *current == value;
+        let color = if selected { theme::TEXT } else { theme::MUTED };
+        let fill = if selected {
+            theme::RAISED
+        } else {
+            Color32::TRANSPARENT
+        };
+        let text = RichText::new(text).font(theme::semibold(14.0)).color(color);
+        let button = Button::new(text)
+            .fill(fill)
+            .corner_radius(theme::RADIUS)
+            .min_size(vec2(64.0, theme::CONTROL_HEIGHT));
+        if ui.add(button.selected(false)).clicked() {
+            *current = value;
+        }
+    }
 }
 
 /// Fills the area between a curve and a horizontal line.

@@ -7,6 +7,8 @@ use eq_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::voice::Microphone;
+
 const UNDO_LIMIT: usize = 200;
 
 /// How the equalizer reaches the audio.
@@ -29,6 +31,7 @@ pub struct Session {
     pub preset_id: Option<String>,
     pub method: OutputMethod,
     pub relay_output: Option<String>,
+    pub microphone: Microphone,
 }
 
 impl Default for Session {
@@ -39,6 +42,7 @@ impl Default for Session {
             preset_id: Some("factory.flat".into()),
             method: OutputMethod::Unset,
             relay_output: None,
+            microphone: Microphone::default(),
         }
     }
 }
@@ -76,6 +80,7 @@ impl Model {
             }
         };
         session.profile = session.profile.sanitized();
+        session.microphone.voice = session.microphone.voice.sanitized();
         let mut this = Self {
             saved_session: session.clone(),
             committed: Snapshot {

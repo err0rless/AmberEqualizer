@@ -9,8 +9,9 @@ use eframe::egui::{
     self, Align, CentralPanel, Context, CornerRadius, Frame, Key, KeyboardShortcut, Layout, Margin,
     Modifiers, RichText, SidePanel, Stroke, TopBottomPanel, Ui, ViewportCommand, vec2,
 };
-use eq_audio::{Device, Mode, State, Status};
+use eq_audio::{Device, MicStatus, Mode, State, Status};
 use eq_core::{Analyzer, Preset, Profile};
+use eq_voice::{LockState, VoiceConfig};
 
 use crate::backend::Backend;
 use crate::model::{Model, OutputMethod};
@@ -18,8 +19,10 @@ use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
 use crate::ui::dialogs::{self, Dialog, Outcome, System};
 use crate::ui::graph::Graph;
+use crate::ui::microphone;
 use crate::ui::sidebar::{self, Action};
-use crate::ui::widgets::{Emphasis, Icon, button, icon_button, paint_icon, switch};
+use crate::ui::widgets::{Emphasis, Icon, button, icon_button, paint_icon, switch, tabs};
+use crate::voice::{Enrollment, Test};
 
 const SPECTRUM_POINTS: usize = 160;
 /// Pauses that end an edit, so that a drag or a scroll is one undo step.
@@ -36,6 +39,14 @@ struct Applied {
     output: Option<String>,
     enabled: bool,
     profile: Profile,
+    /// Endpoint id of the microphone to filter, if any.
+    microphone: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Sound,
+    Microphone,
 }
 
 struct Toast {
@@ -54,9 +65,20 @@ pub struct App {
     backend: Box<dyn Backend>,
     devices: Vec<Device>,
     status: Status,
+    microphones: Vec<Device>,
+    mic_status: MicStatus,
+    lock_state: LockState,
+
+    page: Page,
+    test: Test,
+    enrollment: Option<Enrollment>,
+    /// A recording did not reach the plugin although it is set up.
+    mic_unreached: bool,
 
     applied: Option<Applied>,
     applied_at: f64,
+    /// Settings of the running microphone filter.
+    voice: Option<VoiceConfig>,
     /// Session as of the previous frame and when it last changed.
     last_profile: Profile,
     changed_at: f64,
@@ -65,6 +87,8 @@ pub struct App {
     analyzer: Option<Analyzer>,
     samples: Vec<f32>,
     meter: LevelMeter,
+    mic_input: LevelMeter,
+    mic_output: LevelMeter,
 
     dialog: Option<Dialog>,
     dialog_is_new: bool,
@@ -85,6 +109,14 @@ impl App {
             last_profile: model.session.profile.clone(),
             devices: Vec::new(),
             status: Status::default(),
+            microphones: Vec::new(),
+            mic_status: MicStatus::default(),
+            lock_state: LockState::Off,
+            page: Page::Sound,
+            test: Test::default(),
+            enrollment: None,
+            mic_unreached: false,
+            voice: None,
             applied: None,
             applied_at: f64::NEG_INFINITY,
             changed_at: 0.0,
@@ -92,6 +124,8 @@ impl App {
             analyzer: None,
             samples: Vec::new(),
             meter: LevelMeter::default(),
+            mic_input: LevelMeter::default(),
+            mic_output: LevelMeter::default(),
             dialog: needs_install.then_some(Dialog::Output),
             dialog_is_new: true,
             toast: (!problems.is_empty()).then(|| Toast {
@@ -229,14 +263,34 @@ impl App {
 
     // --- Audio -----------------------------------------------------------
 
+    /// The chosen microphone, or the Windows default.
+    fn microphone(&self) -> Option<&Device> {
+        let id = self.model.session.microphone.device.as_ref();
+        self.microphones.iter().find(|d| match id {
+            Some(id) => d.id == *id,
+            None => d.is_default,
+        })
+    }
+
     /// Brings the audio path in line with the session.
     fn sync_audio(&mut self, ctx: &Context) {
         let session = &self.model.session;
+        let voice = session
+            .microphone
+            .enabled
+            .then_some(&session.microphone.voice);
+        if self.voice.as_ref() != voice {
+            self.backend.set_voice(voice);
+            self.voice = voice.cloned();
+        }
+
+        let microphone = voice.and_then(|_| self.microphone()).map(|d| d.id.clone());
         let wanted = Applied {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
             profile: session.profile.clone(),
+            microphone,
         };
         if self.applied.as_ref() == Some(&wanted) {
             return;
@@ -248,24 +302,24 @@ impl App {
             return;
         }
 
-        let previous = self.applied.as_ref().map(|a| a.method);
-        let mut result = Ok(());
-        if previous == Some(OutputMethod::Apo) && wanted.method != OutputMethod::Apo {
-            result = self.backend.release_apo();
-        }
         self.backend.set_profile(&wanted.profile, wanted.enabled);
-        match wanted.method {
-            OutputMethod::Unset => self.backend.set_mode(Mode::Monitor),
-            OutputMethod::Relay => self.backend.set_mode(Mode::Relay {
+        self.backend.set_mode(match wanted.method {
+            OutputMethod::Relay => Mode::Relay {
                 output: wanted.output.clone(),
-            }),
-            OutputMethod::Apo => {
-                self.backend.set_mode(Mode::Monitor);
-                if self.backend.apo_installed() {
-                    let profile = wanted.enabled.then_some(&wanted.profile);
-                    result = result.and(self.backend.apply_apo(profile));
-                }
-            }
+            },
+            OutputMethod::Unset | OutputMethod::Apo => Mode::Monitor,
+        });
+        let mut result = Ok(());
+        if self.backend.apo_installed() {
+            let in_apo = wanted.enabled && wanted.method == OutputMethod::Apo;
+            let guid = self
+                .microphones
+                .iter()
+                .find(|d| Some(&d.id) == wanted.microphone.as_ref())
+                .map(Device::guid);
+            result = self
+                .backend
+                .apply_apo(in_apo.then_some(&wanted.profile), guid);
         }
         self.applied = Some(wanted);
         self.applied_at = now;
@@ -278,6 +332,11 @@ impl App {
         let dt = ctx.input(|i| i.stable_dt).min(0.25);
         self.meter
             .update(self.status.peak, self.status.limiter_gain, dt);
+        self.microphones = self.backend.microphones();
+        (self.mic_status, self.lock_state) = self.backend.mic_status();
+        self.mic_input.update(self.mic_status.input_peak, 1.0, dt);
+        self.mic_output.update(self.mic_status.output_peak, 1.0, dt);
+        self.mic_unreached &= self.mic_status.streams == 0;
         let sample_rate = self.backend.take_samples(&mut self.samples) as f32;
         if sample_rate > 0.0 {
             let analyzer = self
@@ -292,6 +351,10 @@ impl App {
         // Animate only while someone is looking, games need the GPU.
         let focused = ctx.input(|i| i.focused);
         let silent = self.analyzer.as_ref().is_none_or(Analyzer::is_silent);
+        let silent = match self.page {
+            Page::Sound => silent,
+            Page::Microphone => self.mic_status.streams == 0 && !self.test.is_active(),
+        };
         let interval = match (focused, silent) {
             (true, false) => Duration::from_millis(16),
             (true, true) => Duration::from_millis(100),
@@ -329,6 +392,12 @@ impl App {
         let pressed = |modifiers, key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)))
         };
+        if self.page == Page::Microphone {
+            if ctx.memory(|m| m.focused().is_none()) && pressed(Modifiers::NONE, Key::Space) {
+                self.model.session.microphone.enabled ^= true;
+            }
+            return;
+        }
         let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         if pressed(ctrl_shift, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
             self.model.redo();
@@ -376,9 +445,24 @@ impl App {
         ui.horizontal_centered(|ui| {
             logo(ui);
             ui.label(RichText::new("rust-eq").font(theme::semibold(16.0)));
+            ui.add_space(20.0);
+            let pages = [(Page::Sound, "소리"), (Page::Microphone, "마이크")];
+            tabs(ui, &mut self.page, &pages);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let enabled = &mut self.model.session.enabled;
-                switch(ui, enabled, "이퀄라이저").on_hover_text("이퀄라이저 켜기/끄기 (Space)");
+                let session = &mut self.model.session;
+                let (enabled, name, hint) = match self.page {
+                    Page::Sound => (
+                        &mut session.enabled,
+                        "이퀄라이저",
+                        "이퀄라이저 켜기/끄기 (Space)",
+                    ),
+                    Page::Microphone => (
+                        &mut session.microphone.enabled,
+                        "내 목소리만 전달",
+                        "내 목소리만 전달 켜기/끄기 (Space)",
+                    ),
+                };
+                switch(ui, enabled, name).on_hover_text(hint);
                 let (text, color) = if *enabled {
                     ("켜짐", theme::TEXT)
                 } else {
@@ -386,8 +470,30 @@ impl App {
                 };
                 ui.label(RichText::new(text).font(theme::semibold(14.0)).color(color));
                 ui.add_space(12.0);
-                self.output_button(ui);
+                match self.page {
+                    Page::Sound => self.output_button(ui),
+                    Page::Microphone => self.microphone_menu(ui),
+                }
             });
+        });
+    }
+
+    fn microphone_menu(&mut self, ui: &mut Ui) {
+        let name = self
+            .microphone()
+            .map_or("마이크 없음".into(), |d| d.name.clone());
+        let ok = self.mic_notice().is_none();
+        let color = if ok { theme::ACCENT } else { theme::WARNING };
+        let response = header_button(ui, &name, Icon::Mic, color).on_hover_text("마이크 선택");
+        let device = &mut self.model.session.microphone.device;
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_min_width(220.0);
+            ui.selectable_value(device, None, "Windows 기본 마이크 따르기");
+            ui.separator();
+            for microphone in &self.microphones {
+                let id = Some(microphone.id.clone());
+                ui.selectable_value(device, id, &microphone.name);
+            }
         });
     }
 
@@ -412,23 +518,50 @@ impl App {
         };
         let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
-        let response = ui
-            .add(
-                egui::Button::new(
-                    RichText::new(format!("      {text}")).font(theme::regular(13.0)),
-                )
-                .corner_radius(theme::RADIUS)
-                .min_size(vec2(0.0, theme::CONTROL_HEIGHT)),
-            )
-            .on_hover_text("출력 설정 열기");
-        let icon = egui::Rect::from_center_size(
-            egui::pos2(response.rect.left() + 20.0, response.rect.center().y),
-            vec2(16.0, 16.0),
-        );
-        paint_icon(ui, icon, Icon::Output, color);
+        let response = header_button(ui, &text, Icon::Output, color);
+        let response = response.on_hover_text("출력 설정 열기");
         if response.clicked() {
             self.open(Dialog::Output);
         }
+    }
+
+    /// The reason why the microphone would not be filtered, with a remedy.
+    fn mic_notice(&self) -> Option<(String, &'static str, Outcome)> {
+        if !self.model.session.microphone.enabled {
+            return None;
+        }
+        let setup = "설정하기";
+        if !self.backend.apo_installed() {
+            return Some((
+                "아직 마이크에 적용되지 않습니다. Equalizer APO를 설치하세요.".into(),
+                setup,
+                Outcome::Open,
+            ));
+        }
+        let Some(device) = self.microphone() else {
+            return Some((
+                "마이크를 찾을 수 없습니다. 연결을 확인하거나 다른 마이크를 고르세요.".into(),
+                "소리 설정 열기",
+                Outcome::OpenSoundSettings,
+            ));
+        };
+        if !device.has_apo {
+            return Some((
+                format!(
+                    "아직 마이크에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
+                    device.name
+                ),
+                setup,
+                Outcome::Open,
+            ));
+        }
+        self.mic_unreached.then(|| {
+            (
+                "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.".into(),
+                "설정 보기",
+                Outcome::Open,
+            )
+        })
     }
 
     /// The reason why the user would not hear the equalizer, with a remedy.
@@ -482,7 +615,11 @@ impl App {
     }
 
     fn banner(&mut self, ui: &mut Ui) {
-        let Some((text, label, outcome)) = self.notice() else {
+        let (notice, dialog) = match self.page {
+            Page::Sound => (self.notice(), Dialog::Output),
+            Page::Microphone => (self.mic_notice(), Dialog::Microphone),
+        };
+        let Some((text, label, outcome)) = notice else {
             return;
         };
         Frame::new()
@@ -496,7 +633,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(ui, label, Emphasis::Normal, true).clicked() {
                             match outcome {
-                                Outcome::Open => self.open(Dialog::Output),
+                                Outcome::Open => self.open(dialog),
                                 other => self.outcome(ui.ctx(), other),
                             }
                         }
@@ -586,23 +723,95 @@ impl App {
         bands::strip(ui, &mut self.model, &self.meter);
     }
 
+    fn microphone_view(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 12.0;
+        self.banner(ui);
+        let view = microphone::View {
+            attached: self.mic_notice().is_none(),
+            in_use: self.mic_status.streams > 0,
+            lock: self.lock_state,
+            has_device: self.microphone().is_some(),
+            input: self.mic_input.level(),
+            output: self.mic_output.level(),
+            test: self.test.state(),
+        };
+        let settings = &mut self.model.session.microphone;
+        let Some(action) = microphone::show(ui, settings, &view) else {
+            return;
+        };
+        let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
+        let backend = &mut *self.backend;
+        let result = match action {
+            microphone::Action::Enroll => {
+                self.open(Dialog::Enroll);
+                Ok(())
+            }
+            microphone::Action::Record => self.test.record(backend, &device),
+            microphone::Action::Stop => {
+                self.test.stop();
+                Ok(())
+            }
+            microphone::Action::Play(heard) => {
+                let config = &self.model.session.microphone.voice;
+                self.test.play(backend, heard, config)
+            }
+        };
+        self.report(ui.ctx(), "녹음하거나 재생하지 못했습니다", result);
+    }
+
+    /// Continues recordings that run in the background.
+    fn update_recordings(&mut self, ctx: &Context) {
+        let was_recording = self.test.is_recording();
+        let config = &self.model.session.microphone.voice;
+        let problem = self.test.update(&mut *self.backend, config);
+        if was_recording && !self.test.is_recording() && problem.is_none() {
+            let set_up = self.voice.is_some() && self.microphone().is_some_and(|d| d.has_apo);
+            self.mic_unreached = set_up && self.mic_status.streams == 0;
+        }
+        if let Some(problem) = problem {
+            self.notify(ctx, format!("녹음하지 못했습니다: {problem}"), None);
+        }
+
+        let Some(result) = self.enrollment.as_mut().and_then(Enrollment::result) else {
+            return;
+        };
+        self.enrollment = None;
+        match result {
+            Ok(print) => {
+                let voice = &mut self.model.session.microphone.voice;
+                voice.print = Some(print);
+                voice.lock = true;
+                self.dialog = None;
+                self.notify(ctx, "내 목소리를 등록했습니다", None);
+            }
+            Err(problem) => self.notify(ctx, problem, None),
+        }
+    }
+
     fn show_dialog(&mut self, ctx: &Context) {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
+        let is_new = std::mem::take(&mut self.dialog_is_new);
         let system = System {
             devices: &self.devices,
             status: &self.status,
             apo_installed: self.backend.apo_installed(),
+            microphone: self.microphone(),
+            needs_reboot: self.mic_unreached,
+            enrollment: self.enrollment.as_ref(),
         };
-        let is_new = std::mem::take(&mut self.dialog_is_new);
-        let outcome = dialogs::show(ctx, &mut dialog, &mut self.model.session, &system, is_new);
+        // The system borrows the app, so the settings are edited on the side.
+        let mut session = self.model.session.clone();
+        let outcome = dialogs::show(ctx, &mut dialog, &mut session, &system, is_new);
+        self.model.session = session;
         if matches!(
             outcome,
             Outcome::Open
                 | Outcome::OpenDeviceSelector
                 | Outcome::OpenApoWebsite
                 | Outcome::OpenSoundSettings
+                | Outcome::StartEnrollment
         ) {
             self.dialog = Some(dialog);
         }
@@ -611,7 +820,17 @@ impl App {
 
     fn outcome(&mut self, ctx: &Context, outcome: Outcome) {
         match outcome {
-            Outcome::Open | Outcome::Close => {}
+            Outcome::Open => {}
+            Outcome::Close => self.enrollment = None,
+            Outcome::StartEnrollment => {
+                self.test.stop();
+                let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
+                match Enrollment::start(&mut *self.backend, &device) {
+                    Ok(enrollment) => self.enrollment = Some(enrollment),
+                    Err(e) => self.notify(ctx, format!("녹음하지 못했습니다: {e}"), None),
+                }
+            }
+            Outcome::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Outcome::SaveAs(name) => {
                 let result = self.step(|m| m.save_as(&name));
                 if self.report(ctx, "저장하지 못했습니다", result) {
@@ -689,10 +908,12 @@ impl App {
 
     fn handle_close(&mut self, ctx: &Context) {
         let requested = ctx.input(|i| i.viewport().close_requested());
-        // Closing a running relay silences the listening device.
-        if requested && !self.closing && self.status.state == State::Relaying {
+        // Closing a running relay silences the listening device, and others
+        // would suddenly hear the unfiltered microphone.
+        let relaying = self.status.state == State::Relaying;
+        if requested && !self.closing && (relaying || self.mic_status.streams > 0) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.open(Dialog::ConfirmClose);
+            self.open(Dialog::ConfirmClose { relaying });
         }
     }
 }
@@ -703,6 +924,7 @@ impl App {
         self.poll_audio(ctx);
         self.handle_close(ctx);
         self.shortcuts(ctx);
+        self.update_recordings(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
             self.import(ctx, &path);
@@ -718,20 +940,22 @@ impl App {
                     .inner_margin(Margin::symmetric(20, 0)),
             )
             .show(ctx, |ui| self.header(ui));
-        let action = SidePanel::left("presets")
-            .exact_width(248.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(theme::SIDEBAR).inner_margin(Margin {
-                left: 16,
-                right: 10,
-                top: 8,
-                bottom: 12,
-            }))
-            .show(ctx, |ui| sidebar::show(ui, &self.model))
-            .inner;
-        if let Some(action) = action {
-            self.preset_action(ctx, action);
+        if self.page == Page::Sound {
+            let action = SidePanel::left("presets")
+                .exact_width(248.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(theme::SIDEBAR).inner_margin(Margin {
+                    left: 16,
+                    right: 10,
+                    top: 8,
+                    bottom: 12,
+                }))
+                .show(ctx, |ui| sidebar::show(ui, &self.model))
+                .inner;
+            if let Some(action) = action {
+                self.preset_action(ctx, action);
+            }
         }
         CentralPanel::default()
             .frame(
@@ -739,12 +963,15 @@ impl App {
                     .fill(theme::BG)
                     .stroke(line)
                     .corner_radius(CornerRadius {
-                        nw: 12,
+                        nw: if self.page == Page::Sound { 12 } else { 0 },
                         ..CornerRadius::ZERO
                     })
                     .inner_margin(Margin::same(20)),
             )
-            .show(ctx, |ui| self.main_view(ui));
+            .show(ctx, |ui| match self.page {
+                Page::Sound => self.main_view(ui),
+                Page::Microphone => self.microphone_view(ui),
+            });
         self.show_dialog(ctx);
         self.show_toast(ctx);
 
@@ -762,6 +989,21 @@ impl eframe::App for App {
         // The window is gone, there is nobody left to tell about a failure.
         let _ = self.model.save_session();
     }
+}
+
+/// A device in the header.
+fn header_button(ui: &mut Ui, text: &str, icon: Icon, color: egui::Color32) -> egui::Response {
+    // Leaves room for the icon.
+    let text = RichText::new(format!("      {text}")).font(theme::regular(13.0));
+    let response = ui.add(
+        egui::Button::new(text)
+            .corner_radius(theme::RADIUS)
+            .min_size(vec2(0.0, theme::CONTROL_HEIGHT)),
+    );
+    let center = egui::pos2(response.rect.left() + 20.0, response.rect.center().y);
+    let rect = egui::Rect::from_center_size(center, vec2(16.0, 16.0));
+    paint_icon(ui, rect, icon, color);
+    response
 }
 
 /// Three slider bars.

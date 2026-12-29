@@ -167,14 +167,27 @@ pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
 }
 
 /// Output level display with peak decay.
-#[derive(Default)]
 pub struct LevelMeter {
     level_db: f32,
     limiting: f32,
 }
 
+impl Default for LevelMeter {
+    fn default() -> Self {
+        Self {
+            level_db: Self::FLOOR_DB,
+            limiting: 0.0,
+        }
+    }
+}
+
 impl LevelMeter {
     const FLOOR_DB: f32 = -60.0;
+
+    /// Position in the meter, 0 to 1.
+    pub fn level(&self) -> f32 {
+        (1.0 - self.level_db / Self::FLOOR_DB).clamp(0.0, 1.0)
+    }
 
     pub fn update(&mut self, peak: f32, limiter_gain: f32, dt: f32) {
         let fallen = self.level_db - 24.0 * dt;
@@ -477,9 +490,8 @@ fn output_meter(ui: &mut Ui, meter: &LevelMeter, rect: Rect) {
     let bar = Rect::from_center_size(body.center(), vec2(8.0, body.height()));
     let painter = ui.painter();
     painter.rect_filled(bar, CornerRadius::same(4), theme::TRACK);
-    let t = 1.0 - meter.level_db / LevelMeter::FLOOR_DB;
     let mut filled = bar;
-    filled.min.y = egui::lerp(bar.bottom()..=bar.top(), t.clamp(0.0, 1.0));
+    filled.min.y = egui::lerp(bar.bottom()..=bar.top(), meter.level());
     let color = if limiting {
         theme::WARNING
     } else {

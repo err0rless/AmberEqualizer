@@ -336,3 +336,97 @@ fn controls_have_names_and_fit_the_smallest_window() {
         }
     }
 }
+
+/// A demo system on which the microphone is ready to use.
+fn microphone_page(name: &str) -> Ui {
+    let mut ui = Ui::with(name, |b| {
+        b.microphones.iter_mut().for_each(|d| d.has_apo = true);
+    });
+    ui.click("마이크");
+    ui
+}
+
+/// Waits for background threads.
+fn wait_until(ui: &mut Ui, what: &str, done: impl Fn(&mut App) -> bool) {
+    for _ in 0..200 {
+        ui.harness.run_steps(2);
+        if done(ui.app()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{what} did not happen");
+}
+
+#[test]
+fn the_microphone_is_filtered_independently_of_the_equalizer() {
+    let mut ui = microphone_page("mic");
+    assert_eq!(ui.log.borrow().voice, None);
+    ui.click("내 목소리만 전달");
+    assert_eq!(ui.log.borrow().voice, Some(VoiceConfig::default()));
+    assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{mic}"));
+
+    // Neither switching the equalizer off nor the relay may disable it.
+    ui.click("소리");
+    ui.click("이퀄라이저");
+    assert_eq!(ui.log.borrow().apo, Some(None));
+    ui.app().model.session.method = OutputMethod::Relay;
+    ui.run();
+    assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{mic}"));
+
+    ui.click("마이크");
+    ui.key(Modifiers::NONE, Key::Space);
+    assert_eq!(ui.log.borrow().voice, None);
+    assert_eq!(ui.log.borrow().microphone, None);
+}
+
+#[test]
+fn another_microphone_can_be_chosen() {
+    let mut ui = microphone_page("mic-choice");
+    ui.click("내 목소리만 전달");
+    ui.click("      마이크(fifine Microphone)");
+    ui.click("마이크(HD Webcam)");
+    assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{cam}"));
+}
+
+#[test]
+fn enrolling_locks_the_microphone_to_the_user() {
+    let mut ui = microphone_page("enroll");
+    ui.click("내 목소리 등록");
+    ui.click("읽기 시작");
+    wait_until(&mut ui, "enrolment", |app| {
+        app.model.session.microphone.voice.print.is_some()
+    });
+    ui.run();
+    assert!(ui.app().dialog.is_none());
+    assert!(ui.app().model.session.microphone.voice.lock);
+    ui.click("다른 사람 목소리 막기 사용");
+    assert!(!ui.app().model.session.microphone.voice.lock);
+}
+
+#[test]
+fn a_test_recording_plays_the_result_with_current_settings() {
+    let mut ui = microphone_page("mic-test");
+    ui.click("      녹음 시작");
+    let log = ui.log.clone();
+    wait_until(&mut ui, "playback", |_| log.borrow().played == 1);
+    ui.run();
+    ui.click("      처리 전");
+    assert_eq!(ui.log.borrow().played, 2);
+    ui.run();
+    ui.app().model.session.microphone.voice.suppression = 0.3;
+    ui.click("      처리 후");
+    let log = ui.log.clone();
+    wait_until(&mut ui, "second playback", |_| log.borrow().played == 3);
+}
+
+#[test]
+fn microphone_setup_opens_the_tool() {
+    let mut ui = Ui::new("mic-setup");
+    ui.click("마이크");
+    assert!(ui.harness.query_by_label("설정하기").is_none());
+    ui.click("내 목소리만 전달");
+    ui.click("설정하기");
+    ui.click("설정 시작");
+    assert_eq!(ui.log.borrow().opened, ["device selector"]);
+}
