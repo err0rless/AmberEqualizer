@@ -1,6 +1,6 @@
-use std::sync::Arc;
-
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::VoicePrint;
 
 /// What a [`VoiceProcessor`](crate::VoiceProcessor) should do.
 ///
@@ -49,6 +49,11 @@ impl VoiceConfig {
         self.strictness = fix(self.strictness, default.strictness);
         self
     }
+
+    /// The voice that the lock has to follow, unless it is off.
+    pub(crate) fn locked_to(&self) -> Option<&VoicePrint> {
+        self.print.as_ref().filter(|_| self.lock)
+    }
 }
 
 /// Settings must stay loadable when a stored print is damaged or was made for
@@ -66,46 +71,6 @@ fn readable_print<'de, D: Deserializer<'de>>(source: D) -> Result<Option<VoicePr
     })
 }
 
-/// What identifies the user's voice, created by an [`Enroller`](crate::Enroller).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "Stored", into = "Stored")]
-pub struct VoicePrint(Arc<Vec<f32>>);
-
-/// Changes whenever older prints become useless.
-const VERSION: u32 = 0;
-
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    version: u32,
-    values: Vec<f32>,
-}
-
-impl VoicePrint {
-    pub(crate) fn new(values: Vec<f32>) -> Self {
-        Self(Arc::new(values))
-    }
-}
-
-impl From<VoicePrint> for Stored {
-    fn from(print: VoicePrint) -> Self {
-        Self {
-            version: VERSION,
-            values: Arc::unwrap_or_clone(print.0),
-        }
-    }
-}
-
-impl TryFrom<Stored> for VoicePrint {
-    type Error = &'static str;
-
-    fn try_from(stored: Stored) -> Result<Self, Self::Error> {
-        if stored.version != VERSION {
-            return Err("voice print of another version");
-        }
-        Ok(Self::new(stored.values))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,7 +81,7 @@ mod tests {
             suppression: 0.7,
             lock: true,
             strictness: 0.2,
-            print: Some(VoicePrint::new(vec![0.1, -0.5])),
+            print: Some(VoicePrint::new(&[0.1, -0.5])),
         };
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<VoiceConfig>(&text).unwrap(), config);
@@ -124,7 +89,12 @@ mod tests {
 
     #[test]
     fn unreadable_prints_are_dropped_but_the_rest_is_kept() {
-        for print in [r#"{"version":999,"values":[]}"#, "7", "null"] {
+        for print in [
+            r#"{"version":0,"values":[]}"#,
+            r#"{"version":1,"speech":"%"}"#,
+            "7",
+            "null",
+        ] {
             let text = format!(r#"{{"suppression":0.3,"print":{print}}}"#);
             let config: VoiceConfig = serde_json::from_str(&text).unwrap();
             assert_eq!(config.suppression, 0.3);
