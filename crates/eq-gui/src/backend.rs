@@ -43,6 +43,10 @@ pub trait Backend {
     /// Plays mono 48 kHz audio.
     fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>>;
 
+    /// Whether the app starts together with Windows.
+    fn autostart(&self) -> bool;
+    fn set_autostart(&mut self, on: bool) -> io::Result<()>;
+
     fn pick_import(&self) -> Option<PathBuf>;
     fn pick_export(&self, file_name: &str) -> Option<PathBuf>;
 }
@@ -210,6 +214,14 @@ mod system {
             Ok(Box::new(Player::start(audio)?))
         }
 
+        fn autostart(&self) -> bool {
+            crate::platform::autostart()
+        }
+
+        fn set_autostart(&mut self, on: bool) -> io::Result<()> {
+            crate::platform::set_autostart(on)
+        }
+
         fn pick_import(&self) -> Option<PathBuf> {
             rfd::FileDialog::new()
                 .set_title("프리셋 가져오기")
@@ -245,6 +257,7 @@ pub mod demo {
         pub microphone: Option<String>,
         pub voice: Option<VoiceConfig>,
         pub played: usize,
+        pub autostart: bool,
         pub opened: Vec<&'static str>,
     }
 
@@ -399,6 +412,15 @@ pub mod demo {
         fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
             self.log.borrow_mut().played += 1;
             Ok(Box::new(DemoJob(std::thread::spawn(|| {}))))
+        }
+
+        fn autostart(&self) -> bool {
+            self.log.borrow().autostart
+        }
+
+        fn set_autostart(&mut self, on: bool) -> io::Result<()> {
+            self.log.borrow_mut().autostart = on;
+            Ok(())
         }
 
         fn pick_import(&self) -> Option<PathBuf> {

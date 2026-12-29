@@ -74,6 +74,7 @@ pub struct App {
     enrollment: Option<Enrollment>,
     /// A recording did not reach the plugin although it is set up.
     mic_unreached: bool,
+    autostart: bool,
 
     applied: Option<Applied>,
     applied_at: f64,
@@ -94,6 +95,8 @@ pub struct App {
     dialog_is_new: bool,
     toast: Option<Toast>,
     closing: bool,
+    /// Frames until the window is minimized after the start.
+    minimize_in: Option<u8>,
 }
 
 impl App {
@@ -116,6 +119,7 @@ impl App {
             test: Test::default(),
             enrollment: None,
             mic_unreached: false,
+            autostart: backend.autostart(),
             voice: None,
             applied: None,
             applied_at: f64::NEG_INFINITY,
@@ -134,9 +138,15 @@ impl App {
                 until: 15.0,
             }),
             closing: false,
+            minimize_in: None,
             model,
             backend,
         }
+    }
+
+    /// The window only reacts to that once it has been shown.
+    pub fn start_minimized(&mut self) {
+        self.minimize_in = Some(2);
     }
 
     // --- Actions ---------------------------------------------------------
@@ -274,6 +284,10 @@ impl App {
 
     /// Brings the audio path in line with the session.
     fn sync_audio(&mut self, ctx: &Context) {
+        // Before the first scan the microphone would seem to be missing.
+        if self.devices.is_empty() && self.microphones.is_empty() {
+            return;
+        }
         let session = &self.model.session;
         let voice = session
             .microphone
@@ -734,6 +748,7 @@ impl App {
             input: self.mic_input.level(),
             output: self.mic_output.level(),
             test: self.test.state(),
+            autostart: self.autostart,
         };
         let settings = &mut self.model.session.microphone;
         let Some(action) = microphone::show(ui, settings, &view) else {
@@ -745,6 +760,12 @@ impl App {
             microphone::Action::Enroll => {
                 self.open(Dialog::Enroll);
                 Ok(())
+            }
+            microphone::Action::Autostart(on) => {
+                let result = backend.set_autostart(on);
+                self.autostart = backend.autostart();
+                self.report(ui.ctx(), "자동 시작을 바꾸지 못했습니다", result);
+                return;
             }
             microphone::Action::Record => self.test.record(backend, &device),
             microphone::Action::Stop => {
@@ -983,6 +1004,17 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
+        self.minimize_in = match self.minimize_in {
+            Some(0) => {
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                None
+            }
+            Some(frames) => {
+                ctx.request_repaint();
+                Some(frames - 1)
+            }
+            None => None,
+        };
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

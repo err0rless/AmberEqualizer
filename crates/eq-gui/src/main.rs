@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use eframe::egui::{IconData, ViewportBuilder};
 
 const TITLE: &str = "rust-eq";
+/// Argument for starting in the background.
+const MINIMIZED: &str = "--minimized";
 /// Vertical extent of the logo's bars, relative to its size.
 const LOGO_BARS: [(f32, f32); 3] = [(0.35, 0.85), (0.1, 0.9), (0.25, 0.65)];
 
@@ -43,11 +45,11 @@ fn main() -> eframe::Result {
             };
             #[cfg(not(windows))]
             let backend = backend::demo::DemoBackend::new();
-            Ok(Box::new(app::App::new(
-                &cc.egui_ctx,
-                &data_dir(),
-                Box::new(backend),
-            )))
+            let mut app = app::App::new(&cc.egui_ctx, &data_dir(), Box::new(backend));
+            if std::env::args().any(|arg| arg == MINIMIZED) {
+                app.start_minimized();
+            }
+            Ok(Box::new(app))
         }),
     )
 }

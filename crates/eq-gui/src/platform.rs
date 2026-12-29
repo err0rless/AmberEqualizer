@@ -1,5 +1,7 @@
 //! Window integration that eframe does not cover.
 
+use std::io;
+
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
@@ -8,6 +10,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
 use windows::core::{HSTRING, PCWSTR, w};
+use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::theme;
 
@@ -31,6 +35,30 @@ impl SingleInstance {
                 let _ = SetForegroundWindow(window);
             }
             None
+        }
+    }
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Whether this program starts when the user signs in.
+pub fn autostart() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN_KEY)
+        .and_then(|key| key.get_value::<String, _>(crate::TITLE))
+        .is_ok()
+}
+
+pub fn set_autostart(on: bool) -> io::Result<()> {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
+    if on {
+        let program = std::env::current_exe()?;
+        let command = format!("\"{}\" {}", program.display(), crate::MINIMIZED);
+        key.set_value(crate::TITLE, &command)
+    } else {
+        match key.delete_value(crate::TITLE) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
     }
 }

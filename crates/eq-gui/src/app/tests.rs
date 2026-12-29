@@ -430,3 +430,11 @@ fn microphone_setup_opens_the_tool() {
     ui.click("설정 시작");
     assert_eq!(ui.log.borrow().opened, ["device selector"]);
 }
+
+#[test]
+fn starting_with_windows_is_optional() {
+    let mut ui = microphone_page("autostart");
+    assert!(!ui.log.borrow().autostart);
+    ui.click("PC를 켤 때 자동으로 시작 사용");
+    assert!(ui.log.borrow().autostart);
+}

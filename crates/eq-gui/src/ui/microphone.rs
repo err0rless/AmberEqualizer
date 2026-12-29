@@ -16,6 +16,7 @@ pub enum Action {
     Record,
     Stop,
     Play(Heard),
+    Autostart(bool),
 }
 
 /// What the page shows apart from the settings.
@@ -30,6 +31,7 @@ pub struct View {
     pub input: f32,
     pub output: f32,
     pub test: TestState,
+    pub autostart: bool,
 }
 
 pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
@@ -43,7 +45,7 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
             let column = Rect::from_min_size(pos2(left, area.top()), vec2(width, area.height()));
             ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
-                status(ui, mic, view);
+                status(ui, mic, view, &mut action);
                 suppression(ui, mic);
                 only_me(ui, mic, &mut action);
                 test(ui, view, &mut action);
@@ -81,7 +83,7 @@ fn heading(ui: &mut Ui, title: &str, text: &str, controls: impl FnOnce(&mut Ui))
     });
 }
 
-fn status(ui: &mut Ui, mic: &Microphone, view: &View) {
+fn status(ui: &mut Ui, mic: &Microphone, view: &View, action: &mut Option<Action>) {
     let (title, text) = if !mic.enabled {
         (
             "꺼져 있습니다",
@@ -113,6 +115,17 @@ fn status(ui: &mut Ui, mic: &Microphone, view: &View) {
         let active = mic.enabled && view.in_use;
         meter(ui, "마이크", if active { view.input } else { 0.0 }, false);
         meter(ui, "전달", if active { view.output } else { 0.0 }, true);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let label = "PC를 켤 때 자동으로 시작";
+            ui.label(RichText::new(label).color(theme::MUTED).size(13.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let mut on = view.autostart;
+                if switch(ui, &mut on, "PC를 켤 때 자동으로 시작 사용").changed() {
+                    *action = Some(Action::Autostart(on));
+                }
+            });
+        });
     });
 }
 
