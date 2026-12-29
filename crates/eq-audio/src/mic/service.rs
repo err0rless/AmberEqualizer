@@ -208,14 +208,15 @@ impl Channel {
 /// While the engine filters this microphone, Windows only delivers the result.
 /// The original then comes from the engine.
 fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -> Result<()> {
-    /// Time to find out whether the engine sees the stream.
-    const SETTLE: Duration = Duration::from_millis(300);
+    /// Time for the engine to pick up the stream and to start a filter.
+    const SETTLE: Duration = Duration::from_millis(1500);
+    let filtering = lock(&shared.factory).is_some() && shared.connected.load(Relaxed);
     let com = Com::init()?;
     let recorder = Recorder::microphone(&Enumerator::new(&com)?, device, FILTER_RATE)?;
     let start = Instant::now();
     let mut last_audio = start;
     let (mut stereo, mut mono, mut tapped) = (Vec::new(), Vec::new(), Vec::new());
-    let mut from_engine = None;
+    let mut from_engine = (!filtering).then_some(false);
     loop {
         stereo.clear();
         recorder.read(&mut stereo)?;
@@ -226,8 +227,10 @@ fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -
         }
         mono.extend(stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
         tapped.append(&mut lock(&shared.tap));
-        if start.elapsed() > SETTLE {
-            let from_engine = *from_engine.get_or_insert(!tapped.is_empty());
+        if from_engine.is_none() && (!tapped.is_empty() || start.elapsed() > SETTLE) {
+            from_engine = Some(!tapped.is_empty());
+        }
+        if let Some(from_engine) = from_engine {
             if !sink(if from_engine { &tapped } else { &mono }) {
                 return Ok(());
             }
