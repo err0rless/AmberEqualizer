@@ -1,0 +1,414 @@
+//! Application state without any UI, so the rules can be tested directly.
+
+use std::path::{Path, PathBuf};
+
+use eq_core::{
+    Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile, read_json, write_json,
+};
+use serde::{Deserialize, Serialize};
+
+const UNDO_LIMIT: usize = 200;
+
+/// How the equalizer reaches the audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputMethod {
+    /// The user has not decided yet.
+    #[default]
+    Unset,
+    Apo,
+    Relay,
+}
+
+/// Everything that is restored on the next start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub enabled: bool,
+    pub profile: Profile,
+    pub preset_id: Option<String>,
+    pub method: OutputMethod,
+    pub relay_output: Option<String>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            profile: Profile::flat(),
+            preset_id: Some("factory.flat".into()),
+            method: OutputMethod::Unset,
+            relay_output: None,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    profile: Profile,
+    preset_id: Option<String>,
+}
+
+pub struct Model {
+    pub session: Session,
+    pub selected_band: Option<usize>,
+    library: PresetLibrary,
+    dir: PathBuf,
+    saved_session: Session,
+    committed: Snapshot,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+}
+
+impl Model {
+    /// Loads the state from `dir`. Problems are returned as messages.
+    pub fn load(dir: &Path) -> (Self, Vec<String>) {
+        let mut problems = Vec::new();
+        let (library, error) = PresetLibrary::load(&dir.join("presets.json"));
+        if let Some(e) = error {
+            problems.push(format!("프리셋을 불러오지 못했습니다: {e}"));
+        }
+        let mut session = match read_json::<Session>(&dir.join("session.json")) {
+            Ok(session) => session.unwrap_or_default(),
+            Err(e) => {
+                problems.push(format!("이전 설정을 불러오지 못했습니다: {e}"));
+                Session::default()
+            }
+        };
+        session.profile = session.profile.sanitized();
+        let mut this = Self {
+            saved_session: session.clone(),
+            committed: Snapshot {
+                profile: session.profile.clone(),
+                preset_id: session.preset_id.clone(),
+            },
+            session,
+            selected_band: None,
+            library,
+            dir: dir.into(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        this.fix_references();
+        this.committed = this.snapshot();
+        (this, problems)
+    }
+
+    pub fn library(&self) -> &PresetLibrary {
+        &self.library
+    }
+
+    pub fn save_session(&mut self) -> std::io::Result<()> {
+        if self.session != self.saved_session {
+            write_json(&self.dir.join("session.json"), &self.session)?;
+            self.saved_session = self.session.clone();
+        }
+        Ok(())
+    }
+
+    fn save_library(&self) -> std::io::Result<()> {
+        self.library.save(&self.dir.join("presets.json"))
+    }
+
+    // --- Presets ---------------------------------------------------------
+
+    pub fn preset(&self) -> Option<&Preset> {
+        self.library.get(self.session.preset_id.as_ref()?)
+    }
+
+    /// The current settings differ from the selected preset.
+    pub fn is_modified(&self) -> bool {
+        self.preset()
+            .is_none_or(|p| p.profile != self.session.profile)
+    }
+
+    /// Whether [`save`](Self::save) can overwrite the selected preset.
+    pub fn can_overwrite(&self) -> bool {
+        self.preset().is_some_and(Preset::is_user) && self.is_modified()
+    }
+
+    pub fn select_preset(&mut self, id: &str) {
+        if let Some(preset) = self.library.get(id) {
+            self.session.profile = preset.profile.clone();
+            self.session.preset_id = Some(id.into());
+            self.selected_band = None;
+        }
+    }
+
+    pub fn save(&mut self) -> std::io::Result<()> {
+        if let Some(id) = self.session.preset_id.clone()
+            && self.library.overwrite(&id, self.session.profile.clone())
+        {
+            self.save_library()?;
+        }
+        Ok(())
+    }
+
+    /// Suggested name for a new preset based on the current one.
+    pub fn suggested_name(&self) -> String {
+        let base = match self.preset() {
+            Some(p) if p.category == Category::User => p.name.clone(),
+            Some(p) => format!("내 {}", p.name),
+            None => "새 프리셋".into(),
+        };
+        self.library.unique_name(&base, None)
+    }
+
+    /// Stores the current settings as a new preset and selects it.
+    pub fn save_as(&mut self, name: &str) -> std::io::Result<()> {
+        let profile = self.session.profile.clone();
+        self.add_preset(name, profile)
+    }
+
+    pub fn add_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<()> {
+        let id = self.library.add(name, profile);
+        self.select_preset(&id);
+        self.save_library()
+    }
+
+    pub fn duplicate_preset(&mut self, id: &str) -> std::io::Result<()> {
+        match self.library.get(id).cloned() {
+            Some(preset) => self.add_preset(&preset.name, preset.profile),
+            None => Ok(()),
+        }
+    }
+
+    pub fn rename_preset(&mut self, id: &str, name: &str) -> std::io::Result<()> {
+        self.library.rename(id, name);
+        self.save_library()
+    }
+
+    pub fn delete_preset(&mut self, id: &str) -> std::io::Result<Option<(usize, Preset)>> {
+        let removed = self.library.remove(id);
+        self.save_library()?;
+        Ok(removed)
+    }
+
+    pub fn restore_preset(&mut self, index: usize, preset: Preset) -> std::io::Result<()> {
+        self.library.restore(index, preset);
+        self.save_library()
+    }
+
+    // --- Bands -----------------------------------------------------------
+
+    pub fn can_add_band(&self) -> bool {
+        self.session.profile.bands.len() < MAX_BANDS
+    }
+
+    /// Adds a band next to its neighbours in frequency and selects it.
+    pub fn add_band(&mut self, freq: f32, gain_db: f32) {
+        if !self.can_add_band() {
+            return;
+        }
+        let bands = &mut self.session.profile.bands;
+        let index = bands
+            .iter()
+            .position(|b| b.freq > freq)
+            .unwrap_or(bands.len());
+        bands.insert(index, Band::peak(freq, gain_db, Band::DEFAULT_Q));
+        self.selected_band = Some(index);
+    }
+
+    /// Adds a band in the widest gap between existing ones.
+    pub fn add_band_in_gap(&mut self) {
+        let mut freqs: Vec<f32> = self.session.profile.bands.iter().map(|b| b.freq).collect();
+        freqs.extend([20.0, 20_000.0]);
+        freqs.sort_by(f32::total_cmp);
+        let widest = freqs
+            .windows(2)
+            .max_by(|a, b| (a[1] / a[0]).total_cmp(&(b[1] / b[0])))
+            .map_or(1000.0, |w| (w[0] * w[1]).sqrt());
+        self.add_band(widest.round(), 0.0);
+    }
+
+    pub fn remove_band(&mut self, index: usize) {
+        if index < self.session.profile.bands.len() {
+            self.session.profile.bands.remove(index);
+            self.selected_band = None;
+        }
+    }
+
+    pub fn set_kind(&mut self, index: usize, kind: FilterKind) {
+        if let Some(band) = self.session.profile.bands.get_mut(index)
+            && band.kind != kind
+        {
+            // Narrow peaks make resonant shelves and pass filters.
+            let was_peak = matches!(band.kind, FilterKind::Peak | FilterKind::Notch);
+            let is_peak = matches!(kind, FilterKind::Peak | FilterKind::Notch);
+            if was_peak != is_peak {
+                band.q = if is_peak {
+                    Band::DEFAULT_Q
+                } else {
+                    Band::SHELF_Q
+                };
+            }
+            band.kind = kind;
+        }
+    }
+
+    pub fn reset_gains(&mut self) {
+        for band in &mut self.session.profile.bands {
+            band.gain_db = 0.0;
+        }
+    }
+
+    // --- History ---------------------------------------------------------
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            profile: self.session.profile.clone(),
+            preset_id: self.session.preset_id.clone(),
+        }
+    }
+
+    /// Whether there are changes that [`commit`](Self::commit) would record.
+    pub fn has_uncommitted(&self) -> bool {
+        self.committed.profile != self.session.profile
+            || self.committed.preset_id != self.session.preset_id
+    }
+
+    /// Ends an edit: everything since the last commit becomes one undo step.
+    pub fn commit(&mut self) {
+        if self.has_uncommitted() {
+            let current = self.snapshot();
+            let previous = std::mem::replace(&mut self.committed, current);
+            self.undo.push(previous);
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.has_uncommitted()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && !self.has_uncommitted()
+    }
+
+    pub fn undo(&mut self) {
+        self.commit();
+        if let Some(previous) = self.undo.pop() {
+            self.redo.push(self.committed.clone());
+            self.restore(previous);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        self.commit();
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(self.committed.clone());
+            self.restore(next);
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.session.profile = snapshot.profile.clone();
+        self.session.preset_id = snapshot.preset_id.clone();
+        self.committed = snapshot;
+        self.fix_references();
+    }
+
+    /// Drops a selection that no longer exists.
+    fn fix_references(&mut self) {
+        let bands = self.session.profile.bands.len();
+        self.selected_band = self.selected_band.filter(|i| *i < bands);
+        if self.preset().is_none() {
+            self.session.preset_id = None;
+            self.committed.preset_id = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(name: &str) -> (Model, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("eq-gui-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (Model::load(&dir).0, dir)
+    }
+
+    #[test]
+    fn edits_and_presets_can_be_undone() {
+        let (mut m, _) = model("undo");
+        m.session.profile.bands[3].gain_db = 1.0;
+        m.session.profile.bands[3].gain_db = 4.0;
+        m.commit();
+        m.select_preset("factory.rock");
+        m.commit();
+        assert!(!m.is_modified());
+
+        m.undo();
+        assert_eq!(m.session.profile.bands[3].gain_db, 4.0);
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.flat"));
+        assert!(m.is_modified());
+        m.undo();
+        assert!(!m.is_modified());
+        assert!(!m.can_undo());
+        m.redo();
+        m.redo();
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
+        assert!(!m.can_redo());
+    }
+
+    #[test]
+    fn save_overwrites_only_user_presets() {
+        let (mut m, _) = model("save");
+        m.session.profile.bands[0].gain_db = 5.0;
+        assert!(!m.can_overwrite());
+        assert_eq!(m.suggested_name(), "내 플랫");
+        m.save_as("내 플랫").unwrap();
+        assert!(!m.is_modified());
+        m.session.profile.bands[0].gain_db = 6.0;
+        assert!(m.can_overwrite());
+        m.save().unwrap();
+        assert!(!m.is_modified());
+        let factory = m.library().get("factory.flat").unwrap();
+        assert_eq!(factory.profile, Profile::flat());
+    }
+
+    #[test]
+    fn deleting_the_current_preset_keeps_the_sound() {
+        let (mut m, _) = model("delete");
+        m.save_as("x").unwrap();
+        m.commit();
+        let id = m.session.preset_id.clone().unwrap();
+        let (index, preset) = m.delete_preset(&id).unwrap().unwrap();
+        assert!(m.preset().is_none());
+        assert!(m.is_modified());
+        m.restore_preset(index, preset).unwrap();
+        assert!(!m.is_modified());
+    }
+
+    #[test]
+    fn session_survives_a_restart() {
+        let (mut m, dir) = model("restart");
+        m.save_as("게임").unwrap();
+        m.session.profile.bands[2].gain_db = -3.3;
+        m.session.method = OutputMethod::Relay;
+        m.session.relay_output = Some("id".into());
+        m.save_session().unwrap();
+        let (again, problems) = Model::load(&dir);
+        assert!(problems.is_empty());
+        assert_eq!(again.session, m.session);
+        assert_eq!(again.preset().unwrap().name, "게임");
+        assert!(!again.can_undo());
+    }
+
+    #[test]
+    fn new_bands_are_sorted_in() {
+        let (mut m, _) = model("bands");
+        m.add_band(700.0, 3.0);
+        assert_eq!(m.selected_band, Some(5));
+        while m.can_add_band() {
+            m.add_band_in_gap();
+        }
+        let bands = &m.session.profile.bands;
+        assert_eq!(bands.len(), MAX_BANDS);
+        assert!(bands.is_sorted_by(|a, b| a.freq <= b.freq));
+    }
+}

@@ -1,0 +1,58 @@
+//! Window integration that eframe does not cover.
+
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
+use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+};
+use windows::core::{HSTRING, PCWSTR, w};
+
+use crate::theme;
+
+/// Held for the lifetime of the process.
+pub struct SingleInstance(#[expect(dead_code)] HANDLE);
+
+impl SingleInstance {
+    /// Returns `None` and brings the other window to the front if the app is
+    /// already running. Two instances would overwrite each other's settings.
+    pub fn acquire(title: &str) -> Option<Self> {
+        // SAFETY: plain calls with valid strings.
+        unsafe {
+            let mutex = CreateMutexW(None, false, w!("Local\\rust-eq-instance")).ok()?;
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return Some(Self(mutex));
+            }
+            if let Ok(window) = FindWindowW(PCWSTR::null(), &HSTRING::from(title)) {
+                if IsIconic(window).as_bool() {
+                    let _ = ShowWindow(window, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(window);
+            }
+            None
+        }
+    }
+}
+
+/// Makes the title bar part of the app surface (Windows 11).
+pub fn style_title_bar(window: &impl HasWindowHandle) {
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let [r, g, b, _] = theme::SIDEBAR.to_array();
+    let color = u32::from_le_bytes([r, g, b, 0]);
+    // SAFETY: the window is alive and the attribute is a COLORREF. Older
+    // versions of Windows reject it, which is fine.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            HWND(handle.hwnd.get() as _),
+            DWMWA_CAPTION_COLOR,
+            (&raw const color).cast(),
+            size_of::<u32>() as u32,
+        );
+    }
+}

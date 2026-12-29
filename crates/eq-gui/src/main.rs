@@ -1,0 +1,88 @@
+// Do not open a console next to the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod backend;
+mod model;
+#[cfg(windows)]
+mod platform;
+mod theme;
+mod ui;
+
+use std::path::PathBuf;
+
+use eframe::egui::{IconData, ViewportBuilder};
+
+const TITLE: &str = "rust-eq";
+/// Vertical extent of the logo's bars, relative to its size.
+const LOGO_BARS: [(f32, f32); 3] = [(0.35, 0.85), (0.1, 0.9), (0.25, 0.65)];
+
+fn main() -> eframe::Result {
+    #[cfg(windows)]
+    let Some(_instance) = platform::SingleInstance::acquire(TITLE) else {
+        return Ok(());
+    };
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_icon(icon())
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([980.0, 640.0]),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        TITLE,
+        options,
+        Box::new(|cc| {
+            #[cfg(windows)]
+            let backend = {
+                platform::style_title_bar(cc);
+                backend::SystemBackend::new()?
+            };
+            #[cfg(not(windows))]
+            let backend = backend::demo::DemoBackend::new();
+            Ok(Box::new(app::App::new(
+                &cc.egui_ctx,
+                &data_dir(),
+                Box::new(backend),
+            )))
+        }),
+    )
+}
+
+/// `RUST_EQ_DATA` overrides the location, for example for test runs.
+fn data_dir() -> PathBuf {
+    std::env::var_os("RUST_EQ_DATA")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join(TITLE)))
+        .unwrap_or_else(|| std::env::temp_dir().join(TITLE))
+}
+
+/// The logo on a rounded square.
+fn icon() -> IconData {
+    const SIZE: usize = 64;
+    let size = SIZE as f32;
+    let radius = 14.0;
+    let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (radius - x).max(x - (size - radius)).max(0.0);
+            let dy = (radius - y).max(y - (size - radius)).max(0.0);
+            let alpha = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            let on_bar = LOGO_BARS.iter().enumerate().any(|(i, (top, bottom))| {
+                let center = size * (0.27 + 0.23 * i as f32);
+                (x - center).abs() <= 4.0 && (top * size..=bottom * size).contains(&y)
+            });
+            let color = if on_bar { theme::ACCENT } else { theme::RAISED };
+            let [r, g, b, _] = color.to_array();
+            rgba.extend([r, g, b, (alpha * 255.0) as u8]);
+        }
+    }
+    IconData {
+        rgba,
+        width: SIZE as u32,
+        height: SIZE as u32,
+    }
+}

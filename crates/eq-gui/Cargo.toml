@@ -1,0 +1,34 @@
+[package]
+name = "eq-gui"
+description = "Desktop equalizer for games and music"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rust-eq"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["accesskit", "glow", "wayland", "x11"] }
+eq-audio.workspace = true
+eq-core.workspace = true
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+rfd = { version = "0.16", default-features = false }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+egui_kittest = "0.33"
+
+[lints]
+workspace = true

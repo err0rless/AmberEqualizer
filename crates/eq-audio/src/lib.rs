@@ -68,3 +68,9 @@ pub struct Status {
 pub fn open_sound_settings() -> std::io::Result<()> {
     wasapi::shell_open("ms-settings:sound")
 }
+
+/// Opens the Equalizer APO project page in the browser.
+#[cfg(windows)]
+pub fn open_apo_website() -> std::io::Result<()> {
+    wasapi::shell_open("https://sourceforge.net/projects/equalizerapo/")
+}

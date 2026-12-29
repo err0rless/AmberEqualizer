@@ -1,0 +1,123 @@
+//! Colours, fonts and egui style.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
+    Stroke, TextStyle, Theme, Vec2, Visuals, style::WidgetVisuals, vec2,
+};
+
+pub const BG: Color32 = Color32::from_rgb(0x0f, 0x11, 0x16);
+pub const SIDEBAR: Color32 = Color32::from_rgb(0x13, 0x16, 0x1c);
+pub const SURFACE: Color32 = Color32::from_rgb(0x17, 0x1a, 0x21);
+pub const RAISED: Color32 = Color32::from_rgb(0x20, 0x24, 0x2d);
+pub const HOVER: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x3a);
+pub const LINE: Color32 = Color32::from_rgb(0x26, 0x2b, 0x35);
+pub const TRACK: Color32 = Color32::from_rgb(0x2c, 0x32, 0x3e);
+
+pub const TEXT: Color32 = Color32::from_rgb(0xea, 0xed, 0xf3);
+pub const MUTED: Color32 = Color32::from_rgb(0x98, 0xa1, 0xb3);
+pub const FAINT: Color32 = Color32::from_rgb(0x6c, 0x75, 0x87);
+
+pub const ACCENT: Color32 = Color32::from_rgb(0x4f, 0xd8, 0xae);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(0x08, 0x1c, 0x15);
+pub const WARNING: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x5b);
+pub const DANGER: Color32 = Color32::from_rgb(0xf0, 0x71, 0x78);
+
+pub const RADIUS: CornerRadius = CornerRadius::same(8);
+pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);
+pub const CONTROL_HEIGHT: f32 = 32.0;
+
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+pub fn apply(ctx: &Context) {
+    ctx.set_fonts(fonts());
+    ctx.set_theme(Theme::Dark);
+    ctx.all_styles_mut(|style| {
+        style.visuals = visuals();
+        style.text_styles = [
+            (TextStyle::Heading, semibold(20.0)),
+            (TextStyle::Body, regular(14.0)),
+            (TextStyle::Button, regular(14.0)),
+            (TextStyle::Small, regular(12.0)),
+            (TextStyle::Monospace, regular(14.0)),
+        ]
+        .into();
+        let spacing = &mut style.spacing;
+        spacing.item_spacing = vec2(8.0, 8.0);
+        spacing.button_padding = vec2(12.0, 6.0);
+        spacing.interact_size = Vec2::new(40.0, CONTROL_HEIGHT);
+        spacing.menu_margin = Margin::same(6);
+        style.interaction.selectable_labels = false;
+        style.interaction.tooltip_delay = 0.35;
+    });
+}
+
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::empty();
+    let mut add = |name: &str, bytes: &'static [u8], families: &[FontFamily]| {
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        for family in families {
+            fonts
+                .families
+                .entry(family.clone())
+                .or_default()
+                .push(name.into());
+        }
+    };
+    add(
+        "regular",
+        include_bytes!("../assets/fonts/Pretendard-Regular.otf"),
+        &[FontFamily::Proportional, FontFamily::Monospace],
+    );
+    add(
+        "semibold",
+        include_bytes!("../assets/fonts/Pretendard-SemiBold.otf"),
+        &[FontFamily::Name("semibold".into())],
+    );
+    fonts
+}
+
+fn visuals() -> Visuals {
+    let widget = |fill: Color32, text: Color32| WidgetVisuals {
+        bg_fill: fill,
+        weak_bg_fill: fill,
+        bg_stroke: Stroke::NONE,
+        corner_radius: RADIUS,
+        fg_stroke: Stroke::new(1.0, text),
+        expansion: 0.0,
+    };
+    let mut v = Visuals::dark();
+    v.override_text_color = None;
+    v.panel_fill = BG;
+    v.window_fill = SURFACE;
+    v.window_stroke = Stroke::new(1.0, LINE);
+    v.window_corner_radius = CARD_RADIUS;
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_shadow = Shadow::NONE;
+    v.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(110),
+    };
+    v.extreme_bg_color = BG;
+    v.text_edit_bg_color = Some(BG);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.30);
+    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.widgets.noninteractive = widget(SURFACE, TEXT);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+    v.widgets.inactive = widget(RAISED, TEXT);
+    v.widgets.hovered = widget(HOVER, TEXT);
+    v.widgets.active = widget(HOVER, TEXT);
+    v.widgets.open = widget(HOVER, TEXT);
+    v
+}
