@@ -72,8 +72,12 @@ pub struct App {
 impl App {
     pub fn new(ctx: &Context, dir: &Path, backend: Box<dyn Backend>) -> Self {
         theme::apply(ctx);
-        let (model, problems) = Model::load(dir);
-        let first_start = model.session.method == OutputMethod::Unset;
+        let (mut model, problems) = Model::load(dir);
+        // The recommended method needs no decision, only its setup.
+        if model.session.method == OutputMethod::Unset {
+            model.session.method = OutputMethod::Apo;
+        }
+        let needs_install = model.session.method == OutputMethod::Apo && !backend.apo_installed();
         Self {
             last_profile: model.session.profile.clone(),
             devices: Vec::new(),
@@ -85,7 +89,7 @@ impl App {
             analyzer: None,
             samples: Vec::new(),
             meter: LevelMeter::default(),
-            dialog: first_start.then_some(Dialog::Output),
+            dialog: needs_install.then_some(Dialog::Output),
             dialog_is_new: true,
             toast: (!problems.is_empty()).then(|| Toast {
                 text: problems.join("\n"),
@@ -397,7 +401,7 @@ impl App {
         let text = match (self.model.session.method, device) {
             (OutputMethod::Unset, _) => "출력 설정".into(),
             (_, None) => "장치 없음".into(),
-            (OutputMethod::Apo, Some(d)) => format!("{}  ·  Equalizer APO", d.name),
+            (OutputMethod::Apo, Some(d)) => d.name.clone(),
             (OutputMethod::Relay, Some(d)) if self.status.state == State::Relaying => {
                 format!("{}  ·  중계 {:.0} ms", d.name, self.status.latency_ms)
             }
@@ -426,15 +430,11 @@ impl App {
 
     /// The reason why the user would not hear the equalizer, with a remedy.
     fn notice(&self) -> Option<(String, &'static str, Outcome)> {
-        let setup = "출력 설정";
+        let setup = "설정하기";
         match self.model.session.method {
-            OutputMethod::Unset => Some((
-                "아직 소리에 적용되지 않습니다. 적용 방식을 선택하세요.".into(),
-                setup,
-                Outcome::Open,
-            )),
+            OutputMethod::Unset => None,
             OutputMethod::Apo if !self.backend.apo_installed() => Some((
-                "Equalizer APO가 설치되어 있지 않아 소리가 바뀌지 않습니다.".into(),
+                "아직 소리에 적용되지 않습니다. Equalizer APO를 설치하세요.".into(),
                 setup,
                 Outcome::Open,
             )),
@@ -443,11 +443,11 @@ impl App {
                 (!device.has_apo).then(|| {
                     (
                         format!(
-                            "{}에 Equalizer APO가 적용되어 있지 않아 소리가 바뀌지 않습니다.",
+                            "아직 소리에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
                             device.name
                         ),
-                        "장치에 적용",
-                        Outcome::OpenDeviceSelector,
+                        setup,
+                        Outcome::Open,
                     )
                 })
             }

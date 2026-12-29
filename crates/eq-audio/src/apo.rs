@@ -49,7 +49,11 @@ impl Apo {
     /// Makes `profile` audible, or bypasses the equalizer with `None`.
     pub fn apply(&mut self, profile: Option<&Profile>) -> io::Result<()> {
         let body = match profile {
-            Some(profile) => eq_core::apo::export(profile),
+            // Without the condition, microphones would be equalized, too.
+            Some(profile) => format!(
+                "If: stage != \"capture\"\n{}EndIf:\n",
+                eq_core::apo::export(profile)
+            ),
             None => "# 꺼짐\n".into(),
         };
         if self.written.as_ref() == Some(&body) {

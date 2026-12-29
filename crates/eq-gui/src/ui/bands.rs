@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     self, Align, Align2, ComboBox, CornerRadius, DragValue, EventFilter, Frame, Layout, Margin,
-    Rect, Response, RichText, ScrollArea, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_core::{Band, FilterKind, gain_to_db, ranges};
 
@@ -41,15 +41,11 @@ fn kind_hint(kind: FilterKind) -> &'static str {
     }
 }
 
-fn card() -> Frame {
+/// Controls for the selected band.
+pub fn editor(ui: &mut Ui, model: &mut Model) {
     Frame::new()
         .fill(theme::SURFACE)
         .corner_radius(theme::CARD_RADIUS)
-}
-
-/// Controls for the selected band.
-pub fn editor(ui: &mut Ui, model: &mut Model) {
-    card()
         .inner_margin(Margin::symmetric(16, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -193,24 +189,22 @@ impl LevelMeter {
 
 /// All band sliders and the preamp.
 pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
-    let gap = 12.0;
-    let bands_width = ui.available_width() - PREAMP_WIDTH - gap;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        ui.allocate_ui(vec2(bands_width, STRIP_HEIGHT), |ui| {
-            card().inner_margin(Margin::same(8)).show(ui, |ui| {
-                ui.set_width(bands_width - 16.0);
-                ui.set_height(STRIP_HEIGHT - 16.0);
-                band_sliders(ui, model);
-            });
-        });
-        card()
-            .inner_margin(Margin::symmetric(14, 10))
-            .show(ui, |ui| {
-                ui.set_width(PREAMP_WIDTH - 28.0);
-                ui.set_height(STRIP_HEIGHT - 20.0);
-                preamp(ui, model, meter);
-            });
+    const GAP: f32 = 12.0;
+    let size = vec2(ui.available_width(), STRIP_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let split = rect.right() - PREAMP_WIDTH;
+    let left = Rect::from_min_max(rect.min, pos2(split - GAP, rect.bottom()));
+    let right = Rect::from_min_max(pos2(split, rect.top()), rect.max);
+    for card in [left, right] {
+        ui.painter()
+            .rect_filled(card, theme::CARD_RADIUS, theme::SURFACE);
+    }
+    ui.scope_builder(UiBuilder::new().max_rect(left.shrink(8.0)), |ui| {
+        band_sliders(ui, model);
+    });
+    let inner = right.shrink2(vec2(14.0, 10.0));
+    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+        preamp(ui, model, meter);
     });
 }
 
@@ -229,7 +223,7 @@ fn band_sliders(ui: &mut Ui, model: &mut Model) {
     ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let free = ui.available_width() - width * count as f32;
                 ui.add_space((free / 2.0).max(0.0));

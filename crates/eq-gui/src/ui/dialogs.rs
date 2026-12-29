@@ -1,8 +1,8 @@
 //! Modal dialogs.
 
 use eframe::egui::{
-    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, Response, RichText,
-    Sense, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Sense, Stroke,
+    TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
 
@@ -48,7 +48,7 @@ pub fn show(
     just_opened: bool,
 ) -> Outcome {
     let width = match dialog {
-        Dialog::Output => 560.0,
+        Dialog::Output => 500.0,
         _ => 380.0,
     };
     let modal = Modal::new(Id::new("dialog"))
@@ -164,131 +164,51 @@ fn confirm_close(ui: &mut Ui) -> Outcome {
 fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
     let mut outcome = Outcome::Open;
     ui.horizontal(|ui| {
-        title(ui, "출력 설정");
+        title(ui, "소리에 적용하기");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Close, "닫기", true).clicked() {
                 outcome = Outcome::Close;
             }
         });
     });
-    muted(ui, "이퀄라이저를 소리에 적용하는 방식을 선택하세요.");
-    ui.add_space(8.0);
+    let relay = session.method == OutputMethod::Relay;
+    let details = if relay {
+        relay_details(ui, &mut session.relay_output, system)
+    } else {
+        apo_details(ui, system)
+    };
+    outcome = details.unwrap_or(outcome);
 
-    let apo = method(
-        ui,
-        session.method == OutputMethod::Apo,
-        "Equalizer APO",
-        "게임 권장",
-        "Windows 안에서 처리해 지연이 없습니다. 앱을 닫아도 유지됩니다.",
-        |ui| {
-            if let Some(o) = apo_details(ui, system) {
-                outcome = o;
-            }
-        },
-    );
-    if apo.clicked() {
-        session.method = OutputMethod::Apo;
-    }
     ui.add_space(4.0);
-    let relay = method(
-        ui,
-        session.method == OutputMethod::Relay,
-        "중계",
-        "설치 불필요",
-        "기본 출력의 소리를 보정해 다른 장치로 들려줍니다. 약 30 ms 늦고, 출력 장치가 두 개 필요합니다.",
-        |ui| {
-            if let Some(o) = relay_details(ui, session_output(session), system) {
-                outcome = o;
-            }
-        },
-    );
-    if relay.clicked() {
-        session.method = OutputMethod::Relay;
+    let (other, text) = if relay {
+        (OutputMethod::Apo, "지연 없는 기본 방식으로 돌아가기")
+    } else {
+        (
+            OutputMethod::Relay,
+            "재부팅 없이 바로 써 보기 (소리가 약 30 ms 늦습니다)",
+        )
+    };
+    if ui.link(RichText::new(text).color(theme::ACCENT)).clicked() {
+        session.method = other;
     }
-    footer(ui, |ui| {
-        let done = button(
-            ui,
-            "완료",
-            Emphasis::Primary,
-            session.method != OutputMethod::Unset,
-        );
-        if done.clicked() {
-            outcome = Outcome::Close;
-        }
-    });
     outcome
 }
 
-fn session_output(session: &mut Session) -> &mut Option<String> {
-    &mut session.relay_output
-}
-
-/// A selectable card that shows `details` while selected.
-fn method(
-    ui: &mut Ui,
-    selected: bool,
-    name: &str,
-    badge: &str,
-    description: &str,
-    details: impl FnOnce(&mut Ui),
-) -> Response {
-    let stroke = if selected {
-        Stroke::new(1.5, theme::ACCENT)
-    } else {
-        Stroke::new(1.0, theme::LINE)
-    };
-    let mut frame = Frame::new()
-        .fill(theme::BG)
-        .stroke(stroke)
-        .corner_radius(theme::CARD_RADIUS)
-        .inner_margin(Margin::same(16))
-        .begin(ui);
-    let header = {
-        let ui = &mut frame.content_ui;
-        ui.set_width(ui.available_width());
-        let header = ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                radio(ui, selected);
-                ui.label(RichText::new(name).font(theme::semibold(15.0)));
-                Frame::new()
-                    .fill(theme::RAISED)
-                    .corner_radius(6)
-                    .inner_margin(Margin::symmetric(8, 2))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(badge).small().color(theme::MUTED));
-                    });
-            });
-            muted(ui, description);
+fn steps(ui: &mut Ui, steps: &[&str]) {
+    for (i, step) in steps.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            ui.painter()
+                .circle_filled(rect.center(), 11.0, theme::RAISED);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                i + 1,
+                theme::semibold(12.0),
+                theme::TEXT,
+            );
+            ui.add(egui::Label::new(*step).wrap());
         });
-        if selected {
-            ui.add_space(4.0);
-            details(ui);
-        }
-        header.response.rect
-    };
-    frame.end(ui);
-    let response = ui.interact(header.expand(12.0), ui.id().with(name), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, name));
-    if selected {
-        response
-    } else {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    }
-}
-
-fn radio(ui: &mut Ui, selected: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-    let color = if selected {
-        theme::ACCENT
-    } else {
-        theme::FAINT
-    };
-    ui.painter()
-        .circle_stroke(rect.center(), 7.0, Stroke::new(1.5, color));
-    if selected {
-        ui.painter()
-            .circle_filled(rect.center(), 3.5, theme::ACCENT);
     }
 }
 
@@ -314,37 +234,59 @@ fn check(ui: &mut Ui, ok: bool, text: &str, action: Option<&str>) -> bool {
 
 fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
     if !system.apo_installed {
-        return check(
+        muted(
             ui,
-            false,
-            "Equalizer APO가 설치되어 있지 않습니다",
-            Some("다운로드 페이지"),
-        )
+            "무료 프로그램 Equalizer APO를 한 번 설치하면 모든 게임과 음악에 지연 없이 적용됩니다.",
+        );
+        ui.add_space(8.0);
+        steps(
+            ui,
+            &[
+                "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
+                "설치 중 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다.",
+                "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
+            ],
+        );
+        return footer(ui, |ui| {
+            button(ui, "다운로드 페이지", Emphasis::Primary, true).clicked()
+        })
         .then_some(Outcome::OpenApoWebsite);
     }
-    check(ui, true, "Equalizer APO 설치됨", None);
     let device = system.devices.iter().find(|d| d.is_default)?;
     if device.has_apo {
-        check(ui, true, &format!("{}에 적용됨", device.name), None);
+        ui.add_space(4.0);
+        check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+        muted(ui, "지연이 없고, 앱을 닫아도 유지됩니다.");
         return None;
     }
-    let open = check(
+    muted(
         ui,
-        false,
-        &format!("{}에 아직 적용되지 않음", device.name),
-        Some("장치에 적용"),
+        &format!(
+            "{}에 한 번만 설정하면 모든 게임과 음악에 지연 없이 적용됩니다.",
+            device.name
+        ),
     );
-    ui.label(
-        RichText::new(
-            "열리는 창에서 장치를 체크하고 확인을 누르세요. 관리자 승인과 재부팅이 필요합니다.",
-        )
-        .small()
-        .color(theme::MUTED),
+    ui.add_space(8.0);
+    steps(
+        ui,
+        &[
+            "설정 시작을 누르고 관리자 승인을 허용합니다.",
+            &format!("목록에서 {} 항목을 체크하고 확인을 누릅니다.", device.name),
+            "PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
+        ],
     );
-    open.then_some(Outcome::OpenDeviceSelector)
+    footer(ui, |ui| {
+        button(ui, "설정 시작", Emphasis::Primary, true).clicked()
+    })
+    .then_some(Outcome::OpenDeviceSelector)
 }
 
 fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> Option<Outcome> {
+    muted(
+        ui,
+        "Windows 기본 출력의 소리를 보정해 실제로 듣는 장치로 보냅니다. 출력 장치가 두 개 필요하고, 앱이 켜져 있어야 합니다.",
+    );
+    ui.add_space(8.0);
     ui.label(RichText::new("실제로 듣는 장치").font(theme::semibold(13.0)));
     for device in system.devices {
         let selected = output.as_ref() == Some(&device.id);

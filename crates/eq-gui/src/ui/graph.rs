@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(tidy_freq(63.4), 63.0);
         assert_eq!(tidy_freq(1234.0), 1250.0);
         assert_eq!(tidy_gain(0.2), 0.0);
-        assert_eq!(tidy_gain(-3.14159), -3.1);
+        assert_eq!(tidy_gain(-3.16), -3.2);
         assert_eq!(scroll_q(12.0, -3.0), 12.0);
         assert!(scroll_q(1.0, 1.0) < 1.0);
     }
