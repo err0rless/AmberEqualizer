@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, w};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -28,7 +28,8 @@ impl SingleInstance {
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 return Some(Self(mutex));
             }
-            if let Ok(window) = FindWindowW(PCWSTR::null(), &HSTRING::from(title)) {
+            // The class of winit windows. A folder window may have our title.
+            if let Ok(window) = FindWindowW(w!("Window Class"), &HSTRING::from(title)) {
                 if IsIconic(window).as_bool() {
                     let _ = ShowWindow(window, SW_RESTORE);
                 }

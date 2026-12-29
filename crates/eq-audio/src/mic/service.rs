@@ -75,7 +75,7 @@ impl MicEngine {
         let quit = Arc::new(AtomicBool::new(false));
         let thread = thread::Builder::new().name("eq-record".into()).spawn({
             let (shared, quit) = (shared.clone(), quit.clone());
-            move || record(&shared, &device, |audio| !quit.load(Relaxed) && sink(audio))
+            move || record(&shared, &device, &quit, &mut sink)
         })?;
         Ok(Recording {
             shared,
@@ -208,7 +208,12 @@ impl Channel {
 ///
 /// While the engine filters this microphone, Windows only delivers the result.
 /// The original then comes from the engine.
-fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -> Result<()> {
+fn record(
+    shared: &Shared,
+    device: &str,
+    quit: &AtomicBool,
+    sink: &mut impl FnMut(&[f32]) -> bool,
+) -> Result<()> {
     /// Time for the engine to pick up the stream and to start a filter.
     const SETTLE: Duration = Duration::from_millis(1500);
     let filtering = lock(&shared.factory).is_some() && shared.connected.load(Relaxed);
@@ -218,7 +223,7 @@ fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -
     let mut last_audio = start;
     let (mut stereo, mut mono, mut tapped) = (Vec::new(), Vec::new(), Vec::new());
     let mut from_engine = (!filtering).then_some(false);
-    loop {
+    while !quit.load(Relaxed) {
         stereo.clear();
         recorder.read(&mut stereo)?;
         if !stereo.is_empty() {
@@ -240,6 +245,7 @@ fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -
         }
         thread::sleep(Duration::from_millis(10));
     }
+    Ok(())
 }
 
 /// What the user can do about a failed recording.

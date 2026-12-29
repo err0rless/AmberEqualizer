@@ -19,10 +19,11 @@ impl Rates {
     const RESERVE: usize = 4;
 
     pub fn new(stream_rate: u32, filter_rate: u32) -> Self {
+        let speed = stream_rate as f64 / filter_rate as f64;
         Self {
-            speed: stream_rate as f64 / filter_rate as f64,
-            up: Resampler::new(),
-            down: Resampler::new(),
+            speed,
+            up: Resampler::for_speed(speed),
+            down: Resampler::for_speed(1.0 / speed),
             primed: false,
             stereo: Vec::new(),
             mono: Vec::new(),
@@ -87,6 +88,44 @@ mod tests {
     impl VoiceFilter for Copy {
         fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
             output.extend_from_slice(input);
+        }
+    }
+
+    /// Energy of a tone after the conversion, relative to the input.
+    fn passed(rate: u32, freq: f32) -> f32 {
+        let mut rates = Rates::new(rate, 48_000);
+        let step = freq * std::f32::consts::TAU / rate as f32;
+        let input: Vec<f32> = (0..rate as usize)
+            .map(|i| (i as f32 * step).sin())
+            .collect();
+        let mut output = Vec::new();
+        for block in input.chunks(rate as usize / 100) {
+            rates.process(block, &mut Copy, &mut output);
+        }
+        let middle = &output[output.len() / 4..output.len() * 3 / 4];
+        middle.iter().map(|x| x * x).sum::<f32>() / middle.len() as f32 * 2.0
+    }
+
+    #[test]
+    fn ultrasound_does_not_fold_back() {
+        for rate in [96_000, 192_000] {
+            assert!(passed(rate, 30_000.0) < 1e-5, "{rate} Hz");
+            assert!((passed(rate, 15_000.0) - 1.0).abs() < 0.02, "{rate} Hz");
+        }
+    }
+
+    #[test]
+    fn any_block_length_keeps_the_timing() {
+        for rate in [44_100, 88_200, 192_000] {
+            let mut rates = Rates::new(rate, 48_000);
+            let (mut sent, mut output) = (0, Vec::new());
+            for b in 0..5000 {
+                let block = vec![0.1; 100 + b * 37 % 400];
+                sent += block.len() as i64;
+                rates.process(&block, &mut Copy, &mut output);
+                let lead = output.len() as i64 - sent;
+                assert!((0..=8).contains(&lead), "{rate} Hz, block {b}: {lead}");
+            }
         }
     }
 

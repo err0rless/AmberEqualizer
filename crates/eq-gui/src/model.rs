@@ -3,12 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use eq_core::{
-    Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile, read_json, write_json,
+    Band, Category, FilterKind, LibraryError, MAX_BANDS, Preset, PresetLibrary, Profile, read_json,
+    set_aside, write_json,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::voice::Microphone;
 
+const PRESETS: &str = "presets.json";
+const SESSION: &str = "session.json";
 const UNDO_LIMIT: usize = 200;
 /// The preset that changes nothing.
 pub const NEUTRAL: &str = "factory.flat";
@@ -68,6 +71,10 @@ pub struct Model {
     library: PresetLibrary,
     dir: PathBuf,
     saved_session: Session,
+    /// The last attempt to write the presets failed.
+    presets_unsaved: bool,
+    /// Files that exist but could not be read. They must not be overwritten.
+    unread: Vec<&'static str>,
     committed: Snapshot,
     undo: Vec<Step>,
     redo: Vec<Step>,
@@ -77,13 +84,20 @@ impl Model {
     /// Loads the state from `dir`. Problems are returned as messages.
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
-        let (library, error) = PresetLibrary::load(&dir.join("presets.json"));
+        let mut unread = Vec::new();
+        let (library, error) = PresetLibrary::load(&dir.join(PRESETS));
         if let Some(e) = error {
+            if matches!(e, LibraryError::Io(_)) {
+                unread.push(PRESETS);
+            }
             problems.push(format!("프리셋을 불러오지 못했습니다: {e}"));
         }
-        let mut session = match read_json::<Session>(&dir.join("session.json")) {
+        let mut session = match read_json::<Session>(&dir.join(SESSION)) {
             Ok(session) => session.unwrap_or_default(),
             Err(e) => {
+                if matches!(e, LibraryError::Io(_)) {
+                    unread.push(SESSION);
+                }
                 problems.push(format!("이전 설정을 불러오지 못했습니다: {e}"));
                 Session::default()
             }
@@ -97,6 +111,8 @@ impl Model {
                 preset_id: session.preset_id.clone(),
             },
             session,
+            presets_unsaved: false,
+            unread,
             selected_band: None,
             library,
             dir: dir.into(),
@@ -114,16 +130,38 @@ impl Model {
         &self.library
     }
 
+    /// The path for writing a file, after a version that could not be read at
+    /// the start has been moved out of the way.
+    fn target(&mut self, name: &'static str) -> std::io::Result<PathBuf> {
+        let path = self.dir.join(name);
+        if self.unread.contains(&name) {
+            if path.exists() {
+                set_aside(&path)?;
+            }
+            self.unread.retain(|n| *n != name);
+        }
+        Ok(path)
+    }
+
+    /// Saves the session and presets that could not be saved before.
     pub fn save_session(&mut self) -> std::io::Result<()> {
+        if self.presets_unsaved {
+            self.save_library()?;
+        }
         if self.session != self.saved_session {
-            write_json(&self.dir.join("session.json"), &self.session)?;
+            let path = self.target(SESSION)?;
+            write_json(&path, &self.session)?;
             self.saved_session = self.session.clone();
         }
         Ok(())
     }
 
-    fn save_library(&self) -> std::io::Result<()> {
-        self.library.save(&self.dir.join("presets.json"))
+    fn save_library(&mut self) -> std::io::Result<()> {
+        self.presets_unsaved = true;
+        let path = self.target(PRESETS)?;
+        self.library.save(&path)?;
+        self.presets_unsaved = false;
+        Ok(())
     }
 
     // --- Presets ---------------------------------------------------------
@@ -475,5 +513,53 @@ mod tests {
         let bands = &m.session.profile.bands;
         assert_eq!(bands.len(), MAX_BANDS);
         assert!(bands.is_sorted_by(|a, b| a.freq <= b.freq));
+    }
+
+    #[test]
+    fn redo_after_a_deletion_never_hits_a_newer_preset() {
+        let (mut m, _) = model("ids");
+        m.save_as("old").unwrap();
+        m.commit();
+        let old = m.session.preset_id.clone().unwrap();
+        m.delete_preset(&old).unwrap();
+        m.save_as("new").unwrap();
+        m.commit();
+        let new = m.session.preset_id.clone().unwrap();
+        m.undo().unwrap();
+        m.undo().unwrap();
+        m.redo().unwrap();
+        assert!(m.library().get(&old).is_none());
+        assert_eq!(m.library().get(&new).unwrap().name, "new");
+    }
+
+    #[test]
+    fn failed_saves_are_made_up_for() {
+        let (mut m, dir) = model("retry");
+        // A file in place of the directory makes every write fail.
+        std::fs::write(&dir, "").unwrap();
+        assert!(m.save_as("x").is_err());
+        assert!(m.save_session().is_err());
+        std::fs::remove_file(&dir).unwrap();
+        m.save_session().unwrap();
+        assert_eq!(
+            Model::load(&dir)
+                .0
+                .library()
+                .in_category(Category::User)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn unreadable_files_are_not_overwritten() {
+        let (_, dir) = model("unread");
+        // Reading a directory fails like reading a locked file.
+        std::fs::create_dir_all(dir.join(PRESETS)).unwrap();
+        let (mut m, problems) = Model::load(&dir);
+        assert_eq!(problems.len(), 1);
+        m.save_as("x").unwrap();
+        assert!(dir.join("presets.backup1.json").is_dir());
+        assert!(dir.join(PRESETS).is_file());
     }
 }

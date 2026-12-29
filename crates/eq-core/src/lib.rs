@@ -19,7 +19,8 @@ pub use biquad::Coeffs;
 pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{
-    Category, LibraryError, Preset, PresetLibrary, factory_presets, read_json, write_json,
+    Category, LibraryError, Preset, PresetLibrary, factory_presets, read_json, set_aside,
+    write_json,
 };
 pub use processor::Processor;
 pub use profile::{Band, FilterKind, MAX_BANDS, Profile, ranges};

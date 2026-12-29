@@ -41,11 +41,8 @@ pub fn export(profile: &Profile) -> String {
 
 /// Reads a profile. Returns `None` when the text contains no usable filter.
 pub fn parse(text: &str) -> Option<Import> {
-    // Room EQ Wizard writes "8.000,5" on some locales.
-    let comma_decimals = text
-        .lines()
-        .filter(|l| filter_body(l).is_some())
-        .any(|l| l.contains(','));
+    let text = &join_digits(text.trim_start_matches('\u{feff}'));
+    let comma_decimals = uses_comma_decimals(text);
     let mut bands = Vec::new();
     let mut preamp = None;
     let mut skipped = 0;
@@ -111,11 +108,44 @@ fn filter_body(line: &str) -> Option<&str> {
         .then_some(body)
 }
 
+/// Removes no-break spaces inside numbers, as in "1 000".
+fn join_digits(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        let inside = matches!(c, '\u{a0}' | '\u{202f}')
+            && out.ends_with(|c: char| c.is_ascii_digit())
+            && rest.peek().is_some_and(char::is_ascii_digit);
+        if !inside {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Room EQ Wizard writes "8.000,5" or "8,000.5", depending on the locale.
+fn uses_comma_decimals(text: &str) -> bool {
+    let numbers = || {
+        text.lines()
+            .filter_map(filter_body)
+            .flat_map(str::split_whitespace)
+            .filter(|t| t.contains(|c: char| c.is_ascii_digit()))
+    };
+    // The last separator of a number with both is the decimal one.
+    if let Some(both) = numbers().find(|t| t.contains(',') && t.contains('.')) {
+        return both.rfind(',') > both.rfind('.');
+    }
+    // "1,234" alone may be either, the other numbers decide.
+    let thousands = |t: &str| t.split(',').skip(1).all(|group| group.len() == 3);
+    let mut commas = numbers().filter(|t| t.contains(',')).peekable();
+    commas.peek().is_some() && !(commas.all(thousands) && numbers().any(|t| t.contains('.')))
+}
+
 fn number(text: &str, comma_decimals: bool) -> Option<f32> {
     let value: f32 = if comma_decimals {
         text.replace('.', "").replace(',', ".").parse().ok()?
     } else {
-        text.parse().ok()?
+        text.replace(',', "").parse().ok()?
     };
     value.is_finite().then_some(value)
 }
@@ -231,5 +261,22 @@ mod tests {
         assert_eq!(parse(""), None);
         assert_eq!(parse("한글 텍스트\nPreamp: -3 dB"), None);
         assert_eq!(parse("GraphicEQ: 25 0; 40 0.6"), None);
+    }
+
+    #[test]
+    fn separators_in_numbers_are_recognised() {
+        let first = |text: &str| parse(text).unwrap().profile.bands[0];
+        let expected = Band::peak(1234.5, -3.0, 2.0);
+        for text in [
+            "Filter 1: ON PK Fc 1,234.5 Hz Gain -3.0 dB Q 2.0",
+            "Filter 1: ON PK Fc 1.234,5 Hz Gain -3,0 dB Q 2,0",
+            "Filter 1: ON PK Fc 1\u{a0}234,5 Hz Gain -3,0 dB Q 2,0",
+        ] {
+            assert_eq!(first(text), expected, "{text}");
+        }
+        let text = "Filter 1: ON PK Fc 1,234 Hz Gain -3.0 dB Q 2.0";
+        assert_eq!(first(text).freq, 1234.0);
+        let text = "\u{feff}Preamp: -4 dB\nFilter 1: ON PK Fc 100 Hz Gain 4 dB Q 1";
+        assert_eq!(parse(text).unwrap().profile.preamp_db, -4.0);
     }
 }

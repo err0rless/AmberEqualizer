@@ -1,11 +1,12 @@
 //! The minimal part of the VST 2.4 binary interface that Equalizer APO uses.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
 
 use eq_core::{Leveler, Limiter};
 
@@ -58,6 +59,50 @@ mod opcode {
 /// Parameters select what an instance does, see [`crate::MICROPHONE`].
 const PARAMETERS: [&str; 2] = [crate::MICROPHONE, crate::LEVELING];
 
+/// The instances that handle one surround stream, two channels each.
+///
+/// Equalizer APO creates all of them before it prepares the first one.
+#[derive(Default)]
+struct Group {
+    members: AtomicUsize,
+    /// Level of each member as the bits of a float.
+    power: [AtomicU32; 8],
+}
+
+thread_local! {
+    /// The group that is being created on this thread.
+    static GROUP: RefCell<Option<Arc<Group>>> = const { RefCell::new(None) };
+}
+
+/// A place in a [`Group`].
+struct Member {
+    group: Arc<Group>,
+    index: usize,
+}
+
+impl Member {
+    fn join() -> Self {
+        let group = GROUP.with_borrow_mut(|group| group.get_or_insert_default().clone());
+        let index = group.members.fetch_add(1, Relaxed);
+        Self { group, index }
+    }
+
+    /// Highest level of the other members.
+    fn others(&self) -> f32 {
+        let levels = self.group.power.iter().enumerate();
+        levels
+            .filter(|(i, _)| *i != self.index)
+            .map(|(_, power)| f32::from_bits(power.load(Relaxed)))
+            .fold(0.0, f32::max)
+    }
+
+    fn publish(&self, power: f32) {
+        if let Some(own) = self.group.power.get(self.index) {
+            own.store(power.to_bits(), Relaxed);
+        }
+    }
+}
+
 /// What an instance is used for.
 enum Role {
     Idle,
@@ -71,6 +116,7 @@ enum Role {
 struct Plugin {
     effect: Effect,
     id: usize,
+    member: Member,
     role: Role,
     sample_rate: u32,
     buffer: Vec<f32>,
@@ -126,6 +172,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
             future: [0; 56],
         },
         id: NEXT_ID.fetch_add(1, Relaxed),
+        member: Member::join(),
         role: Role::Idle,
         sample_rate: 48_000,
         buffer: Vec::new(),
@@ -153,6 +200,7 @@ unsafe extern "C" fn dispatcher(
                 }
             }
             opcode::SET_SAMPLE_RATE if float > 0.0 => {
+                GROUP.set(None);
                 // SAFETY: the plugin is alive and not processing.
                 unsafe { (*plugin).sample_rate = float as u32 };
             }
@@ -197,7 +245,9 @@ unsafe extern "C" fn process(
                 let right = slice::from_raw_parts(*inputs.add(1), frames);
                 buffer.extend(left.iter().zip(right).flat_map(|(l, r)| [*l, *r]));
             }
-            plugin.role.process(plugin.sample_rate, buffer);
+            plugin
+                .role
+                .process(plugin.sample_rate, &plugin.member, buffer);
             for channel in 0..CHANNELS {
                 let output = slice::from_raw_parts_mut(*outputs.add(channel), frames);
                 for (y, frame) in output.iter_mut().zip(buffer.chunks_exact(CHANNELS)) {
@@ -210,14 +260,16 @@ unsafe extern "C" fn process(
 
 impl Role {
     /// Processes interleaved stereo in place.
-    fn process(&mut self, sample_rate: u32, audio: &mut [f32]) {
+    fn process(&mut self, sample_rate: u32, member: &Member, audio: &mut [f32]) {
         match self {
             Role::Idle => {}
             Role::Leveling(amount, state) => {
                 let rate = sample_rate as f32;
                 let (leveler, limiter) = state
                     .get_or_insert_with(|| (Leveler::new(rate, *amount), Limiter::new(rate, -0.3)));
-                leveler.process(audio);
+                // All channels get the same gain, or sounds would move.
+                leveler.process_linked(audio, member.others());
+                member.publish(leveler.power());
                 limiter.process(audio);
             }
             Role::Microphone(tap) => {
@@ -299,6 +351,29 @@ mod tests {
         let after = quiet[40_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
         assert!(after > before * 4.0, "{before} -> {after}");
         assert_eq!(quiet, other);
+    }
+
+    #[test]
+    fn surround_channels_share_a_group() {
+        // SAFETY: mimics the host, which creates all instances of a stream
+        // before it prepares them.
+        unsafe {
+            let create = || VSTPluginMain(ptr::null());
+            let prepare = |effect: *mut Effect| {
+                let data = ptr::null_mut();
+                ((*effect).dispatcher)(effect, opcode::SET_SAMPLE_RATE, 0, 0, data, 48_000.0);
+            };
+            let group = |effect: *mut Effect| (*effect.cast::<Plugin>()).member.group.clone();
+            let surround = [create(), create()];
+            surround.into_iter().for_each(prepare);
+            let other = create();
+            prepare(other);
+            assert!(Arc::ptr_eq(&group(surround[0]), &group(surround[1])));
+            assert!(!Arc::ptr_eq(&group(surround[0]), &group(other)));
+            for effect in [surround[0], surround[1], other] {
+                ((*effect).dispatcher)(effect, opcode::CLOSE, 0, 0, ptr::null_mut(), 0.0);
+            }
+        }
     }
 
     #[test]

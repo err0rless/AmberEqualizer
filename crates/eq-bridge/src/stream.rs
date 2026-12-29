@@ -59,6 +59,7 @@ impl Stream {
         self.last_input.clear();
         self.last_input.extend_from_slice(audio);
 
+        self.sender.take_if(|sender| !sender.owns(section));
         if self.sender.is_none() {
             self.sender = Sender::claim(section, self.sample_rate, now);
             let app = section.app_alive(now);
@@ -67,6 +68,7 @@ impl Stream {
         }
         // Without a free slot the microphone stays unprocessed.
         let Some(sender) = &mut self.sender else {
+            self.last_output.clone_from(&self.last_input);
             return;
         };
         self.delay = self.delay.max(audio.len() * DELAY_BLOCKS);
@@ -318,5 +320,31 @@ mod tests {
         new.close(&rig.registry, &rig.section);
         assert!(lock(&rig.registry.0).is_empty());
         assert!(Receiver::open(&rig.section, 0, rig.now).is_none());
+    }
+
+    #[test]
+    fn a_paused_stream_gets_a_new_slot() {
+        let mut rig = Rig::new(false);
+        let mut paused = Tap::new(1);
+        rig.block(&mut [&mut paused]);
+        rig.now += 10_000;
+        let other = Sender::claim(&rig.section, 48_000, rig.now).unwrap();
+        rig.block(&mut [&mut paused]);
+        assert!(other.owns(&rig.section));
+        let stream = paused.stream.as_ref().unwrap();
+        assert!(lock(stream).sender.as_ref().unwrap().owns(&rig.section));
+    }
+
+    #[test]
+    fn passes_through_when_all_slots_are_taken() {
+        let mut rig = Rig::new(false);
+        let _others: Vec<_> = (0..crate::protocol::SLOTS)
+            .map(|_| Sender::claim(&rig.section, 48_000, rig.now))
+            .collect();
+        let (mut old, mut new) = (Tap::new(1), Tap::new(2));
+        rig.block(&mut [&mut old]);
+        let out = rig.block(&mut [&mut old, &mut new]);
+        assert_eq!(out[0], out[1]);
+        assert_eq!(out[0][5], Rig::sample(BLOCK + 5));
     }
 }

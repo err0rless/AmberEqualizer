@@ -53,6 +53,14 @@ fn read(ring: &[AtomicU32; RING], at: u64, samples: &mut [f32]) {
     }
 }
 
+/// Clears the output that nobody will calculate, as the ring still holds
+/// older audio there. The plugin never looks back further than this.
+fn silence(slot: &Slot, from: u64, to: u64) {
+    for at in from.max(to.saturating_sub(RING as u64 / 4))..to {
+        slot.output[at as usize % RING].store(0, Relaxed);
+    }
+}
+
 impl Section {
     /// An empty section on the heap.
     #[cfg(test)]
@@ -96,8 +104,6 @@ impl Sender {
             }
             // 24 bits fit next to the count in `done`; zero means free.
             let claim = section.claims.fetch_add(1, AcqRel) % ((1 << 24) - 1) + 1;
-            // Reserve first; the app ignores the slot until the rate is set.
-            slot.sample_rate.store(0, Release);
             if slot
                 .claim
                 .compare_exchange(old, claim, AcqRel, Relaxed)
@@ -105,8 +111,10 @@ impl Sender {
             {
                 continue;
             }
-            slot.beat.store(now, Release);
+            // The slot is ours now. The app ignores it until the rate is set.
+            slot.sample_rate.store(0, Release);
             slot.sent.store(0, Release);
+            slot.beat.store(now, Release);
             slot.sample_rate.store(sample_rate as u64, Release);
             return Some(Self {
                 slot: index,
@@ -115,6 +123,11 @@ impl Sender {
             });
         }
         None
+    }
+
+    /// False if another stream took the slot because this one paused.
+    pub fn owns(&self, section: &Section) -> bool {
+        section.slots[self.slot].claim.load(Acquire) == self.claim
     }
 
     pub fn send(&mut self, section: &Section, samples: &[f32], now: u64) {
@@ -153,7 +166,12 @@ impl Sender {
     }
 
     pub fn release(self, section: &Section) {
+        if !self.owns(section) {
+            return;
+        }
         let slot = &section.slots[self.slot];
+        // The next owner must not look alive before it has set up the slot.
+        slot.beat.store(0, Release);
         let _ = slot.claim.compare_exchange(self.claim, 0, AcqRel, Relaxed);
     }
 }
@@ -179,6 +197,17 @@ impl Receiver {
         }
         // Start with the newest audio, older parts are already overdue.
         let sent = slot.sent.load(Acquire);
+        if slot.sample_rate.load(Acquire) as u32 != sample_rate {
+            // Another stream is just taking the slot.
+            return None;
+        }
+        let done = slot.done.load(Acquire);
+        let done = if done >> COUNT_BITS == claim {
+            done & COUNT_MASK
+        } else {
+            0
+        };
+        silence(slot, done, sent);
         Some(Self {
             slot: index,
             claim,
@@ -203,10 +232,13 @@ impl Receiver {
         let slot = &section.slots[self.slot];
         let sent = slot.sent.load(Acquire);
         let Some(new) = sent.checked_sub(self.received) else {
-            // The slot was claimed again. `is_alive` reports it.
-            return true;
+            // Opened while the slot changed its owner. Start again.
+            self.received = sent;
+            self.returned = sent;
+            return false;
         };
         if new > RING as u64 / 4 {
+            silence(slot, self.returned, sent);
             self.received = sent;
             self.returned = sent;
             return false;
@@ -296,6 +328,43 @@ mod tests {
         assert!(!rx.receive(&section, &mut audio));
         assert!(audio.is_empty());
         tx.send(&section, &[1.0; 480], 1);
+        assert!(rx.receive(&section, &mut audio));
+        assert_eq!(audio.len(), 480);
+    }
+
+    #[test]
+    fn a_restarted_filter_never_returns_old_audio() {
+        let section = Section::boxed();
+        section.slots[0]
+            .output
+            .iter()
+            .for_each(|x| x.store(9f32.to_bits(), Relaxed));
+        let mut tx = Sender::claim(&section, 48_000, 1).unwrap();
+        for _ in 0..50 {
+            tx.send(&section, &[1.0; 480], 1);
+        }
+        let mut rx = Receiver::open(&section, 0, 1).unwrap();
+        for _ in 0..5 {
+            tx.send(&section, &[1.0; 480], 1);
+            let mut audio = Vec::new();
+            rx.receive(&section, &mut audio);
+            rx.send_back(&section, &audio);
+            let mut out = [0.0; 480];
+            assert!(tx.processed(&section, 960, &mut out));
+            assert!(out.iter().all(|x| *x == 0.0 || *x == 1.0));
+        }
+    }
+
+    #[test]
+    fn a_receiver_opened_too_early_recovers() {
+        let section = Section::boxed();
+        let mut tx = Sender::claim(&section, 48_000, 1).unwrap();
+        let mut rx = Receiver::open(&section, 0, 1).unwrap();
+        rx.received = 5000;
+        tx.send(&section, &[1.0; 480], 1);
+        assert!(!rx.receive(&section, &mut Vec::new()));
+        tx.send(&section, &[1.0; 480], 1);
+        let mut audio = Vec::new();
         assert!(rx.receive(&section, &mut audio));
         assert_eq!(audio.len(), 480);
     }

@@ -52,6 +52,17 @@ impl Leveler {
 
     /// Processes interleaved stereo in place.
     pub fn process(&mut self, samples: &mut [f32]) {
+        self.process_linked(samples, 0.0);
+    }
+
+    /// Mean square level after the last block.
+    pub fn power(&self) -> f32 {
+        self.power
+    }
+
+    /// Like `process` for a part of the channels. `others` is the highest
+    /// [`power`](Self::power) of the other parts, which keeps their balance.
+    pub fn process_linked(&mut self, samples: &mut [f32], others: f32) {
         if self.amount == 0.0 && self.target == 0.0 {
             return;
         }
@@ -67,7 +78,7 @@ impl Leveler {
                 self.release
             };
             self.power += (power - self.power) * weight;
-            let level = gain_to_db(self.power.sqrt());
+            let level = gain_to_db(self.power.max(others).sqrt());
             let gain = crate::db_to_gain(Self::gain_db(self.amount, level));
             frame[0] *= gain;
             frame[1] *= gain;
@@ -108,5 +119,24 @@ mod tests {
             let level = i as f32 / 10.0;
             assert!(output(level + 0.1) >= output(level) - 1e-4, "{level}");
         }
+    }
+
+    #[test]
+    fn linked_parts_keep_their_balance() {
+        let tone = |gain: f32| -> Vec<f32> {
+            (0..96_000)
+                .map(|i| ((i / 2) as f32 * 0.1).sin() * gain)
+                .collect()
+        };
+        let (mut front, mut rear) = (tone(0.2), tone(0.02));
+        let mut levelers = [Leveler::new(48_000.0, 1.0), Leveler::new(48_000.0, 1.0)];
+        for (a, b) in front.chunks_mut(960).zip(rear.chunks_mut(960)) {
+            let powers = [levelers[0].power(), levelers[1].power()];
+            levelers[0].process_linked(a, powers[1]);
+            levelers[1].process_linked(b, levelers[0].power());
+        }
+        let peak = |audio: &[f32]| audio[80_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
+        let ratio = peak(&front) / peak(&rear);
+        assert!((ratio - 10.0).abs() < 1.0, "{ratio}");
     }
 }

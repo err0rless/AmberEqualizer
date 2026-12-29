@@ -1,5 +1,7 @@
 //! Band sliders, the editor for the selected band and the preamp.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui::{
     self, Align, Align2, Color32, ComboBox, CornerRadius, DragValue, EventFilter, Frame, Layout,
     Margin, Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType,
@@ -265,7 +267,7 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
     let mut gain = band.gain_db;
     let track = rect.shrink2(vec2(0.0, 30.0));
     if band.kind.has_gain() {
-        slider_input(ui, &response, track.height(), &mut gain);
+        slider_input(ui, &response, track.height(), ranges::GAIN, &mut gain);
     }
     if response.clicked() || response.drag_started() || gain != band.gain_db {
         model.selected_band = Some(index);
@@ -307,8 +309,8 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
         theme::regular(12.0),
         if on { theme::MUTED } else { theme::FAINT },
     );
-    let position = band.kind.has_gain().then(|| gain_position(gain));
-    paint_slider(ui, track, position, 0.5, slider_color(on));
+    let handle = band.kind.has_gain().then(|| position(gain, ranges::GAIN));
+    paint_slider(ui, track, handle, 0.5, slider_color(on));
     focus_ring(ui, &response, rect.shrink(2.0));
 
     if response.secondary_clicked() {
@@ -318,12 +320,18 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
 }
 
 /// Relative dragging, wheel, arrow keys and double click to reset.
-fn slider_input(ui: &Ui, response: &Response, height: f32, gain: &mut f32) {
+fn slider_input(
+    ui: &Ui,
+    response: &Response,
+    height: f32,
+    range: RangeInclusive<f32>,
+    gain: &mut f32,
+) {
     let id = response.id.with("raw");
     if response.drag_started_by(egui::PointerButton::Primary) {
         ui.data_mut(|d| d.insert_temp(id, *gain));
     }
-    let span = ranges::GAIN.end() - ranges::GAIN.start();
+    let span = range.end() - range.start();
     if response.dragged_by(egui::PointerButton::Primary) {
         // The exact position is kept aside, the band gets the rounded value.
         let raw = ui.data(|d| d.get_temp(id)).unwrap_or(*gain);
@@ -349,7 +357,7 @@ fn slider_input(ui: &Ui, response: &Response, height: f32, gain: &mut f32) {
             *gain -= i.num_presses(egui::Key::ArrowDown) as f32 * WHEEL_STEP_DB;
         });
     }
-    *gain = gain.clamp(*ranges::GAIN.start(), *ranges::GAIN.end());
+    *gain = gain.clamp(*range.start(), *range.end());
 }
 
 fn slider_color(on: bool) -> Color32 {
@@ -373,10 +381,9 @@ fn paint_slider(ui: &Ui, rect: Rect, t: Option<f32>, origin: f32, color: Color32
     painter.rect_filled(handle, CornerRadius::same(5), color);
 }
 
-/// Position of a value in the gain range.
-fn gain_position(gain: f32) -> f32 {
-    let (low, high) = (*ranges::GAIN.start(), *ranges::GAIN.end());
-    ((gain - low) / (high - low)).clamp(0.0, 1.0)
+/// Position of a value in its range, 0 to 1.
+fn position(gain: f32, range: RangeInclusive<f32>) -> f32 {
+    ((gain - range.start()) / (range.end() - range.start())).clamp(0.0, 1.0)
 }
 
 /// Preamp, leveling and the output meter.
@@ -455,7 +462,7 @@ fn preamp(ui: &mut Ui, model: &mut Model, rect: Rect) {
     let response = ui.interact(body, ui.id().with("preamp"), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::slider(true, effective as f64, "전체 음량"));
     let mut gain = effective;
-    slider_input(ui, &response, body.height(), &mut gain);
+    slider_input(ui, &response, body.height(), ranges::PREAMP, &mut gain);
     profile.preamp_db = gain;
     let safe = Profile {
         auto_preamp: true,
@@ -467,7 +474,13 @@ fn preamp(ui: &mut Ui, model: &mut Model, rect: Rect) {
         (true, true) => theme::WARNING,
         (true, false) => theme::ACCENT,
     };
-    paint_slider(ui, body, Some(gain_position(gain)), 0.5, color);
+    paint_slider(
+        ui,
+        body,
+        Some(position(gain, ranges::PREAMP)),
+        position(0.0, ranges::PREAMP),
+        color,
+    );
     focus_ring(ui, &response, body);
     if too_loud {
         response.on_hover_text("큰 소리가 깨질 수 있습니다. 낮추거나 자동으로 두세요.");

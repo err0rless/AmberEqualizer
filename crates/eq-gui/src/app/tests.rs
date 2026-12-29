@@ -521,3 +521,31 @@ fn a_click_beside_the_dialog_keeps_the_name() {
     ui.key(Modifiers::NONE, Key::Escape);
     assert!(ui.app().dialog.is_none());
 }
+
+#[test]
+fn a_low_manual_preamp_stays_as_it_is() {
+    let mut ui = Ui::new("preamp-range");
+    let profile = Profile {
+        preamp_db: -22.0,
+        auto_preamp: false,
+        ..Profile::flat()
+    };
+    ui.app().model.add_preset("조용히", profile).unwrap();
+    ui.run();
+    assert_eq!(ui.app().model.session.profile.preamp_db, -22.0);
+    assert!(!ui.app().model.is_modified());
+}
+
+#[test]
+fn closing_while_comparing_restores_the_profile() {
+    let mut ui = Ui::new("compare-close");
+    ui.click("베이스 부스트");
+    let normal = ui.log.borrow().apo.clone().unwrap().unwrap();
+    let at = ui.center("원래 소리 듣기");
+    ui.event(Event::PointerMoved(at));
+    ui.button(at, true);
+    ui.run();
+    assert_ne!(ui.log.borrow().apo, Some(Some(normal.clone())));
+    eframe::App::on_exit(ui.app(), None);
+    assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+}

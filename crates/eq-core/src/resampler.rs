@@ -3,12 +3,14 @@ use std::f64::consts::PI;
 const TAPS: usize = 48;
 const PHASES: usize = 256;
 
-/// Stereo FIFO that is read at a variable speed close to 1.
+/// Stereo FIFO that is read at a variable speed.
 ///
 /// Capture and playback devices run from different clocks. Reading slightly
 /// faster or slower keeps the FIFO level constant without audible artefacts.
 pub struct Resampler {
-    kernel: Vec<[f32; TAPS]>,
+    /// `PHASES + 1` filters of `taps` values each.
+    kernel: Vec<f32>,
+    taps: usize,
     fifo: Vec<[f32; 2]>,
     read: usize,
     phase: f64,
@@ -21,27 +23,38 @@ impl Default for Resampler {
 }
 
 impl Resampler {
+    /// For speeds close to 1.
     pub fn new() -> Self {
-        let half = TAPS as f64 / 2.0;
-        let kernel = (0..=PHASES)
-            .map(|p| {
-                let offset = p as f64 / PHASES as f64;
-                let mut taps = [0f64; TAPS];
-                for (i, tap) in taps.iter_mut().enumerate() {
+        Self::for_speed(1.0)
+    }
+
+    /// For speeds around `speed`. When reading faster, everything that the
+    /// lower output rate cannot carry is filtered out.
+    pub fn for_speed(speed: f64) -> Self {
+        let cutoff = 1.0 / speed.max(1.0);
+        let taps = TAPS * speed.max(1.0).ceil() as usize;
+        let half = taps as f64 / 2.0;
+        let mut kernel = Vec::with_capacity((PHASES + 1) * taps);
+        for p in 0..=PHASES {
+            let offset = p as f64 / PHASES as f64;
+            let filter: Vec<f64> = (0..taps)
+                .map(|i| {
                     let x = i as f64 - (half - 1.0) - offset;
-                    let sinc = if x.abs() < 1e-9 {
+                    let angle = PI * x * cutoff;
+                    let sinc = if angle.abs() < 1e-9 {
                         1.0
                     } else {
-                        (PI * x).sin() / (PI * x)
+                        angle.sin() / angle
                     };
-                    *tap = sinc * kaiser(x / half, 7.0);
-                }
-                let sum: f64 = taps.iter().sum();
-                taps.map(|t| (t / sum) as f32)
-            })
-            .collect();
+                    sinc * kaiser(x / half, 7.0)
+                })
+                .collect();
+            let sum: f64 = filter.iter().sum();
+            kernel.extend(filter.iter().map(|t| (t / sum) as f32));
+        }
         let mut this = Self {
             kernel,
+            taps,
             fifo: Vec::with_capacity(1 << 16),
             read: 0,
             phase: 0.0,
@@ -53,20 +66,21 @@ impl Resampler {
     /// Drops all audio. The history starts silent so playback fades in cleanly.
     pub fn clear(&mut self) {
         self.fifo.clear();
-        self.fifo.resize(TAPS - 1, [0.0; 2]);
+        self.fifo.resize(self.taps - 1, [0.0; 2]);
         self.read = 0;
         self.phase = 0.0;
     }
 
     /// Number of frames that can be read at speed 1.
     pub fn buffered(&self) -> usize {
-        self.fifo.len() - self.read - (TAPS - 1)
+        (self.fifo.len() + 1).saturating_sub(self.read + self.taps)
     }
 
     pub fn push(&mut self, samples: &[f32]) {
         if self.read > 8192 {
-            self.fifo.drain(..self.read);
-            self.read = 0;
+            let done = self.read.min(self.fifo.len());
+            self.fifo.drain(..done);
+            self.read -= done;
         }
         self.fifo
             .extend(samples.chunks_exact(2).map(|f| [f[0], f[1]]));
@@ -77,13 +91,14 @@ impl Resampler {
     pub fn pull(&mut self, out: &mut [f32], speed: f64) -> usize {
         let mut frames = 0;
         for frame in out.chunks_exact_mut(2) {
-            let Some(window) = self.fifo.get(self.read..self.read + TAPS) else {
+            let Some(window) = self.fifo.get(self.read..self.read + self.taps) else {
                 break;
             };
             let position = self.phase * PHASES as f64;
             let index = (position as usize).min(PHASES - 1);
             let t = (position - index as f64) as f32;
-            let (a, b) = (&self.kernel[index], &self.kernel[index + 1]);
+            let filters = &self.kernel[index * self.taps..(index + 2) * self.taps];
+            let (a, b) = filters.split_at(self.taps);
             let mut acc = [0f32; 2];
             for ((x, a), b) in window.iter().zip(a).zip(b) {
                 let k = a + (b - a) * t;
@@ -97,8 +112,8 @@ impl Resampler {
             self.phase -= whole;
             frames += 1;
         }
-        // `read` may point past the end by a fraction of a period.
-        self.read = self.read.min(self.fifo.len() - (TAPS - 1));
+        // `read` may now point past the end. The next audio starts there, so
+        // that the timing stays exact.
         frames
     }
 }

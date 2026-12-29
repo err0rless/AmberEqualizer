@@ -28,6 +28,8 @@ const SPECTRUM_POINTS: usize = 160;
 /// Pauses that end an edit, so that a drag or a scroll is one undo step.
 const COMMIT_AFTER: f64 = 0.35;
 const SAVE_AFTER: f64 = 1.0;
+/// Pause before saving is tried again after a failure.
+const SAVE_RETRY: f64 = 10.0;
 /// Minimum time between updates of the audio path while dragging.
 const APPLY_INTERVAL: f64 = 0.04;
 const TOAST_SECONDS: f64 = 6.0;
@@ -41,7 +43,7 @@ struct Applied {
     output: Option<String>,
     enabled: bool,
     profile: Profile,
-    /// Endpoint id of the microphone to filter, if any.
+    /// Guid of the microphone to filter, if any.
     microphone: Option<String>,
 }
 
@@ -96,6 +98,8 @@ pub struct App {
     /// Session as of the previous frame and when it last changed.
     last_profile: Profile,
     changed_at: f64,
+    /// Not to be saved again before this time.
+    save_at: f64,
 
     graph: Graph,
     analyzer: Option<Analyzer>,
@@ -142,6 +146,7 @@ impl App {
             applied: None,
             applied_at: f64::NEG_INFINITY,
             changed_at: 0.0,
+            save_at: 0.0,
             graph: Graph::default(),
             analyzer: None,
             samples: Vec::new(),
@@ -328,18 +333,7 @@ impl App {
             self.voice = voice.cloned();
         }
 
-        let microphone = voice.and_then(|_| self.microphone()).map(|d| d.id.clone());
-        let wanted = Applied {
-            method: session.method,
-            output: session.relay_output.clone(),
-            enabled: session.enabled,
-            profile: if self.comparing {
-                without_bands(&session.profile)
-            } else {
-                session.profile.clone()
-            },
-            microphone,
-        };
+        let wanted = self.wanted();
         let now = ctx.input(|i| i.time);
         let retry = self.apo_error.as_ref().is_some_and(|(_, at)| now >= *at);
         if self.applied.as_ref() == Some(&wanted) && !retry {
@@ -350,7 +344,29 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));
             return;
         }
+        self.applied_at = now;
+        let result = self.apply(wanted);
+        self.apo_error = result.err().map(|e| (e.to_string(), now + RETRY_AFTER));
+    }
 
+    /// What the session asks for.
+    fn wanted(&self) -> Applied {
+        let session = &self.model.session;
+        let microphone = self.microphone().filter(|_| session.microphone.enabled);
+        Applied {
+            method: session.method,
+            output: session.relay_output.clone(),
+            enabled: session.enabled,
+            profile: if self.comparing {
+                without_bands(&session.profile)
+            } else {
+                session.profile.clone()
+            },
+            microphone: microphone.map(|d| d.guid().to_owned()),
+        }
+    }
+
+    fn apply(&mut self, wanted: Applied) -> io::Result<()> {
         self.backend.set_profile(&wanted.profile, wanted.enabled);
         self.backend.set_mode(match wanted.method {
             OutputMethod::Relay => Mode::Relay {
@@ -361,18 +377,13 @@ impl App {
         let mut result = Ok(());
         if self.backend.apo_installed() {
             let in_apo = wanted.enabled && wanted.method == OutputMethod::Apo;
-            let guid = self
-                .microphones
-                .iter()
-                .find(|d| Some(&d.id) == wanted.microphone.as_ref())
-                .map(Device::guid);
+            let profile = in_apo.then_some(&wanted.profile);
             result = self
                 .backend
-                .apply_apo(in_apo.then_some(&wanted.profile), guid);
+                .apply_apo(profile, wanted.microphone.as_deref());
         }
         self.applied = Some(wanted);
-        self.applied_at = now;
-        self.apo_error = result.err().map(|e| (e.to_string(), now + RETRY_AFTER));
+        result
     }
 
     fn poll_audio(&mut self, ctx: &Context) {
@@ -447,9 +458,11 @@ impl App {
         if idle > COMMIT_AFTER {
             self.model.commit();
         }
-        if idle > SAVE_AFTER {
+        if idle > SAVE_AFTER && now >= self.save_at {
             let result = self.model.save_session();
-            self.report(ctx, "설정을 저장하지 못했습니다", result);
+            if !self.report(ctx, "설정을 저장하지 못했습니다", result) {
+                self.save_at = now + SAVE_RETRY;
+            }
         }
     }
 
@@ -1037,6 +1050,9 @@ impl App {
         let relaying = self.status.state == State::Relaying;
         if requested && !self.closing && (relaying || self.mic_status.streams > 0) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            // Nobody would see the question in a minimized window.
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
             self.open(Dialog::ConfirmClose {
                 relaying,
                 microphone: self.mic_status.streams > 0,
@@ -1132,6 +1148,12 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // The window is gone, there is nobody left to tell about a failure.
         let _ = self.model.save_session();
+        // Equalizer APO keeps the last setup, so it has to be the final one.
+        self.comparing = false;
+        let wanted = self.wanted();
+        if self.applied.as_ref().is_some_and(|a| *a != wanted) {
+            let _ = self.apply(wanted);
+        }
     }
 }
 

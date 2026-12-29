@@ -221,12 +221,16 @@ impl From<io::Error> for LibraryError {
 /// Factory presets plus the presets created by the user.
 pub struct PresetLibrary {
     presets: Vec<Preset>,
+    /// Number of the next user preset. Ids are never used twice, as the undo
+    /// history may still refer to deleted presets.
+    next: u64,
 }
 
 impl Default for PresetLibrary {
     fn default() -> Self {
         Self {
             presets: factory_presets(),
+            next: 1,
         }
     }
 }
@@ -246,13 +250,8 @@ impl PresetLibrary {
 
     /// Adds a user preset and returns its id. Name clashes get a number.
     pub fn add(&mut self, name: &str, profile: Profile) -> String {
-        let number = self
-            .presets
-            .iter()
-            .filter_map(|p| p.id.strip_prefix("user.")?.parse::<u64>().ok())
-            .max()
-            .map_or(1, |n| n.saturating_add(1));
-        let id = format!("user.{number}");
+        let id = format!("user.{}", self.next);
+        self.next = self.next.saturating_add(1);
         self.presets.push(Preset {
             id: id.clone(),
             name: self.unique_name(name, None),
@@ -327,6 +326,9 @@ impl PresetLibrary {
                     if library.get(&preset.id).is_some() {
                         continue;
                     }
+                    if let Some(number) = number(&preset.id) {
+                        library.next = library.next.max(number.saturating_add(1));
+                    }
                     preset.category = Category::User;
                     preset.profile = preset.profile.sanitized();
                     library.presets.push(preset);
@@ -344,6 +346,21 @@ impl PresetLibrary {
     }
 }
 
+/// The number in the id of a user preset.
+fn number(id: &str) -> Option<u64> {
+    id.strip_prefix("user.")?.parse().ok()
+}
+
+/// Renames a file so that it is not overwritten and returns its new path.
+pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let backup = (1..)
+        .map(|n| path.with_extension(format!("backup{n}.json")))
+        .find(|backup| !backup.exists())
+        .expect("the range is endless");
+    fs::rename(path, &backup)?;
+    Ok(backup)
+}
+
 /// Reads a JSON file. A missing file is `None`, a broken one is moved aside so
 /// that the next save does not destroy it.
 pub fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<Option<T>, LibraryError> {
@@ -354,11 +371,9 @@ pub fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<Option<T>, L
     };
     match serde_json::from_slice(&bytes) {
         Ok(value) => Ok(Some(value)),
-        Err(_) => {
-            let backup = path.with_extension("corrupt.json");
-            fs::rename(path, &backup)?;
-            Err(LibraryError::Corrupt { backup })
-        }
+        Err(_) => Err(LibraryError::Corrupt {
+            backup: set_aside(path)?,
+        }),
     }
 }
 
@@ -439,6 +454,20 @@ mod tests {
         assert!(matches!(error, Some(LibraryError::Corrupt { .. })));
         assert_eq!(library.in_category(Category::User).count(), 0);
         assert!(!path.exists());
-        assert!(path.with_extension("corrupt.json").exists());
+        assert!(path.with_extension("backup1.json").exists());
+    }
+
+    #[test]
+    fn ids_are_never_used_twice() {
+        let mut library = PresetLibrary::default();
+        let a = library.add("a", Profile::flat());
+        library.remove(&a).unwrap();
+        assert_ne!(library.add("b", Profile::flat()), a);
+
+        let path = temp_file("ids");
+        library.save(&path).unwrap();
+        let (mut loaded, _) = PresetLibrary::load(&path);
+        let c = loaded.add("c", Profile::flat());
+        assert_eq!(loaded.iter().filter(|p| p.id == c).count(), 1);
     }
 }
