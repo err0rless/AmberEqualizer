@@ -541,6 +541,7 @@ mod tests {
         let profile = |gain| Profile {
             preamp_db: ATTENUATION,
             auto_preamp: false,
+            leveling: 0.0,
             bands: vec![Band::peak(1000.0, gain, 1.0)],
         };
         let tone = Playback::open(&enumerator, &source.id, 48_000).unwrap();

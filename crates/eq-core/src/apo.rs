@@ -80,6 +80,7 @@ pub fn parse(text: &str) -> Option<Import> {
         profile: Profile {
             preamp_db: preamp.unwrap_or(0.0),
             auto_preamp: preamp.is_none(),
+            leveling: 0.0,
             bands,
         }
         .sanitized(),
@@ -175,6 +176,7 @@ mod tests {
         let mut profile = Profile {
             preamp_db: -5.5,
             auto_preamp: false,
+            leveling: 0.0,
             bands: FilterKind::ALL
                 .into_iter()
                 .map(|k| {

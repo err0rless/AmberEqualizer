@@ -928,6 +928,7 @@ dependencies = [
 name = "eq-bridge"
 version = "0.1.0"
 dependencies = [
+ "eq-core",
  "windows 0.62.2",
 ]
 

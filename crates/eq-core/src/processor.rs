@@ -1,5 +1,5 @@
 use crate::biquad::Delay;
-use crate::{Band, Coeffs, FilterKind, Limiter, MAX_BANDS, Profile, db_to_gain};
+use crate::{Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, Profile, db_to_gain};
 
 /// Parameters are updated once per block of this many frames.
 const BLOCK: usize = 32;
@@ -13,11 +13,12 @@ pub struct Processor {
     smoothing: f64,
     fade_step: f64,
     bands: Vec<Section>,
-    band_count: usize,
     preamp: f32,
     preamp_target: f32,
     wet: f32,
     wet_target: f32,
+    leveler: Leveler,
+    leveling: f32,
     limiter: Limiter,
 }
 
@@ -29,11 +30,12 @@ impl Processor {
             smoothing: 1.0 - (-block as f64 / SMOOTHING_SECONDS as f64).exp(),
             fade_step: (block / FADE_SECONDS) as f64,
             bands: vec![Section::idle(); MAX_BANDS],
-            band_count: 0,
             preamp: 1.0,
             preamp_target: 1.0,
             wet: 0.0,
             wet_target: 0.0,
+            leveler: Leveler::new(sample_rate, 0.0),
+            leveling: 0.0,
             limiter: Limiter::new(sample_rate, -0.3),
         };
         this.set_profile(profile);
@@ -54,7 +56,8 @@ impl Processor {
 
     pub fn set_profile(&mut self, profile: &Profile) {
         self.preamp_target = db_to_gain(profile.effective_preamp_db());
-        self.band_count = profile.bands.len().min(MAX_BANDS);
+        self.leveling = profile.leveling;
+        self.update_leveler();
         for (i, section) in self.bands.iter_mut().enumerate() {
             match profile.bands.get(i) {
                 Some(band) => section.target = band.sanitized(),
@@ -66,6 +69,11 @@ impl Processor {
     /// Fades between the equalized and the untouched signal.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.wet_target = if enabled { 1.0 } else { 0.0 };
+        self.update_leveler();
+    }
+
+    fn update_leveler(&mut self) {
+        self.leveler.set_amount(self.leveling * self.wet_target);
     }
 
     /// Processes interleaved stereo in place, returning the limiter gain.
@@ -73,6 +81,7 @@ impl Processor {
         for block in samples.chunks_mut(BLOCK * 2) {
             self.process_block(block);
         }
+        self.leveler.process(samples);
         self.limiter.process(samples)
     }
 
@@ -235,6 +244,7 @@ mod tests {
         Profile {
             preamp_db: 0.0,
             auto_preamp: false,
+            leveling: 0.0,
             bands,
         }
     }

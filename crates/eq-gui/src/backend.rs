@@ -38,18 +38,36 @@ mod system {
         apo::{Apo, Setup},
     };
 
+    /// Empty in builds without the plugin.
+    const PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
+
     pub struct SystemBackend {
         engine: Engine,
         apo: Option<Apo>,
+        plugin: Option<PathBuf>,
     }
 
     impl SystemBackend {
         pub fn new() -> io::Result<Self> {
+            let apo = Apo::detect();
+            // Without the plugin only leveling and the microphone are missing.
+            let plugin = (apo.is_some() && !PLUGIN.is_empty())
+                .then(|| eq_audio::apo::install_plugin(&plugin_dir(), PLUGIN).ok())
+                .flatten();
             Ok(Self {
                 engine: Engine::start()?,
-                apo: Apo::detect(),
+                apo,
+                plugin,
             })
         }
+    }
+
+    /// The audio service runs as another user, so it has to be a shared place.
+    fn plugin_dir() -> PathBuf {
+        let base = ["RUST_EQ_DATA", "ProgramData"]
+            .into_iter()
+            .find_map(std::env::var_os);
+        PathBuf::from(base.unwrap_or_else(|| r"C:\ProgramData".into())).join("rust-eq")
     }
 
     impl Backend for SystemBackend {
@@ -82,6 +100,7 @@ mod system {
                 Some(apo) => apo.apply(&Setup {
                     profile,
                     microphone: None,
+                    plugin: self.plugin.as_deref(),
                 }),
                 None => Err(io::ErrorKind::NotFound.into()),
             }

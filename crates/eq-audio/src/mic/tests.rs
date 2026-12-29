@@ -26,6 +26,7 @@ impl VoiceFilter for Constant {
 
 type Main = unsafe extern "C" fn(*const c_void) -> *mut u8;
 type Dispatcher = unsafe extern "C" fn(*mut u8, i32, i32, isize, *mut c_void, f32) -> isize;
+type SetParameter = unsafe extern "C" fn(*mut u8, i32, f32);
 type Process = unsafe extern "C" fn(*mut u8, *const *mut f32, *const *mut f32, i32);
 
 /// A plugin instance, addressed by the offsets of the C header.
@@ -39,6 +40,11 @@ impl Instance {
         assert_eq!(unsafe { effect.cast::<i32>().read() }, 0x5673_7450);
         let this = Self(effect);
         this.dispatch(10, 48_000.0);
+        // SAFETY: offset 24 holds `setParameter`, the first one is "Mic".
+        unsafe {
+            let set = effect.add(24).cast::<SetParameter>().read();
+            set(effect, 0, 1.0);
+        }
         this
     }
 

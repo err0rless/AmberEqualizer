@@ -7,22 +7,22 @@ use eframe::egui::{
     Stroke, TextStyle, Theme, Vec2, Visuals, style::WidgetVisuals, vec2,
 };
 
-pub const BG: Color32 = Color32::from_rgb(0x0f, 0x11, 0x16);
-pub const SIDEBAR: Color32 = Color32::from_rgb(0x13, 0x16, 0x1c);
-pub const SURFACE: Color32 = Color32::from_rgb(0x17, 0x1a, 0x21);
-pub const RAISED: Color32 = Color32::from_rgb(0x20, 0x24, 0x2d);
-pub const HOVER: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x3a);
-pub const LINE: Color32 = Color32::from_rgb(0x26, 0x2b, 0x35);
-pub const TRACK: Color32 = Color32::from_rgb(0x2c, 0x32, 0x3e);
+pub const BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+pub const SIDEBAR: Color32 = Color32::from_rgb(0x17, 0x17, 0x17);
+pub const SURFACE: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
+pub const RAISED: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+pub const HOVER: Color32 = Color32::from_rgb(0x31, 0x31, 0x31);
+pub const LINE: Color32 = Color32::from_rgb(0x29, 0x29, 0x29);
+pub const TRACK: Color32 = Color32::from_rgb(0x36, 0x36, 0x36);
 
-pub const TEXT: Color32 = Color32::from_rgb(0xea, 0xed, 0xf3);
-pub const MUTED: Color32 = Color32::from_rgb(0x98, 0xa1, 0xb3);
-pub const FAINT: Color32 = Color32::from_rgb(0x6c, 0x75, 0x87);
+pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xeb, 0xe9);
+pub const MUTED: Color32 = Color32::from_rgb(0xa6, 0xa3, 0xa0);
+pub const FAINT: Color32 = Color32::from_rgb(0x78, 0x75, 0x72);
 
-pub const ACCENT: Color32 = Color32::from_rgb(0x4f, 0xd8, 0xae);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(0x08, 0x1c, 0x15);
-pub const WARNING: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x5b);
-pub const DANGER: Color32 = Color32::from_rgb(0xf0, 0x71, 0x78);
+pub const ACCENT: Color32 = Color32::from_rgb(0xd1, 0x8f, 0x62);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x14, 0x0c);
+pub const WARNING: Color32 = Color32::from_rgb(0xd6, 0xc0, 0x6c);
+pub const DANGER: Color32 = Color32::from_rgb(0xd8, 0x72, 0x6e);
 
 pub const RADIUS: CornerRadius = CornerRadius::same(8);
 pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);

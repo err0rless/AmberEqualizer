@@ -486,7 +486,7 @@ impl App {
             return;
         };
         Frame::new()
-            .fill(theme::WARNING.gamma_multiply(0.12))
+            .fill(theme::RAISED)
             .corner_radius(theme::RADIUS)
             .inner_margin(Margin::symmetric(14, 6))
             .show(ui, |ui| {

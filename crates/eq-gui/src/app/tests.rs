@@ -189,6 +189,19 @@ fn sliders_react_to_drag_wheel_and_double_click() {
 }
 
 #[test]
+fn leveling_is_part_of_the_preset() {
+    let mut ui = Ui::new("leveling");
+    let at = ui.center("작은 소리 키우기");
+    ui.drag(at, vec2(0.0, -40.0));
+    let leveling = ui.app().model.session.profile.leveling;
+    assert!(leveling > 0.2 && leveling < 0.6, "{leveling}");
+    let sent = ui.log.borrow().apo.clone().unwrap().unwrap();
+    assert_eq!(sent.leveling, leveling);
+    ui.key(Modifiers::COMMAND, Key::Z);
+    assert_eq!(ui.app().model.session.profile.leveling, 0.0);
+}
+
+#[test]
 fn bands_can_be_added_and_removed() {
     let mut ui = Ui::new("bands");
     let at = ui.node(700.0, 5.0);
@@ -308,7 +321,12 @@ fn controls_have_names_and_fit_the_smallest_window() {
     let mut ui = Ui::new("fit");
     ui.harness.set_size(vec2(980.0, 640.0));
     ui.run();
-    for label in ["16k Hz 하이 셸프", "프리앰프", "밴드 추가", "이퀄라이저"] {
+    for label in [
+        "16k Hz 하이 셸프",
+        "작은 소리 키우기",
+        "밴드 추가",
+        "이퀄라이저",
+    ] {
         for node in ui.harness.get_all_by_label(label) {
             let rect = node.rect();
             assert!(

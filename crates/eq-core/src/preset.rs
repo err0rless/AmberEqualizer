@@ -45,10 +45,15 @@ pub fn factory_presets() -> Vec<Preset> {
     let bands = |list: &[(FilterKind, f32, f32, f32)]| Profile {
         preamp_db: 0.0,
         auto_preamp: true,
+        leveling: 0.0,
         bands: list
             .iter()
             .map(|&(kind, freq, gain, q)| Band::new(kind, freq, gain, q))
             .collect(),
+    };
+    let leveled = |leveling, profile| Profile {
+        leveling,
+        ..profile
     };
     let game = Category::Game;
     let music = Category::Music;
@@ -58,16 +63,19 @@ pub fn factory_presets() -> Vec<Preset> {
             "fps",
             "발소리 강조",
             game,
-            "폭발음 저역을 줄이고 발소리와 재장전 소리를 키웁니다",
-            bands(&[
-                (HighPass, 30.0, 0.0, 0.71),
-                (LowShelf, 110.0, -5.0, 0.71),
-                (Peak, 250.0, -2.0, 1.0),
-                (Peak, 1800.0, 2.5, 1.2),
-                (Peak, 3200.0, 4.5, 1.1),
-                (Peak, 6500.0, 2.0, 1.8),
-                (HighShelf, 12_000.0, -1.5, 0.71),
-            ]),
+            "폭발음을 줄이고 발소리 같은 작은 소리를 키웁니다",
+            leveled(
+                0.35,
+                bands(&[
+                    (HighPass, 30.0, 0.0, 0.71),
+                    (LowShelf, 110.0, -5.0, 0.71),
+                    (Peak, 250.0, -2.0, 1.0),
+                    (Peak, 1800.0, 2.5, 1.2),
+                    (Peak, 3200.0, 4.5, 1.1),
+                    (Peak, 6500.0, 2.0, 1.8),
+                    (HighShelf, 12_000.0, -1.5, 0.71),
+                ]),
+            ),
         ),
         preset(
             "immersive",
@@ -112,13 +120,16 @@ pub fn factory_presets() -> Vec<Preset> {
             "night",
             "야간 게임",
             game,
-            "울리는 저역과 날카로운 고역을 억제합니다",
-            bands(&[
-                (HighPass, 45.0, 0.0, 0.71),
-                (LowShelf, 150.0, -6.0, 0.71),
-                (Peak, 2500.0, 1.5, 0.8),
-                (Peak, 7000.0, -2.5, 1.2),
-            ]),
+            "큰 소리는 줄이고 작은 소리는 잘 들리게 합니다",
+            leveled(
+                0.5,
+                bands(&[
+                    (HighPass, 45.0, 0.0, 0.71),
+                    (LowShelf, 150.0, -6.0, 0.71),
+                    (Peak, 2500.0, 1.5, 0.8),
+                    (Peak, 7000.0, -2.5, 1.2),
+                ]),
+            ),
         ),
         preset(
             "flat",

@@ -4,6 +4,14 @@
 //! moves samples through shared memory: the neural network runs in the app, so
 //! neither its load nor a crash can affect the audio service. Without the app
 //! the microphone passes through unchanged.
+//!
+//! The same library also raises quiet sounds on outputs. That is cheap, so it
+//! runs inside the audio engine and works without the app.
+
+/// Plugin parameter that makes an instance process the microphone.
+pub const MICROPHONE: &str = "Mic";
+/// Plugin parameter with the amount of leveling from zero to one.
+pub const LEVELING: &str = "Level";
 
 pub mod protocol;
 #[cfg(windows)]

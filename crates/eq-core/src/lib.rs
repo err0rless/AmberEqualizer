@@ -7,6 +7,7 @@
 
 pub mod apo;
 mod biquad;
+mod leveler;
 mod limiter;
 mod preset;
 mod processor;
@@ -15,6 +16,7 @@ mod resampler;
 mod spectrum;
 
 pub use biquad::Coeffs;
+pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{
     Category, LibraryError, Preset, PresetLibrary, factory_presets, read_json, write_json,

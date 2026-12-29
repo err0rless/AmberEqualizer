@@ -20,15 +20,10 @@ const HEADER: &str = "# rust-eq가 자동으로 관리하는 파일입니다. �
 pub struct Setup<'a> {
     /// Applied to all outputs.
     pub profile: Option<&'a Profile>,
-    pub microphone: Option<Microphone<'a>>,
-}
-
-/// Routes a microphone through the bridge plugin.
-#[derive(Clone, Copy)]
-pub struct Microphone<'a> {
-    /// [`Device::guid`](crate::Device::guid)
-    pub guid: &'a str,
-    pub plugin: &'a Path,
+    /// [`Device::guid`](crate::Device::guid) of the microphone to process.
+    pub microphone: Option<&'a str>,
+    /// The library built from `eq-bridge`. Leveling and the microphone need it.
+    pub plugin: Option<&'a Path>,
 }
 
 pub struct Apo {
@@ -117,20 +112,27 @@ impl Apo {
 
 impl Setup<'_> {
     fn render(&self) -> String {
+        let plugin = |parameter: &str, value: f32| match self.plugin {
+            Some(path) => format!(
+                "VSTPlugin: Library \"{}\" {parameter} {value:.3}\n",
+                path.display()
+            ),
+            None => String::new(),
+        };
         let mut text = String::new();
         if let Some(profile) = self.profile {
             // Without the condition, microphones would be equalized, too.
             text += "If: stage != \"capture\"\n";
             text += &eq_core::apo::export(profile);
+            if profile.leveling > 0.0 {
+                text += &plugin(eq_bridge::LEVELING, profile.leveling);
+            }
             text += "EndIf:\n";
         }
-        if let Some(mic) = &self.microphone {
+        if let Some(guid) = self.microphone {
             // Equalizer APO resets the device selection at the end of the file.
-            text += &format!(
-                "Device: {}\nVSTPlugin: Library \"{}\"\n",
-                mic.guid,
-                mic.plugin.display()
-            );
+            text += &format!("Device: {guid}\n");
+            text += &plugin(eq_bridge::MICROPHONE, 1.0);
         }
         text
     }
@@ -140,6 +142,32 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("rust-eq.tmp");
     fs::write(&temporary, content)?;
     fs::rename(temporary, path)
+}
+
+/// Writes the plugin library to `dir` and returns its path.
+///
+/// The name depends on the content: the audio engine keeps a loaded library
+/// locked, so an update needs a new file. Older ones go as soon as possible.
+pub fn install_plugin(dir: &Path, library: &[u8]) -> io::Result<PathBuf> {
+    const PREFIX: &str = "eq-bridge-";
+    // FNV-1a, only used to tell versions apart.
+    let hash = library.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ *byte as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    let name = format!("{PREFIX}{hash:016x}.dll");
+    let path = dir.join(&name);
+    fs::create_dir_all(dir)?;
+    if fs::read(&path).ok().as_deref() != Some(library) {
+        replace(&path, library)?;
+    }
+    for entry in fs::read_dir(dir)?.flatten() {
+        let other = entry.file_name();
+        let other = other.to_string_lossy();
+        if other.starts_with(PREFIX) && other != name.as_str() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(path)
 }
 
 /// Adds the include line, or returns `None` when it is already there.
@@ -208,22 +236,28 @@ mod tests {
     fn eq(profile: &Profile) -> Setup<'_> {
         Setup {
             profile: Some(profile),
-            microphone: None,
+            ..Default::default()
         }
     }
 
     #[test]
-    fn microphone_is_limited_to_its_device() {
+    fn plugin_lines() {
+        let mut profile = Profile::flat();
+        profile.bands.clear();
+        profile.leveling = 0.5;
         let setup = Setup {
-            profile: None,
-            microphone: Some(Microphone {
-                guid: "{19e50bcb}",
-                plugin: Path::new("C:\\Program Data\\x.dll"),
-            }),
+            profile: Some(&profile),
+            microphone: Some("{19e50bcb}"),
+            plugin: Some(Path::new("C:\\Program Data\\x.dll")),
         };
         assert_eq!(
             setup.render(),
-            "Device: {19e50bcb}\nVSTPlugin: Library \"C:\\Program Data\\x.dll\"\n"
+            "If: stage != \"capture\"\n\
+             Preamp: 0.00 dB\n\
+             VSTPlugin: Library \"C:\\Program Data\\x.dll\" Level 0.500\n\
+             EndIf:\n\
+             Device: {19e50bcb}\n\
+             VSTPlugin: Library \"C:\\Program Data\\x.dll\" Mic 1.000\n"
         );
     }
 
@@ -256,6 +290,17 @@ mod tests {
         apo.release().unwrap();
         let text = fs::read_to_string(dir.join(OWN_FILE)).unwrap();
         assert!(text.lines().all(|l| l.starts_with('#')));
+    }
+
+    #[test]
+    fn plugin_updates_replace_older_versions() {
+        let (_, dir) = setup("plugin", b"");
+        let old = install_plugin(&dir, b"one").unwrap();
+        assert_eq!(install_plugin(&dir, b"one").unwrap(), old);
+        let new = install_plugin(&dir, b"two").unwrap();
+        assert_eq!(fs::read(&new).unwrap(), b"two");
+        assert!(!old.exists());
+        assert!(dir.join(MAIN_FILE).exists());
     }
 
     #[test]

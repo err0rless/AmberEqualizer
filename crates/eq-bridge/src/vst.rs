@@ -1,11 +1,13 @@
 //! The minimal part of the VST 2.4 binary interface that Equalizer APO uses.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use eq_core::{Leveler, Limiter};
 
 use crate::shared::{Memory, now};
 use crate::stream::{Registry, Tap};
@@ -53,13 +55,25 @@ mod opcode {
     pub const EFFECT_NAME: i32 = 45;
 }
 
+/// Parameters select what an instance does, see [`crate::MICROPHONE`].
+const PARAMETERS: [&str; 2] = [crate::MICROPHONE, crate::LEVELING];
+
+/// What an instance is used for.
+enum Role {
+    Idle,
+    Microphone(Tap),
+    /// Amount and, once the sample rate is known, the processors.
+    Leveling(f32, Option<(Leveler, Limiter)>),
+}
+
 /// The host only knows the pointer to `effect`, hence the fixed layout.
 #[repr(C)]
 struct Plugin {
     effect: Effect,
-    tap: Tap,
+    id: usize,
+    role: Role,
     sample_rate: u32,
-    mono: Vec<f32>,
+    buffer: Vec<f32>,
 }
 
 static REGISTRY: Registry = Registry::new();
@@ -87,7 +101,6 @@ fn memory() -> Option<&'static Memory> {
 #[unsafe(no_mangle)]
 pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-    memory();
     let plugin = Box::new(Plugin {
         effect: Effect {
             magic: MAGIC,
@@ -96,7 +109,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
             set_parameter,
             get_parameter,
             programs: 0,
-            parameters: 0,
+            parameters: PARAMETERS.len() as i32,
             inputs: CHANNELS as i32,
             outputs: CHANNELS as i32,
             flags: CAN_REPLACE,
@@ -112,9 +125,10 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
             process_double: ptr::null(),
             future: [0; 56],
         },
-        tap: Tap::new(NEXT_ID.fetch_add(1, Relaxed)),
+        id: NEXT_ID.fetch_add(1, Relaxed),
+        role: Role::Idle,
         sample_rate: 48_000,
-        mono: Vec::new(),
+        buffer: Vec::new(),
     });
     Box::into_raw(plugin).cast()
 }
@@ -122,7 +136,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
 unsafe extern "C" fn dispatcher(
     effect: *mut Effect,
     code: i32,
-    _index: i32,
+    index: i32,
     _value: isize,
     data: *mut c_void,
     float: f32,
@@ -133,9 +147,9 @@ unsafe extern "C" fn dispatcher(
             opcode::CLOSE => {
                 // SAFETY: the host passes the pointer from `VSTPluginMain` and
                 // does not use it after closing.
-                let mut plugin = unsafe { Box::from_raw(plugin) };
-                if let Some(memory) = memory() {
-                    plugin.tap.close(&REGISTRY, memory);
+                let plugin = unsafe { Box::from_raw(plugin) };
+                if let (Role::Microphone(mut tap), Some(memory)) = (plugin.role, memory()) {
+                    tap.close(&REGISTRY, memory);
                 }
             }
             opcode::SET_SAMPLE_RATE if float > 0.0 => {
@@ -143,19 +157,16 @@ unsafe extern "C" fn dispatcher(
                 unsafe { (*plugin).sample_rate = float as u32 };
             }
             opcode::PARAMETER_NAME | opcode::EFFECT_NAME if !data.is_null() => {
-                let name = if code == opcode::EFFECT_NAME {
-                    c"rust-eq"
-                } else {
-                    c""
+                let name = match PARAMETERS.get(index as usize) {
+                    Some(name) if code == opcode::PARAMETER_NAME => name,
+                    _ => "rust-eq",
                 };
-                // SAFETY: the host provides room for at least 8 characters.
+                // SAFETY: the host provides room for at least 8 characters and
+                // no name is longer than 7.
                 unsafe {
-                    ptr::copy_nonoverlapping(
-                        name.as_ptr(),
-                        data.cast::<c_char>(),
-                        name.count_bytes() + 1,
-                    )
-                };
+                    ptr::copy_nonoverlapping(name.as_ptr(), data.cast(), name.len());
+                    data.cast::<u8>().add(name.len()).write(0);
+                }
                 return 1;
             }
             _ => {}
@@ -179,32 +190,66 @@ unsafe extern "C" fn process(
         unsafe {
             let plugin = &mut *effect.cast::<Plugin>();
             let frames = frames.max(0) as usize;
-            let mono = &mut plugin.mono;
-            mono.clear();
+            let buffer = &mut plugin.buffer;
+            buffer.clear();
             {
                 let left = slice::from_raw_parts(*inputs, frames);
                 let right = slice::from_raw_parts(*inputs.add(1), frames);
-                // Mono microphones arrive with an empty second channel.
-                if right.iter().all(|x| *x == 0.0) {
-                    mono.extend_from_slice(left);
-                } else {
-                    mono.extend(left.iter().zip(right).map(|(l, r)| (l + r) * 0.5));
-                }
+                buffer.extend(left.iter().zip(right).flat_map(|(l, r)| [*l, *r]));
             }
-            if let Some(memory) = memory() {
-                plugin
-                    .tap
-                    .process(&REGISTRY, memory, plugin.sample_rate, now(), mono);
-                memory.wake();
-            }
+            plugin.role.process(plugin.sample_rate, buffer);
             for channel in 0..CHANNELS {
-                slice::from_raw_parts_mut(*outputs.add(channel), frames).copy_from_slice(mono);
+                let output = slice::from_raw_parts_mut(*outputs.add(channel), frames);
+                for (y, frame) in output.iter_mut().zip(buffer.chunks_exact(CHANNELS)) {
+                    *y = frame[channel];
+                }
             }
         }
     }));
 }
 
-unsafe extern "C" fn set_parameter(_: *mut Effect, _: i32, _: f32) {}
+impl Role {
+    /// Processes interleaved stereo in place.
+    fn process(&mut self, sample_rate: u32, audio: &mut [f32]) {
+        match self {
+            Role::Idle => {}
+            Role::Leveling(amount, state) => {
+                let rate = sample_rate as f32;
+                let (leveler, limiter) = state
+                    .get_or_insert_with(|| (Leveler::new(rate, *amount), Limiter::new(rate, -0.3)));
+                leveler.process(audio);
+                limiter.process(audio);
+            }
+            Role::Microphone(tap) => {
+                let Some(memory) = memory() else { return };
+                let frames = audio.len() / CHANNELS;
+                // Mono microphones arrive with an empty second channel.
+                let mono = audio.chunks_exact(CHANNELS).all(|f| f[1] == 0.0);
+                for i in 0..frames {
+                    let (left, right) = (audio[i * 2], audio[i * 2 + 1]);
+                    audio[i] = if mono { left } else { (left + right) * 0.5 };
+                }
+                tap.process(&REGISTRY, memory, sample_rate, now(), &mut audio[..frames]);
+                memory.wake();
+                for i in (0..frames).rev() {
+                    let sample = audio[i];
+                    audio[i * 2..i * 2 + 2].fill(sample);
+                }
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn set_parameter(effect: *mut Effect, index: i32, value: f32) {
+    // SAFETY: the host passes the pointer from `VSTPluginMain` and sets
+    // parameters only before it starts processing.
+    let plugin = unsafe { &mut *effect.cast::<Plugin>() };
+    plugin.role = match PARAMETERS.get(index as usize) {
+        Some(&crate::MICROPHONE) if value > 0.0 => Role::Microphone(Tap::new(plugin.id)),
+        Some(&crate::LEVELING) if value > 0.0 => Role::Leveling(value, None),
+        _ => return,
+    };
+}
 
 unsafe extern "C" fn get_parameter(_: *mut Effect, _: i32) -> f32 {
     0.0
@@ -226,6 +271,34 @@ mod tests {
         assert_eq!(offset_of!(Effect, unique_id), 112);
         assert_eq!(offset_of!(Effect, process_replacing), 120);
         assert_eq!(size_of::<Effect>(), 192);
+    }
+
+    #[test]
+    fn leveling_raises_quiet_audio_only() {
+        let effect = VSTPluginMain(ptr::null());
+        let mut quiet: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.1).sin() * 0.01).collect();
+        let mut other = quiet.clone();
+        let before = quiet[40_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
+        // SAFETY: mimics the host with valid buffers.
+        unsafe {
+            let mut name = [0u8; 256];
+            ((*effect).dispatcher)(
+                effect,
+                opcode::PARAMETER_NAME,
+                1,
+                0,
+                name.as_mut_ptr().cast(),
+                0.0,
+            );
+            assert_eq!(&name[..6], b"Level\0");
+            ((*effect).set_parameter)(effect, 1, 1.0);
+            let channels = [quiet.as_mut_ptr(), other.as_mut_ptr()];
+            ((*effect).process_replacing)(effect, channels.as_ptr(), channels.as_ptr(), 48_000);
+            ((*effect).dispatcher)(effect, opcode::CLOSE, 0, 0, ptr::null_mut(), 0.0);
+        }
+        let after = quiet[40_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
+        assert!(after > before * 4.0, "{before} -> {after}");
+        assert_eq!(quiet, other);
     }
 
     #[test]

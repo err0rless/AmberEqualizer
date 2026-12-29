@@ -16,7 +16,7 @@ use crate::theme;
 pub const STRIP_HEIGHT: f32 = 184.0;
 const MIN_COLUMN: f32 = 46.0;
 const MAX_COLUMN: f32 = 92.0;
-const PREAMP_WIDTH: f32 = 148.0;
+const LEVELS_WIDTH: f32 = 252.0;
 const WHEEL_STEP_DB: f32 = 0.5;
 
 pub fn kind_name(kind: FilterKind) -> &'static str {
@@ -192,7 +192,7 @@ pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
     const GAP: f32 = 12.0;
     let size = vec2(ui.available_width(), STRIP_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let split = rect.right() - PREAMP_WIDTH;
+    let split = rect.right() - LEVELS_WIDTH;
     let left = Rect::from_min_max(rect.min, pos2(split - GAP, rect.bottom()));
     let right = Rect::from_min_max(pos2(split, rect.top()), rect.max);
     for card in [left, right] {
@@ -204,7 +204,7 @@ pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
     });
     let inner = right.shrink2(vec2(14.0, 10.0));
     ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-        preamp(ui, model, meter);
+        levels(ui, model, meter);
     });
 }
 
@@ -285,8 +285,8 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
         theme::regular(12.0),
         if on { theme::MUTED } else { theme::FAINT },
     );
-    let value = band.kind.has_gain().then_some(gain);
-    paint_slider(ui, track, value, *ranges::GAIN.end(), on);
+    let position = band.kind.has_gain().then(|| gain_position(gain));
+    paint_slider(ui, track, position, 0.5, on);
     focus_ring(ui, &response, rect.shrink(2.0));
 
     if response.secondary_clicked() {
@@ -330,111 +330,166 @@ fn slider_input(ui: &Ui, response: &Response, height: f32, gain: &mut f32) {
     *gain = gain.clamp(*ranges::GAIN.start(), *ranges::GAIN.end());
 }
 
-/// Vertical slider, symmetric around zero.
-fn paint_slider(ui: &Ui, rect: Rect, value: Option<f32>, limit: f32, on: bool) {
+/// Vertical slider. `t` is the position from the bottom, the bar starts at
+/// `origin`.
+fn paint_slider(ui: &Ui, rect: Rect, t: Option<f32>, origin: f32, on: bool) {
     let painter = ui.painter();
     let x = rect.center().x;
     let round = CornerRadius::same(2);
+    let y = |t: f32| egui::lerp(rect.bottom()..=rect.top(), t);
     let bar = |from: f32, to: f32| {
         Rect::from_min_max(pos2(x - 2.0, from.min(to)), pos2(x + 2.0, from.max(to)))
     };
     painter.rect_filled(bar(rect.top(), rect.bottom()), round, theme::TRACK);
-    let Some(value) = value else { return };
-    let y = rect.center().y - value / limit * rect.height() / 2.0;
+    let Some(t) = t else { return };
     let color = if on { theme::ACCENT } else { theme::FAINT };
-    painter.rect_filled(bar(rect.center().y, y), round, color);
-    let handle = Rect::from_center_size(pos2(x, y), vec2(20.0, 10.0));
+    painter.rect_filled(bar(y(origin), y(t)), round, color);
+    let handle = Rect::from_center_size(pos2(x, y(t)), vec2(20.0, 10.0));
     painter.rect_filled(handle, CornerRadius::same(5), color);
 }
 
-fn preamp(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
-    let profile = &mut model.session.profile;
-    ui.spacing_mut().item_spacing.y = 6.0;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("프리앰프").font(theme::semibold(13.0)));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let limiting = meter.limiting > 0.0;
-            let color = if limiting {
-                theme::WARNING
-            } else {
-                theme::TRACK
-            };
-            let (rect, response) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            ui.painter().circle_filled(rect.center(), 4.0, color);
-            response.on_hover_text("리미터가 작동하면 켜집니다. 자주 켜지면 프리앰프를 낮추세요.");
-        });
-    });
-    ui.horizontal(|ui| {
-        let before = profile.effective_preamp_db();
-        if switch(ui, &mut profile.auto_preamp, "프리앰프 자동").changed() {
-            // Continue from the automatic value instead of jumping.
-            profile.preamp_db = (before * 10.0).floor() / 10.0;
-        }
-        ui.label(RichText::new("자동").color(theme::MUTED))
-            .on_hover_text("올린 만큼 전체 음량을 낮춰 소리가 깨지지 않게 합니다");
-    });
+/// Position of a value in the gain range.
+fn gain_position(gain: f32) -> f32 {
+    let (low, high) = (*ranges::GAIN.start(), *ranges::GAIN.end());
+    ((gain - low) / (high - low)).clamp(0.0, 1.0)
+}
 
-    let rect = ui.available_rect_before_wrap();
-    let value_height = 22.0;
-    let body = Rect::from_min_max(rect.min, rect.max - vec2(0.0, value_height + 4.0));
-    let (left, right) = body.split_left_right_at_fraction(0.5);
-
-    let effective = profile.effective_preamp_db();
-    let mut value = effective;
-    let sense = if profile.auto_preamp {
-        Sense::hover()
-    } else {
-        Sense::click_and_drag()
+/// Preamp, leveling and the output meter.
+fn levels(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
+    let rect = ui.max_rect();
+    let column = |i: f32, width: f32| {
+        let left = rect.left() + rect.width() * i;
+        Rect::from_x_y_ranges(left..=left + rect.width() * width, rect.y_range())
     };
-    let response = ui.interact(left, ui.id().with("preamp"), sense);
-    response.widget_info(|| WidgetInfo::slider(!profile.auto_preamp, effective as f64, "프리앰프"));
-    if !profile.auto_preamp {
-        slider_input(ui, &response, left.height(), &mut value);
-        if value != effective {
-            profile.preamp_db = value;
+    preamp(ui, model, column(0.0, 0.38));
+    leveling(ui, model, column(0.38, 0.38));
+    output_meter(ui, meter, column(0.76, 0.24));
+}
+
+/// Texts above and below a column, returns the space in between.
+fn labelled(ui: &Ui, rect: Rect, title: &str, value: &str) -> Rect {
+    let x = rect.center().x;
+    let text = |y: f32, text: &str, font, color| {
+        ui.painter()
+            .text(pos2(x, y), Align2::CENTER_CENTER, text, font, color);
+    };
+    text(rect.top() + 10.0, title, theme::regular(12.0), theme::MUTED);
+    text(
+        rect.bottom() - 10.0,
+        value,
+        theme::semibold(12.0),
+        theme::TEXT,
+    );
+    rect.shrink2(vec2(0.0, 28.0))
+}
+
+fn preamp(ui: &mut Ui, model: &mut Model, rect: Rect) {
+    let enabled = model.session.enabled;
+    let profile = &mut model.session.profile;
+    let effective = profile.effective_preamp_db();
+    let value = format!("{} dB", signed_db(effective));
+    let mut body = labelled(ui, rect, "전체 음량", &value);
+
+    let row = Rect::from_min_max(body.min, pos2(body.right(), body.top() + 22.0));
+    body.min.y = row.bottom() + 12.0;
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(row.shrink2(vec2(2.0, 0.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if switch(ui, &mut profile.auto_preamp, "전체 음량 자동").changed() {
+                // Continue from the automatic value instead of jumping.
+                profile.preamp_db = (effective * 10.0).floor() / 10.0;
+            }
+            ui.label(RichText::new("자동").small().color(theme::MUTED));
+        },
+    )
+    .response
+    .on_hover_text("올린 만큼 전체 음량을 낮춰 소리가 깨지지 않게 합니다");
+
+    let manual = !profile.auto_preamp;
+    let sense = if manual {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(body, ui.id().with("preamp"), sense);
+    response.widget_info(|| WidgetInfo::slider(manual, effective as f64, "전체 음량"));
+    if manual {
+        let mut gain = effective;
+        slider_input(ui, &response, body.height(), &mut gain);
+        if gain != effective {
+            profile.preamp_db = gain;
         }
     }
-    let track = left.shrink2(vec2(0.0, 6.0));
-    let shown = value.clamp(*ranges::GAIN.start(), *ranges::GAIN.end());
-    let on = model.session.enabled && !model.session.profile.auto_preamp;
-    paint_slider(ui, track, Some(shown), *ranges::GAIN.end(), on);
-    focus_ring(ui, &response, left);
+    let t = gain_position(effective);
+    paint_slider(ui, body, Some(t), 0.5, enabled && manual);
+    focus_ring(ui, &response, body);
+}
 
-    let bar = Rect::from_center_size(right.center(), vec2(8.0, track.height()));
+fn leveling(ui: &mut Ui, model: &mut Model, rect: Rect) {
+    let enabled = model.session.enabled;
+    let amount = &mut model.session.profile.leveling;
+    let value = if *amount == 0.0 {
+        "꺼짐".into()
+    } else {
+        format!("{:.0}%", *amount * 100.0)
+    };
+    let body = labelled(ui, rect, "작은 소리 키우기", &value);
+    let response = ui.interact(rect, ui.id().with("leveling"), Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::slider(true, *amount as f64, "작은 소리 키우기"));
+    let id = response.id.with("percent");
+    let mut percent = *amount * 100.0;
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(id, percent));
+    }
+    if response.dragged() {
+        let raw: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(percent);
+        let raw = raw - response.drag_delta().y / body.height() * 100.0;
+        ui.data_mut(|d| d.insert_temp(id, raw));
+        percent = raw.round();
+    }
+    if response.double_clicked() {
+        percent = 0.0;
+    }
+    if response.hovered() {
+        percent += wheel_notches(ui) * 5.0;
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    *amount = percent.clamp(0.0, 100.0) / 100.0;
+    paint_slider(ui, body, Some(*amount), 0.0, enabled && *amount > 0.0);
+    focus_ring(ui, &response, rect);
+    response.on_hover_text("발소리처럼 작은 소리는 키우고 큰 소리는 그대로 둡니다");
+}
+
+fn output_meter(ui: &mut Ui, meter: &LevelMeter, rect: Rect) {
+    let limiting = meter.limiting > 0.0;
+    let value = if meter.level_db <= LevelMeter::FLOOR_DB {
+        "-".into()
+    } else {
+        format!("{:.0} dB", meter.level_db)
+    };
+    let body = labelled(ui, rect, "출력", &value);
+    let bar = Rect::from_center_size(body.center(), vec2(8.0, body.height()));
     let painter = ui.painter();
     painter.rect_filled(bar, CornerRadius::same(4), theme::TRACK);
     let t = 1.0 - meter.level_db / LevelMeter::FLOOR_DB;
-    let color = if meter.level_db > -1.0 {
+    let mut filled = bar;
+    filled.min.y = egui::lerp(bar.bottom()..=bar.top(), t.clamp(0.0, 1.0));
+    let color = if limiting {
         theme::WARNING
     } else {
         theme::ACCENT
     };
-    let mut filled = bar;
-    filled.min.y = egui::lerp(bar.bottom()..=bar.top(), t.clamp(0.0, 1.0));
     painter.rect_filled(filled, CornerRadius::same(4), color);
-
-    let text_y = rect.bottom() - value_height / 2.0;
-    let db = signed_db(if model.session.profile.auto_preamp {
-        effective
+    let response = ui.interact(rect, ui.id().with("meter"), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "출력 레벨"));
+    response.on_hover_text(if limiting {
+        "소리가 너무 커서 리미터가 줄이고 있습니다. 전체 음량을 낮추세요."
     } else {
-        value
+        "현재 출력 크기입니다"
     });
-    painter.text(
-        pos2(left.center().x, text_y),
-        Align2::CENTER_CENTER,
-        format!("{db} dB"),
-        theme::semibold(12.0),
-        theme::TEXT,
-    );
-    painter.text(
-        pos2(right.center().x, text_y),
-        Align2::CENTER_CENTER,
-        "출력",
-        theme::regular(12.0),
-        theme::MUTED,
-    );
-    let meter_response = ui.interact(right, ui.id().with("meter"), Sense::hover());
-    meter_response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "출력 레벨"));
 }
 
 /// Gain change used by keyboard shortcuts.

@@ -104,6 +104,9 @@ pub struct Profile {
     pub preamp_db: f32,
     /// Derive the preamp from the curve so that boosts cannot clip.
     pub auto_preamp: bool,
+    /// How much quiet sounds are raised, from zero to one.
+    #[serde(default)]
+    pub leveling: f32,
     pub bands: Vec<Band>,
 }
 
@@ -139,6 +142,7 @@ impl Profile {
         Self {
             preamp_db: 0.0,
             auto_preamp: true,
+            leveling: 0.0,
             bands,
         }
     }
@@ -173,7 +177,8 @@ impl Profile {
     /// The preamp that is actually applied.
     pub fn effective_preamp_db(&self) -> f32 {
         if self.auto_preamp {
-            -self.peak_gain_db(48_000.0)
+            // Not a negation, which would turn 0 into -0.
+            0.0 - self.peak_gain_db(48_000.0)
         } else {
             self.preamp_db
         }
@@ -187,6 +192,11 @@ impl Profile {
         self.preamp_db = if self.preamp_db.is_finite() {
             self.preamp_db
                 .clamp(*ranges::PREAMP.start(), *ranges::PREAMP.end())
+        } else {
+            0.0
+        };
+        self.leveling = if self.leveling.is_finite() {
+            self.leveling.clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -222,6 +232,7 @@ mod tests {
         let p = Profile {
             preamp_db: f32::NAN,
             auto_preamp: false,
+            leveling: f32::NAN,
             bands: vec![
                 Band {
                     enabled: true,
@@ -235,7 +246,7 @@ mod tests {
         }
         .sanitized();
         assert_eq!(p.bands.len(), MAX_BANDS);
-        assert_eq!(p.preamp_db, 0.0);
+        assert_eq!((p.preamp_db, p.leveling), (0.0, 0.0));
         assert_eq!(p.bands[0].freq, 1000.0);
         assert_eq!(p.bands[0].gain_db, 15.0);
         assert_eq!(p.bands[0].q, 0.1);
