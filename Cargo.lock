@@ -918,9 +918,17 @@ dependencies = [
 name = "eq-audio"
 version = "0.1.0"
 dependencies = [
+ "eq-bridge",
  "eq-core",
  "windows 0.62.2",
  "winreg",
+]
+
+[[package]]
+name = "eq-bridge"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
 ]
 
 [[package]]
