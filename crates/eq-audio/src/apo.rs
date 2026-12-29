@@ -1,0 +1,213 @@
+//! Equalizer APO integration.
+//!
+//! The app owns a single file, `rust-eq.txt`, and adds one `Include` line to
+//! the user's `config.txt`. Nothing else in that file is touched.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use eq_core::Profile;
+
+const OWN_FILE: &str = "rust-eq.txt";
+const MAIN_FILE: &str = "config.txt";
+const BACKUP_FILE: &str = "config.txt.rust-eq.bak";
+const INCLUDE: &str = "Include: rust-eq.txt";
+const HEADER: &str = "# rust-eq가 자동으로 관리하는 파일입니다. 직접 수정하지 마십시오.\n";
+
+pub struct Apo {
+    config_dir: PathBuf,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    install_dir: PathBuf,
+    written: Option<String>,
+}
+
+impl Apo {
+    pub fn new(install_dir: PathBuf, config_dir: PathBuf) -> Self {
+        Self {
+            config_dir,
+            install_dir,
+            written: None,
+        }
+    }
+
+    /// Finds the installation. `RUST_EQ_APO_CONFIG` redirects the config
+    /// directory, which allows testing without touching the real one.
+    #[cfg(windows)]
+    pub fn detect() -> Option<Self> {
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\EqualizerAPO")
+            .ok()?;
+        let install: String = key.get_value("InstallPath").ok()?;
+        let config = std::env::var("RUST_EQ_APO_CONFIG")
+            .or_else(|_| key.get_value::<String, _>("ConfigPath"))
+            .ok()?;
+        let (install, config) = (PathBuf::from(install), PathBuf::from(config));
+        (install.is_dir() && config.is_dir()).then(|| Self::new(install, config))
+    }
+
+    /// Makes `profile` audible, or bypasses the equalizer with `None`.
+    pub fn apply(&mut self, profile: Option<&Profile>) -> io::Result<()> {
+        let body = match profile {
+            Some(profile) => eq_core::apo::export(profile),
+            None => "# 꺼짐\n".into(),
+        };
+        if self.written.as_ref() == Some(&body) {
+            return Ok(());
+        }
+        fs::write(self.config_dir.join(OWN_FILE), format!("{HEADER}{body}"))?;
+        if profile.is_some() {
+            self.ensure_included()?;
+        }
+        self.written = Some(body);
+        Ok(())
+    }
+
+    /// Bypasses the equalizer if this app ever set it up.
+    pub fn release(&mut self) -> io::Result<()> {
+        if self.config_dir.join(OWN_FILE).exists() {
+            self.apply(None)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ensure_included(&self) -> io::Result<()> {
+        let main = self.config_dir.join(MAIN_FILE);
+        let content = match fs::read(&main) {
+            Ok(content) => content,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let Some(updated) = with_include(&content)? else {
+            return Ok(());
+        };
+        let backup = self.config_dir.join(BACKUP_FILE);
+        if !content.is_empty() && !backup.exists() {
+            fs::write(backup, &content)?;
+        }
+        replace(&main, &updated)
+    }
+
+    /// Opens the tool that installs Equalizer APO on devices. Windows asks the
+    /// user for administrator rights.
+    #[cfg(windows)]
+    pub fn open_device_selector(&self) -> io::Result<()> {
+        let tool = ["DeviceSelector.exe", "Configurator.exe"]
+            .into_iter()
+            .map(|name| self.install_dir.join(name))
+            .find(|path| path.is_file())
+            .ok_or(io::ErrorKind::NotFound)?;
+        crate::wasapi::shell_open(&tool.to_string_lossy())
+    }
+}
+
+fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("rust-eq.tmp");
+    fs::write(&temporary, content)?;
+    fs::rename(temporary, path)
+}
+
+/// Adds the include line, or returns `None` when it is already there.
+///
+/// It goes to the top because `Channel:` or `Device:` commands further up would
+/// otherwise limit it. The remaining bytes stay as they are, whatever the
+/// encoding is.
+fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    if content.starts_with(&[0xff, 0xfe]) || content.starts_with(&[0xfe, 0xff]) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "UTF-16으로 저장된 config.txt는 지원하지 않습니다",
+        ));
+    }
+    let included = String::from_utf8_lossy(content).lines().any(|line| {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        line.eq_ignore_ascii_case(INCLUDE)
+    });
+    if included {
+        return Ok(None);
+    }
+    const BOM: &[u8] = "\u{feff}".as_bytes();
+    let (bom, rest) = match content.strip_prefix(BOM) {
+        Some(rest) => (BOM, rest),
+        None => (&[][..], content),
+    };
+    Ok(Some([bom, INCLUDE.as_bytes(), b"\r\n", rest].concat()))
+}
+
+/// Whether Equalizer APO processes the device with this endpoint id.
+#[cfg(windows)]
+pub(crate) fn is_attached(endpoint_id: &str) -> bool {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+
+    // Class ids of the pre-mix and post-mix effects.
+    const CLASS_IDS: [&str; 2] = [
+        "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}",
+        "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}",
+    ];
+    // "{0.0.0.00000000}.{guid}"
+    let Some((_, guid)) = endpoint_id.rsplit_once('.') else {
+        return false;
+    };
+    let path = format!(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}\FxProperties"
+    );
+    let Ok(key) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else {
+        return false;
+    };
+    key.enum_values().flatten().any(|(_, value)| {
+        let text = value.to_string().to_ascii_uppercase();
+        CLASS_IDS.iter().any(|id| text.contains(id))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup(name: &str, config: &[u8]) -> (Apo, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("eq-audio-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MAIN_FILE), config).unwrap();
+        (Apo::new(dir.clone(), dir.clone()), dir)
+    }
+
+    #[test]
+    fn include_is_added_once_and_the_rest_is_preserved() {
+        // Not valid UTF-8 on purpose.
+        let original = b"\xef\xbb\xbfChannel: L\r\n# \xb0\xa1\r\nPreamp: -3 dB";
+        let (mut apo, dir) = setup("include", original);
+        apo.apply(Some(&Profile::flat())).unwrap();
+        apo.apply(Some(&Profile::octaves([1.0; 10]))).unwrap();
+
+        let content = fs::read(dir.join(MAIN_FILE)).unwrap();
+        let expected = [&b"\xef\xbb\xbfInclude: rust-eq.txt\r\n"[..], &original[3..]].concat();
+        assert_eq!(content, expected);
+        assert_eq!(fs::read(dir.join(BACKUP_FILE)).unwrap(), original);
+    }
+
+    #[test]
+    fn bypass_leaves_no_filters() {
+        let (mut apo, dir) = setup("bypass", b"");
+        apo.release().unwrap();
+        assert!(!dir.join(OWN_FILE).exists());
+
+        let profile = Profile::octaves([3.0; 10]);
+        apo.apply(Some(&profile)).unwrap();
+        let text = fs::read_to_string(dir.join(OWN_FILE)).unwrap();
+        let import = eq_core::apo::parse(&text).unwrap();
+        assert_eq!(import.profile.bands, profile.bands);
+
+        apo.release().unwrap();
+        let text = fs::read_to_string(dir.join(OWN_FILE)).unwrap();
+        assert!(text.lines().all(|l| l.starts_with('#')));
+    }
+
+    #[test]
+    fn utf16_config_is_refused() {
+        let (mut apo, dir) = setup("utf16", b"\xff\xfeP\0");
+        assert!(apo.apply(Some(&Profile::flat())).is_err());
+        assert_eq!(fs::read(dir.join(MAIN_FILE)).unwrap(), b"\xff\xfeP\0");
+    }
+}

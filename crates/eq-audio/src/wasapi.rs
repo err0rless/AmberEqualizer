@@ -1,0 +1,349 @@
+//! Thin safe wrappers around the parts of WASAPI the engine needs.
+
+use std::io;
+use std::marker::PhantomData;
+use std::slice;
+
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Media::Audio::{
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, IAudioCaptureClient,
+    IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    WAVEFORMATEX, eConsole, eRender,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize, STGM_READ,
+};
+use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
+    WaitForSingleObject,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Result, w};
+
+use crate::Device;
+
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`
+const E_NOTFOUND: HRESULT = HRESULT(0x8007_0490_u32 as i32);
+const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+const FRAME_BYTES: u16 = 8;
+/// In units of 100 ns.
+const LOOPBACK_BUFFER: i64 = 2_000_000;
+
+pub fn shell_open(target: &str) -> io::Result<()> {
+    let target = HSTRING::from(target);
+    // SAFETY: all pointers are valid for the duration of the call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &target,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Documented quirk: values above 32 mean success.
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// COM initialisation of the current thread.
+pub struct Com(PhantomData<*const ()>);
+
+impl Com {
+    pub fn init() -> Result<Self> {
+        // SAFETY: balanced by `CoUninitialize` on the same thread, as `Com` is
+        // neither `Send` nor `Sync`.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+        Ok(Self(PhantomData))
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: see `init`.
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// Raises the current thread to the "Pro Audio" scheduling class.
+pub struct ProAudio(HANDLE);
+
+impl ProAudio {
+    pub fn enter() -> Option<Self> {
+        let mut task = 0;
+        // SAFETY: `task` outlives the call.
+        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) }
+            .ok()
+            .map(Self)
+    }
+}
+
+impl Drop for ProAudio {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `AvSetMmThreadCharacteristicsW`.
+        let _ = unsafe { AvRevertMmThreadCharacteristics(self.0) };
+    }
+}
+
+pub struct Enumerator<'a> {
+    inner: IMMDeviceEnumerator,
+    _com: PhantomData<&'a Com>,
+}
+
+impl<'a> Enumerator<'a> {
+    pub fn new(_com: &'a Com) -> Result<Self> {
+        // SAFETY: COM is initialised, as witnessed by `_com`.
+        let inner = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        Ok(Self {
+            inner,
+            _com: PhantomData,
+        })
+    }
+
+    /// Id of the default output, `None` if there is no output at all.
+    pub fn default_output(&self) -> Result<Option<String>> {
+        // SAFETY: plain COM call.
+        match unsafe { self.inner.GetDefaultAudioEndpoint(eRender, eConsole) } {
+            Ok(device) => device_id(&device).map(Some),
+            Err(e) if e.code() == E_NOTFOUND => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn outputs(&self) -> Result<Vec<Device>> {
+        let default = self.default_output()?;
+        let mut devices = Vec::new();
+        // SAFETY: indices stay below `GetCount`.
+        unsafe {
+            let list = self
+                .inner
+                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for i in 0..list.GetCount()? {
+                // A device may vanish at any time, skip it then.
+                let Ok(device) = list.Item(i) else { continue };
+                let (Ok(id), Ok(name)) = (device_id(&device), friendly_name(&device)) else {
+                    continue;
+                };
+                devices.push(Device {
+                    is_default: default.as_ref() == Some(&id),
+                    has_apo: crate::apo::is_attached(&id),
+                    id,
+                    name,
+                });
+            }
+        }
+        Ok(devices)
+    }
+
+    fn client(&self, id: &str) -> Result<IAudioClient> {
+        // SAFETY: the id is a valid string for the duration of the call.
+        unsafe {
+            self.inner
+                .GetDevice(&HSTRING::from(id))?
+                .Activate(CLSCTX_ALL, None)
+        }
+    }
+}
+
+fn device_id(device: &IMMDevice) -> Result<String> {
+    // SAFETY: `GetId` allocates the string, we free it once.
+    unsafe { take_string(device.GetId()?) }
+}
+
+fn friendly_name(device: &IMMDevice) -> Result<String> {
+    // SAFETY: plain COM calls.
+    let value = unsafe {
+        device
+            .OpenPropertyStore(STGM_READ)?
+            .GetValue(&PKEY_Device_FriendlyName)?
+    };
+    Ok(value.to_string())
+}
+
+/// # Safety
+/// `text` must be a valid string allocated with `CoTaskMemAlloc`.
+unsafe fn take_string(text: PWSTR) -> Result<String> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let result = text.to_string();
+        CoTaskMemFree(Some(text.0 as _));
+        Ok(result?)
+    }
+}
+
+/// Stereo 32 bit float. Windows converts to and from the device format.
+fn stereo(sample_rate: u32) -> WAVEFORMATEX {
+    WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
+        nChannels: 2,
+        nSamplesPerSec: sample_rate,
+        nAvgBytesPerSec: sample_rate * FRAME_BYTES as u32,
+        nBlockAlign: FRAME_BYTES,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    }
+}
+
+/// Records what is being played on an output device.
+pub struct Loopback {
+    client: IAudioClient,
+    capture: IAudioCaptureClient,
+    sample_rate: u32,
+}
+
+impl Loopback {
+    pub fn open(enumerator: &Enumerator, id: &str) -> Result<Self> {
+        let client = enumerator.client(id)?;
+        // SAFETY: the mix format is freed after its last use, and the format
+        // passed to `Initialize` lives until the call returns.
+        unsafe {
+            let mix = client.GetMixFormat()?;
+            let sample_rate = (*mix).nSamplesPerSec;
+            CoTaskMemFree(Some(mix as _));
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK
+                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                LOOPBACK_BUFFER,
+                0,
+                &stereo(sample_rate),
+                None,
+            )?;
+            let capture = client.GetService()?;
+            client.Start()?;
+            Ok(Self {
+                client,
+                capture,
+                sample_rate,
+            })
+        }
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Appends everything recorded so far as interleaved stereo. Nothing is
+    /// recorded while no application plays audio.
+    pub fn read(&self, out: &mut Vec<f32>) -> Result<()> {
+        // SAFETY: between `GetBuffer` and `ReleaseBuffer`, `data` points to
+        // `frames` stereo float frames, unless the silent flag is set.
+        unsafe {
+            while self.capture.GetNextPacketSize()? > 0 {
+                let mut data = std::ptr::null_mut();
+                let mut frames = 0;
+                let mut flags = 0;
+                self.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let samples = frames as usize * 2;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    out.resize(out.len() + samples, 0.0);
+                } else {
+                    out.extend_from_slice(slice::from_raw_parts(data.cast::<f32>(), samples));
+                }
+                self.capture.ReleaseBuffer(frames)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        // SAFETY: plain COM call.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+/// Event driven playback stream.
+pub struct Playback {
+    client: IAudioClient,
+    render: IAudioRenderClient,
+    event: Event,
+    buffer_frames: u32,
+}
+
+impl Playback {
+    pub fn open(enumerator: &Enumerator, id: &str, sample_rate: u32) -> Result<Self> {
+        let client = enumerator.client(id)?;
+        // SAFETY: the format lives until `Initialize` returns; the event is
+        // owned by the result and closed after the client is released.
+        unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                0,
+                0,
+                &stereo(sample_rate),
+                None,
+            )?;
+            let event = Event(CreateEventW(None, false, false, PCWSTR::null())?);
+            client.SetEventHandle(event.0)?;
+            let this = Self {
+                render: client.GetService()?,
+                buffer_frames: client.GetBufferSize()?,
+                client,
+                event,
+            };
+            // Start with a full buffer of silence.
+            this.write(|samples| samples.fill(0.0))?;
+            this.client.Start()?;
+            Ok(this)
+        }
+    }
+
+    /// Waits until the device wants more audio. Returns false on timeout.
+    pub fn wait(&self, milliseconds: u32) -> bool {
+        // SAFETY: the event is open as long as `self` exists.
+        unsafe { WaitForSingleObject(self.event.0, milliseconds) == WAIT_OBJECT_0 }
+    }
+
+    /// Lets `fill` write all free frames as interleaved stereo.
+    pub fn write(&self, fill: impl FnOnce(&mut [f32])) -> Result<()> {
+        // SAFETY: `GetBuffer` returns room for `free` stereo float frames that
+        // stay valid until `ReleaseBuffer`.
+        unsafe {
+            let free = self.buffer_frames - self.client.GetCurrentPadding()?;
+            if free == 0 {
+                return Ok(());
+            }
+            let data = self.render.GetBuffer(free)?;
+            let samples = slice::from_raw_parts_mut(data.cast::<f32>(), free as usize * 2);
+            samples.fill(0.0);
+            fill(samples);
+            self.render.ReleaseBuffer(free, 0)
+        }
+    }
+
+    pub fn buffer_frames(&self) -> u32 {
+        self.buffer_frames
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        // SAFETY: plain COM call.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+struct Event(HANDLE);
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}

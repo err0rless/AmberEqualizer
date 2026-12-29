@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/eq-core"]
+members = ["crates/eq-core", "crates/eq-audio"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,70 @@
+//! Gets the equalizer into the Windows audio path.
+//!
+//! There are two ways to do that:
+//! * [`apo::Apo`] hands the curve to an installed Equalizer APO. It runs inside
+//!   the Windows audio engine, so it adds no latency.
+//! * [`Engine`] in [`Mode::Relay`] captures the default output, equalizes it
+//!   with `eq-core` and plays it on another device. It needs no driver.
+
+pub mod apo;
+#[cfg(windows)]
+mod engine;
+#[cfg(windows)]
+mod wasapi;
+
+#[cfg(windows)]
+pub use engine::Engine;
+
+/// An active playback device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    /// Equalizer APO is installed on this device.
+    pub has_apo: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Only listen to the default output for the spectrum display.
+    #[default]
+    Monitor,
+    /// Play the equalized default output on the given device.
+    Relay { output: Option<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    Starting,
+    Monitoring,
+    Relaying,
+    /// Relay needs an output device to be chosen, or the chosen one is missing.
+    NoOutput,
+    /// The chosen output is the Windows default, relaying would feed back.
+    SameDevice,
+    NoDefaultDevice,
+    /// Failed, will be retried.
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub state: State,
+    /// Peak of the output since the last query, linear.
+    pub peak: f32,
+    /// Lowest limiter gain since the last query, linear.
+    pub limiter_gain: f32,
+    /// Estimated delay added by the relay.
+    pub latency_ms: f32,
+    /// How often the relay ran out of audio since it started, including pauses
+    /// of the source.
+    pub rebuffers: u32,
+}
+
+/// Opens the Windows sound settings page.
+#[cfg(windows)]
+pub fn open_sound_settings() -> std::io::Result<()> {
+    wasapi::shell_open("ms-settings:sound")
+}
