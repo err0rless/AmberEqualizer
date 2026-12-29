@@ -1,0 +1,11 @@
+# For make_scenes.py and measure.py
+numpy==2.6.0
+pesq==0.0.4
+pyarrow==27.0.0
+pyroomacoustics==0.11.1
+pystoi==0.4.1
+scipy==1.18.1
+soundfile==0.14.0
+soxr==1.2.0
+# For models/convert.py
+onnx==1.24.0

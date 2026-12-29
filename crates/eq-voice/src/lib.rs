@@ -1,7 +1,8 @@
 //! Cleans up a microphone signal so that only the user's voice is left.
 //!
 //! * [`VoiceProcessor`] removes noise from a live signal. With the speaker lock
-//!   it also holds back voices that are not the user's.
+//!   it also holds back voices that are not the user's. [`process_recording`] does
+//!   the same with a recording.
 //! * [`VoiceConfig`] describes what the processor should do.
 //! * [`Enroller`] listens to the user once and creates the [`VoicePrint`] that
 //!   the speaker lock needs.
@@ -9,12 +10,31 @@
 //! All audio is mono at [`SAMPLE_RATE`].
 
 mod config;
+mod decimator;
+mod denoiser;
+mod ecapa;
+mod encoder;
 mod enroll;
+mod extractor;
+mod follower;
+mod helper;
+mod highpass;
+mod judge;
+mod lock;
+mod models;
+mod nn;
+mod print;
 mod processor;
+mod signals;
+mod speaker;
+mod stft;
+mod suppressor;
 
-pub use config::{VoiceConfig, VoicePrint};
+pub use config::VoiceConfig;
 pub use enroll::{EnrollError, Enroller, SignalProblem};
-pub use processor::{LockState, VoiceProcessor, VoiceState};
+pub use print::VoicePrint;
+pub use processor::{LockState, VoiceProcessor, VoiceState, process_recording};
+pub use signals::demo_speech;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 

@@ -17,6 +17,7 @@ pub enum Action {
     Stop,
     Play(Heard),
     Autostart(bool),
+    Credits,
 }
 
 impl View {
@@ -56,6 +57,12 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
                 suppression(ui, mic);
                 only_me(ui, mic, view, &mut action);
                 test(ui, mic, view, &mut action);
+                let credits = RichText::new("오픈 소스 정보")
+                    .color(theme::MUTED)
+                    .size(12.0);
+                if ui.link(credits).clicked() {
+                    action = Some(Action::Credits);
+                }
             });
         });
     action

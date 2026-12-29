@@ -109,20 +109,6 @@ impl VoiceFilter for Filter {
     }
 }
 
-/// Processes a whole recording, without the delay of the engine.
-fn process_clip(audio: &[f32], config: &VoiceConfig) -> Result<Vec<f32>, String> {
-    let mut processor = VoiceProcessor::new(config).map_err(|e| e.to_string())?;
-    let latency = processor.latency();
-    let mut output = Vec::with_capacity(audio.len() + latency);
-    for block in audio.chunks(FRAME) {
-        processor.process(block, &mut output);
-    }
-    processor.process(&vec![0.0; latency + FRAME], &mut output);
-    output.drain(..latency.min(output.len()));
-    output.truncate(audio.len());
-    Ok(output)
-}
-
 type Clip = Arc<Vec<f32>>;
 type Processing = JoinHandle<Result<Vec<f32>, String>>;
 type Samples = Arc<Mutex<Vec<f32>>>;
@@ -225,7 +211,9 @@ impl Test {
         let used = config.clone();
         let thread = thread::Builder::new()
             .name("eq-voice-test".into())
-            .spawn(move || process_clip(&original, &used))?;
+            .spawn(move || {
+                eq_voice::process_recording(&used, &original).map_err(|e| e.to_string())
+            })?;
         self.processing = Some((thread, config));
         Ok(())
     }

@@ -413,14 +413,16 @@ pub mod demo {
             self.log.borrow_mut().voice = config.cloned();
         }
 
-        /// A short tone, much faster than in reality.
+        /// Synthetic speech, much faster than in reality.
         fn record(&mut self, _: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
-            let tone: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.03).sin() * 0.2).collect();
-            Ok(Box::new(DemoJob(std::thread::spawn(
-                move || {
-                    while sink(&tone) {}
-                },
-            ))))
+            let speech = eq_voice::demo_speech(20.0);
+            Ok(Box::new(DemoJob(std::thread::spawn(move || {
+                for block in speech.chunks(eq_voice::FRAME).cycle() {
+                    if !sink(block) {
+                        return;
+                    }
+                }
+            }))))
         }
 
         fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {

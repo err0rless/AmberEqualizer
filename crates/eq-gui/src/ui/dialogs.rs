@@ -1,10 +1,11 @@
 //! Modal dialogs.
 
 use eframe::egui::{
-    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Sense, Stroke,
-    TextEdit, Ui, vec2,
+    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
+use eq_voice::Enroller;
 
 use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress};
 use crate::model::{OutputMethod, Session};
@@ -27,6 +28,8 @@ pub enum Dialog {
     Microphone,
     /// Learning the user's voice.
     Enroll,
+    /// Authors and licences of the networks and the font.
+    Credits,
 }
 
 pub enum Outcome {
@@ -67,7 +70,7 @@ pub fn show(
     just_opened: bool,
 ) -> Outcome {
     let width = match dialog {
-        Dialog::Output | Dialog::Microphone | Dialog::Enroll => 500.0,
+        Dialog::Output | Dialog::Microphone | Dialog::Enroll | Dialog::Credits => 500.0,
         _ => 380.0,
     };
     let modal = Modal::new(Id::new("dialog"))
@@ -104,6 +107,7 @@ pub fn show(
                 } => confirm_close(ui, *relaying, *microphone),
                 Dialog::Microphone => microphone(ui, system),
                 Dialog::Enroll => enroll(ui, system),
+                Dialog::Credits => credits(ui),
             }
         });
     // A click next to the dialog must not discard what the user has entered.
@@ -290,7 +294,10 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     }
     muted(
         ui,
-        "아래 글을 평소 말하는 크기로 읽어 주세요. 다른 말을 해도 됩니다. 녹음은 저장하지 않고, 목소리 특징만 이 PC에 저장합니다.",
+        &format!(
+            "아래 글을 평소 말하는 크기로 읽어 주세요. 다른 말을 해도 됩니다. 녹음한 목소리 {:.0}초는 구분에 쓰려고 이 PC에만 저장하며, '등록 삭제'를 누르면 지워집니다.",
+            Enroller::SPEECH_SECONDS
+        ),
     );
     ui.add_space(8.0);
     Frame::new()
@@ -340,6 +347,56 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     } else {
         Outcome::Open
     }
+}
+
+/// Name, purpose, and author with the licence.
+const CREDITS: [[&str; 3]; 4] = [
+    ["DPDFNet", "소음 제거", "Ceva, Apache 2.0 (16비트로 변환)"],
+    [
+        "VoxLock Attunz A35",
+        "내 목소리 분리",
+        "Attunz, Apache 2.0 (16비트로 변환)",
+    ],
+    [
+        "ECAPA-TDNN 512 LM",
+        "목소리 구분",
+        "WeSpeaker, CC BY 4.0 (8비트로 변환)",
+    ],
+    ["Pretendard", "글꼴", "Kil Hyung-jin, SIL OFL 1.1"],
+];
+
+/// The licences ask to pass on these texts together with the program.
+const LICENSES: [&str; 4] = [
+    include_str!("../../../eq-voice/models/README.md"),
+    include_str!("../../../eq-voice/models/NOTICE-VOXLOCK-ATTUNZ"),
+    include_str!("../../../eq-voice/models/LICENSE-APACHE-2.0"),
+    include_str!("../../assets/fonts/LICENSE.txt"),
+];
+
+fn credits(ui: &mut Ui) -> Outcome {
+    if closable_title(ui, "오픈 소스 정보") {
+        return Outcome::Close;
+    }
+    for [name, purpose, author] in CREDITS {
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("{name} · {purpose}")).font(theme::semibold(14.0)));
+        ui.label(RichText::new(author).color(theme::MUTED).size(13.0));
+    }
+    ui.add_space(8.0);
+    Frame::new()
+        .fill(theme::BG)
+        .corner_radius(theme::RADIUS)
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for text in LICENSES {
+                    ui.label(RichText::new(text).color(theme::MUTED).size(11.0));
+                    ui.add_space(12.0);
+                }
+            });
+        });
+    Outcome::Open
 }
 
 fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {

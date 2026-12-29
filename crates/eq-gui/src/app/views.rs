@@ -353,6 +353,10 @@ impl App {
                 self.open(Dialog::Enroll);
                 Ok(())
             }
+            microphone::Action::Credits => {
+                self.open(Dialog::Credits);
+                Ok(())
+            }
             microphone::Action::Autostart(on) => {
                 let result = backend.set_autostart(on);
                 self.autostart = backend.autostart();

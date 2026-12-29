@@ -354,7 +354,7 @@ fn microphone_page(name: &str) -> Ui {
 
 /// Waits for background threads.
 fn wait_until(ui: &mut Ui, what: &str, done: impl Fn(&mut App) -> bool) {
-    for _ in 0..200 {
+    for _ in 0..2000 {
         ui.harness.run_steps(2);
         if done(ui.app()) {
             return;
@@ -550,4 +550,13 @@ fn closing_while_comparing_restores_the_profile() {
     assert_ne!(ui.log.borrow().apo, Some(Some(normal.clone())));
     eframe::App::on_exit(ui.app(), None);
     assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+}
+
+#[test]
+fn authors_of_the_networks_are_named() {
+    let mut ui = microphone_page("credits");
+    ui.click("오픈 소스 정보");
+    ui.harness.get_by_label("DPDFNet · 소음 제거");
+    ui.click("닫기");
+    assert!(ui.harness.query_by_label("DPDFNet · 소음 제거").is_none());
 }
