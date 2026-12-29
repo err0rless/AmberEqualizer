@@ -19,7 +19,7 @@ pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xeb, 0xe9);
 pub const MUTED: Color32 = Color32::from_rgb(0xa6, 0xa3, 0xa0);
 pub const FAINT: Color32 = Color32::from_rgb(0x78, 0x75, 0x72);
 
-pub const ACCENT: Color32 = Color32::from_rgb(0xd1, 0x8f, 0x62);
+pub const ACCENT: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x4c);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x14, 0x0c);
 pub const WARNING: Color32 = Color32::from_rgb(0xd6, 0xc0, 0x6c);
 pub const DANGER: Color32 = Color32::from_rgb(0xd8, 0x72, 0x6e);

@@ -18,7 +18,7 @@ mod wasapi;
 #[cfg(windows)]
 pub use engine::Engine;
 #[cfg(windows)]
-pub use mic::{MicEngine, record};
+pub use mic::{Factory, MicEngine, Player, Recording};
 pub use mic::{MicStatus, VoiceFilter};
 
 /// An active playback or recording device.

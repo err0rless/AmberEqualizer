@@ -4,7 +4,7 @@
 //! `eq-bridge`. The processed signal goes back the same way.
 
 #[cfg(windows)]
-pub use service::{MicEngine, record};
+pub use service::{Factory, MicEngine, Player, Recording};
 
 /// Mono 48 kHz audio processing, such as voice isolation.
 pub trait VoiceFilter: Send {

@@ -30,6 +30,12 @@ impl Rates {
         }
     }
 
+    /// The last input at the rate of the filter.
+    #[cfg(windows)]
+    pub fn converted(&self) -> &Vec<f32> {
+        &self.mono
+    }
+
     pub fn process(&mut self, input: &[f32], filter: &mut dyn VoiceFilter, output: &mut Vec<f32>) {
         self.mono.clear();
         convert(

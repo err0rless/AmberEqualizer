@@ -1,20 +1,22 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eq_bridge::protocol::{Receiver, SLOTS, Section};
 use eq_bridge::shared::{Memory, now};
+use windows::Win32::Foundation::ERROR_TIMEOUT;
+use windows::core::Result;
 
 use super::{MicStatus, VoiceFilter};
-use crate::engine::Meter;
+use crate::engine::{Meter, lock};
 use crate::rates::Rates;
-use crate::wasapi::{Com, Enumerator, ProAudio, Recorder};
+use crate::wasapi::{Com, Enumerator, Playback, ProAudio, Recorder};
 
 const FILTER_RATE: u32 = 48_000;
 const RETRY: Duration = Duration::from_millis(400);
 
-type Factory = Arc<dyn Fn() -> Box<dyn VoiceFilter> + Send + Sync>;
+pub type Factory = Arc<dyn Fn() -> Box<dyn VoiceFilter> + Send + Sync>;
 
 /// Runs the filter on a background thread. Dropping it returns the
 /// microphone to its unprocessed state.
@@ -31,6 +33,9 @@ struct Shared {
     input: Meter,
     output: Meter,
     factory: Mutex<Option<Factory>>,
+    /// Collects the unfiltered microphone while `tapping`.
+    tap: Mutex<Vec<f32>>,
+    tapping: AtomicBool,
     /// Bumped whenever `factory` changes.
     epoch: AtomicU64,
 }
@@ -52,12 +57,30 @@ impl MicEngine {
     /// Sets how filters are created, one per stream. `None` passes the
     /// microphone through.
     pub fn set_filter(&self, factory: Option<Factory>) {
-        *self
-            .shared
-            .factory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = factory;
+        *lock(&self.shared.factory) = factory;
         self.shared.epoch.fetch_add(1, Relaxed);
+    }
+
+    /// Starts recording the unprocessed microphone, see [`Recording`]. `sink`
+    /// runs on another thread and ends the recording by returning false.
+    pub fn record(
+        &self,
+        device: String,
+        mut sink: impl FnMut(&[f32]) -> bool + Send + 'static,
+    ) -> std::io::Result<Recording> {
+        let shared = self.shared.clone();
+        lock(&shared.tap).clear();
+        shared.tapping.store(true, Relaxed);
+        let quit = Arc::new(AtomicBool::new(false));
+        let thread = thread::Builder::new().name("eq-record".into()).spawn({
+            let (shared, quit) = (shared.clone(), quit.clone());
+            move || record(&shared, &device, |audio| !quit.load(Relaxed) && sink(audio))
+        })?;
+        Ok(Recording {
+            shared,
+            quit,
+            thread: Some(thread),
+        })
     }
 
     pub fn status(&self) -> MicStatus {
@@ -103,11 +126,7 @@ impl Shared {
             let current = self.epoch.load(Relaxed);
             if epoch != Some(current) {
                 epoch = Some(current);
-                factory = self
-                    .factory
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
+                factory = lock(&self.factory).clone();
                 channels = Default::default();
             }
             let Some(factory) = &factory else {
@@ -118,12 +137,14 @@ impl Shared {
             };
             memory.wait(50);
             memory.beat_app(now());
+            let mut tap = self.tapping.load(Relaxed);
             for (slot, channel) in channels.iter_mut().enumerate() {
                 if channel.as_ref().is_none_or(|c| !c.is_alive(memory)) {
                     *channel = Channel::open(memory, slot, factory);
                 }
                 if let Some(channel) = channel {
-                    channel.process(memory, self);
+                    // All streams carry the same microphone, one is enough.
+                    channel.process(memory, self, std::mem::take(&mut tap));
                 }
             }
             self.streams
@@ -159,7 +180,7 @@ impl Channel {
         self.receiver.is_alive(section, now())
     }
 
-    fn process(&mut self, section: &Section, shared: &Shared) {
+    fn process(&mut self, section: &Section, shared: &Shared, tap: bool) {
         self.input.clear();
         self.output.clear();
         self.receiver.receive(section, &mut self.input);
@@ -172,31 +193,137 @@ impl Channel {
             None => self.filter.process(&self.input, &mut self.output),
             Some(rates) => rates.process(&self.input, &mut *self.filter, &mut self.output),
         }
+        if tap {
+            let audio = self.rates.as_ref().map_or(&self.input, Rates::converted);
+            lock(&shared.tap).extend_from_slice(audio);
+        }
         shared.output.record(peak(&self.output));
         self.receiver.send_back(section, &self.output);
     }
 }
 
-/// Records mono audio from a microphone until `done` returns true. It is
-/// called every few milliseconds with everything recorded since.
-pub fn record(device: &str, mut done: impl FnMut(&[f32]) -> bool) -> windows::core::Result<()> {
+/// Records unprocessed mono audio at 48 kHz until `sink` returns false. It is
+/// called every few milliseconds with the audio since the last call.
+///
+/// While the engine filters this microphone, Windows only delivers the result.
+/// The original then comes from the engine.
+fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -> Result<()> {
+    /// Time to find out whether the engine sees the stream.
+    const SETTLE: Duration = Duration::from_millis(300);
     let com = Com::init()?;
     let recorder = Recorder::microphone(&Enumerator::new(&com)?, device, FILTER_RATE)?;
-    let (mut stereo, mut mono) = (Vec::new(), Vec::new());
-    let mut last_audio = Instant::now();
+    let start = Instant::now();
+    let mut last_audio = start;
+    let (mut stereo, mut mono, mut tapped) = (Vec::new(), Vec::new(), Vec::new());
+    let mut from_engine = None;
     loop {
         stereo.clear();
         recorder.read(&mut stereo)?;
         if !stereo.is_empty() {
             last_audio = Instant::now();
         } else if last_audio.elapsed() > Duration::from_secs(2) {
-            return Err(windows::Win32::Foundation::ERROR_TIMEOUT.into());
+            return Err(ERROR_TIMEOUT.into());
         }
-        mono.clear();
         mono.extend(stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
-        if done(&mono) {
-            return Ok(());
+        tapped.append(&mut lock(&shared.tap));
+        if start.elapsed() > SETTLE {
+            let from_engine = *from_engine.get_or_insert(!tapped.is_empty());
+            if !sink(if from_engine { &tapped } else { &mono }) {
+                return Ok(());
+            }
+            mono.clear();
+            tapped.clear();
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// A recording that runs in the background. Dropping it stops the recording.
+pub struct Recording {
+    shared: Arc<Shared>,
+    quit: Arc<AtomicBool>,
+    thread: Option<JoinHandle<Result<()>>>,
+}
+
+impl Recording {
+    /// The error that ended the recording, if there was one.
+    pub fn finish(mut self) -> std::result::Result<(), String> {
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(Err(e))) => Err(e.message()),
+            Some(Err(_)) => Err("녹음이 중단되었습니다".into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.quit.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.shared.tapping.store(false, Relaxed);
+        lock(&self.shared.tap).clear();
+    }
+}
+
+/// Plays mono 48 kHz audio on the default output in the background.
+pub struct Player {
+    quit: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Player {
+    pub fn start(audio: Arc<Vec<f32>>) -> std::io::Result<Self> {
+        let quit = Arc::new(AtomicBool::new(false));
+        let thread = thread::Builder::new().name("eq-player".into()).spawn({
+            let quit = quit.clone();
+            // Nothing depends on this, a missing device just stays silent.
+            move || drop(play(&audio, &quit))
+        })?;
+        Ok(Self {
+            quit,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.quit.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn play(audio: &[f32], quit: &AtomicBool) -> Result<()> {
+    let com = Com::init()?;
+    let enumerator = Enumerator::new(&com)?;
+    let Some(output) = enumerator.outputs()?.into_iter().find(|d| d.is_default) else {
+        return Ok(());
+    };
+    let playback = Playback::open(&enumerator, &output.id, FILTER_RATE)?;
+    let mut rest = audio;
+    while !rest.is_empty() && !quit.load(Relaxed) {
+        playback.wait(200);
+        playback.write(|out| {
+            let frames = rest.len().min(out.len() / 2);
+            for (frame, x) in out.chunks_exact_mut(2).zip(rest) {
+                frame.fill(*x);
+            }
+            rest = &rest[frames..];
+        })?;
+    }
+    // Let the buffer run out.
+    thread::sleep(Duration::from_millis(50));
+    Ok(())
 }

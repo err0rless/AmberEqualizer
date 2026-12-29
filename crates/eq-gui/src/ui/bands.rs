@@ -14,7 +14,8 @@ use crate::model::Model;
 use crate::theme;
 
 pub const STRIP_HEIGHT: f32 = 184.0;
-const MIN_COLUMN: f32 = 46.0;
+/// Lets ten bands fit into the smallest window.
+const MIN_COLUMN: f32 = 40.0;
 const MAX_COLUMN: f32 = 92.0;
 const LEVELS_WIDTH: f32 = 252.0;
 const WHEEL_STEP_DB: f32 = 0.5;
@@ -220,6 +221,8 @@ fn band_sliders(ui: &mut Ui, model: &mut Model) {
     let width = fitting.clamp(MIN_COLUMN, MAX_COLUMN);
     let scrolls = fitting < MIN_COLUMN;
     let height = ui.available_height() - if scrolls { 10.0 } else { 0.0 };
+    // A hidden scroll bar would hide that there are more bands.
+    ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
     ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {

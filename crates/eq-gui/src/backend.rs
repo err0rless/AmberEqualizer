@@ -39,7 +39,7 @@ mod system {
     };
 
     /// Empty in builds without the plugin.
-    const PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
+    static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
 
     pub struct SystemBackend {
         engine: Engine,

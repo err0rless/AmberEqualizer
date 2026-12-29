@@ -2,7 +2,7 @@
 # user's cursor. Coordinates are client pixels. Every button message directly
 # follows a move because Windows reports the pointer as gone in between.
 #   windows-shot.ps1 -Out shot.png -Do "click 100 200; dbl 10 10; drag 1 2 3 4; wheel 5 5 120; key 0x20; text abc; wait 300"
-param([string]$Out, [string]$Do = "", [int]$ProcessId = 0, [int]$W = 0, [int]$H = 0)
+param([string]$Out, [string]$Do = "", [int]$ProcessId = 0, [int]$Width = 0, [int]$Height = 0)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -23,7 +23,7 @@ public static class U {
 $p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process rust-eq -ErrorAction Stop | Select-Object -First 1 }
 $h = $p.MainWindowHandle
 if ($h -eq [IntPtr]::Zero) { throw "no window" }
-if ($W) { [void][U]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $W, $H, 0x16); Start-Sleep -Milliseconds 400 }
+if ($Width) { [void][U]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16); Start-Sleep -Milliseconds 400 }
 function L($x, $y) { [IntPtr](([int]$y -shl 16) -bor ([int]$x -band 0xffff)) }
 function M($m, $w, $l) { [void][U]::PostMessage($h, $m, [IntPtr]$w, $l) }
 function B($m, $w, $x, $y) { M 0x200 $w (L $x $y); M $m $w (L $x $y) }
