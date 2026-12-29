@@ -306,15 +306,16 @@ mod tests {
         let effect = VSTPluginMain(ptr::null());
         let mut left: Vec<f32> = (0..64).map(|i| i as f32).collect();
         let mut silent = vec![0.0f32; 64];
-        let mut out = vec![0.0f32; 64];
+        let mut out = vec![1.0f32; 64];
         // SAFETY: mimics the host with valid buffers.
         unsafe {
             let inputs = [left.as_mut_ptr(), silent.as_mut_ptr()];
             let outputs = [left.as_mut_ptr(), out.as_mut_ptr()];
+            ((*effect).set_parameter)(effect, 0, 1.0);
             ((*effect).process_replacing)(effect, inputs.as_ptr(), outputs.as_ptr(), 64);
-            assert_eq!(left, out);
-            assert_eq!(out[63], 63.0);
             ((*effect).dispatcher)(effect, opcode::CLOSE, 0, 0, ptr::null_mut(), 0.0);
         }
+        assert!(left.iter().enumerate().all(|(i, x)| *x == i as f32));
+        assert_eq!(out, silent);
     }
 }
