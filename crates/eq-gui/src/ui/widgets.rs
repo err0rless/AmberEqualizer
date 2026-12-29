@@ -246,7 +246,7 @@ pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
     const HANDLE: f32 = 10.0;
     let size = vec2(ui.available_width(), 24.0);
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    let track = rect.shrink2(vec2(HANDLE, 0.0));
+    let track = rect.shrink2(vec2(HANDLE / 2.0, 0.0));
     let before = *value;
     if let Some(pointer) = response.interact_pointer_pos() {
         *value = (pointer.x - track.left()) / track.width();

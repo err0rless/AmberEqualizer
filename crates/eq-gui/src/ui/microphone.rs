@@ -1,6 +1,8 @@
 //! The page for voice isolation.
 
-use eframe::egui::{Align, Frame, Label, Layout, Margin, RichText, ScrollArea, Ui, vec2};
+use eframe::egui::{
+    Align, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Ui, UiBuilder, pos2, vec2,
+};
 use eq_voice::LockState;
 
 use super::widgets::{Emphasis, Icon, button, labelled_icon_button, progress, slider, switch};
@@ -35,16 +37,17 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let margin = ((ui.available_width() - WIDTH) / 2.0).max(0.0);
-            Frame::new()
-                .inner_margin(Margin::symmetric(margin as i8, 0))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    status(ui, mic, view);
-                    suppression(ui, mic);
-                    only_me(ui, mic, &mut action);
-                    test(ui, view, &mut action);
-                });
+            let area = ui.available_rect_before_wrap();
+            let width = area.width().min(WIDTH);
+            let left = area.center().x - width / 2.0;
+            let column = Rect::from_min_size(pos2(left, area.top()), vec2(width, area.height()));
+            ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                status(ui, mic, view);
+                suppression(ui, mic);
+                only_me(ui, mic, &mut action);
+                test(ui, view, &mut action);
+            });
         });
     action
 }
@@ -57,6 +60,8 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
+            // Rows of text are as high as the text.
+            ui.spacing_mut().interact_size.y = 0.0;
             add(ui);
         });
 }

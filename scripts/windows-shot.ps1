@@ -31,7 +31,7 @@ foreach ($c in $Do.Split(';')) {
   $a = @($c.Trim() -split '\s+'); if (-not $a[0]) { continue }
   switch ($a[0]) {
     'move'  { M 0x200 0 (L $a[1] $a[2]) }
-    'click' { B 0x201 1 $a[1] $a[2]; Start-Sleep -Milliseconds 50; B 0x202 0 $a[1] $a[2] }
+    'click' { B 0x201 1 $a[1] $a[2]; Start-Sleep -Milliseconds 150; B 0x202 0 $a[1] $a[2] }
     'rclick' { B 0x204 2 $a[1] $a[2]; Start-Sleep -Milliseconds 50; B 0x205 0 $a[1] $a[2] }
     'dbl'   { 1..2 | % { B 0x201 1 $a[1] $a[2]; Start-Sleep -Milliseconds 50; B 0x202 0 $a[1] $a[2]; Start-Sleep -Milliseconds 50 } }
     'drag'  { B 0x201 1 $a[1] $a[2]
