@@ -1,0 +1,311 @@
+use crate::biquad::Delay;
+use crate::{Band, Coeffs, FilterKind, Limiter, MAX_BANDS, Profile, db_to_gain};
+
+/// Parameters are updated once per block of this many frames.
+const BLOCK: usize = 32;
+const SMOOTHING_SECONDS: f32 = 0.012;
+const FADE_SECONDS: f32 = 0.010;
+
+/// Real-time stereo equalizer. All parameter changes are click free and
+/// `process` never allocates.
+pub struct Processor {
+    sample_rate: f32,
+    smoothing: f64,
+    fade_step: f64,
+    bands: Vec<Section>,
+    band_count: usize,
+    preamp: f32,
+    preamp_target: f32,
+    wet: f32,
+    wet_target: f32,
+    limiter: Limiter,
+}
+
+impl Processor {
+    pub fn new(sample_rate: f32, profile: &Profile, enabled: bool) -> Self {
+        let block = BLOCK as f32 / sample_rate;
+        let mut this = Self {
+            sample_rate,
+            smoothing: 1.0 - (-block as f64 / SMOOTHING_SECONDS as f64).exp(),
+            fade_step: (block / FADE_SECONDS) as f64,
+            bands: vec![Section::idle(); MAX_BANDS],
+            band_count: 0,
+            preamp: 1.0,
+            preamp_target: 1.0,
+            wet: 0.0,
+            wet_target: 0.0,
+            limiter: Limiter::new(sample_rate, -0.3),
+        };
+        this.set_profile(profile);
+        this.set_enabled(enabled);
+        this.preamp = this.preamp_target;
+        this.wet = this.wet_target;
+        this
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
+    /// Delay in frames added by the processor.
+    pub fn latency(&self) -> usize {
+        self.limiter.latency()
+    }
+
+    pub fn set_profile(&mut self, profile: &Profile) {
+        self.preamp_target = db_to_gain(profile.effective_preamp_db());
+        self.band_count = profile.bands.len().min(MAX_BANDS);
+        for (i, section) in self.bands.iter_mut().enumerate() {
+            match profile.bands.get(i) {
+                Some(band) => section.target = band.sanitized(),
+                None => section.target.enabled = false,
+            }
+        }
+    }
+
+    /// Fades between the equalized and the untouched signal.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.wet_target = if enabled { 1.0 } else { 0.0 };
+    }
+
+    /// Processes interleaved stereo in place, returning the limiter gain.
+    pub fn process(&mut self, samples: &mut [f32]) -> f32 {
+        for block in samples.chunks_mut(BLOCK * 2) {
+            self.process_block(block);
+        }
+        self.limiter.process(samples)
+    }
+
+    fn process_block(&mut self, block: &mut [f32]) {
+        let frames = (block.len() / 2) as f32;
+        let mut dry = [0f32; BLOCK * 2];
+        let dry = &mut dry[..block.len()];
+        dry.copy_from_slice(block);
+
+        for section in &mut self.bands {
+            section.advance(self.sample_rate as f64, self.smoothing, self.fade_step);
+            section.process(block);
+        }
+
+        let preamp_end = approach(self.preamp, self.preamp_target, self.smoothing as f32, 1e-5);
+        let step = self.fade_step as f32;
+        let wet_end = self.wet + (self.wet_target - self.wet).clamp(-step, step);
+        let preamp_step = (preamp_end - self.preamp) / frames;
+        let wet_step = (wet_end - self.wet) / frames;
+        for (out, dry) in block.chunks_exact_mut(2).zip(dry.chunks_exact(2)) {
+            self.preamp += preamp_step;
+            self.wet += wet_step;
+            for (y, x) in out.iter_mut().zip(dry) {
+                *y = x + (*y * self.preamp - x) * self.wet;
+            }
+        }
+        self.preamp = preamp_end;
+        self.wet = wet_end;
+    }
+}
+
+fn approach(current: f32, target: f32, amount: f32, epsilon: f32) -> f32 {
+    let next = current + (target - current) * amount;
+    if (next - target).abs() < epsilon {
+        target
+    } else {
+        next
+    }
+}
+
+/// One band with smoothed parameters. Kind changes and toggles are cross
+/// faded because there is no meaningful interpolation between filter types.
+#[derive(Clone, Copy)]
+struct Section {
+    target: Band,
+    kind: FilterKind,
+    log_freq: f64,
+    gain_db: f64,
+    log_q: f64,
+    settled: bool,
+    mix: f64,
+    mix_step: f64,
+    coeffs: Coeffs,
+    delay: [Delay; 2],
+}
+
+impl Section {
+    fn idle() -> Self {
+        let mut target = Band::peak(1000.0, 0.0, 1.0);
+        target.enabled = false;
+        Self {
+            target,
+            kind: target.kind,
+            log_freq: 0.0,
+            gain_db: 0.0,
+            log_q: 0.0,
+            settled: false,
+            mix: 0.0,
+            mix_step: 0.0,
+            coeffs: Coeffs::IDENTITY,
+            delay: [Delay::default(); 2],
+        }
+    }
+
+    fn advance(&mut self, rate: f64, smoothing: f64, fade_step: f64) {
+        let goal = [
+            (self.target.freq as f64).ln(),
+            self.target.gain_db as f64,
+            (self.target.q as f64).ln(),
+        ];
+        let current = [&mut self.log_freq, &mut self.gain_db, &mut self.log_q];
+        if self.mix == 0.0 {
+            // Inaudible: jump to the target with a clean state.
+            for (c, g) in current.into_iter().zip(goal) {
+                *c = g;
+            }
+            self.kind = self.target.kind;
+            self.delay = [Delay::default(); 2];
+            self.settled = false;
+        } else {
+            let mut moved = false;
+            for (c, g) in current.into_iter().zip(goal) {
+                if *c != g {
+                    *c += (g - *c) * smoothing;
+                    if (*c - g).abs() < 1e-4 {
+                        *c = g;
+                    }
+                    moved = true;
+                }
+            }
+            self.settled &= !moved;
+        }
+        if !self.settled {
+            self.coeffs = Coeffs::design(
+                self.kind,
+                self.log_freq.exp(),
+                self.gain_db,
+                self.log_q.exp(),
+                rate,
+            );
+            self.settled = true;
+        }
+
+        let audible = self.target.enabled && self.target.kind == self.kind;
+        let mix_goal = if audible { 1.0 } else { 0.0 };
+        let end = self.mix + (mix_goal - self.mix).clamp(-fade_step, fade_step);
+        self.mix_step = (end - self.mix) / BLOCK as f64;
+    }
+
+    fn process(&mut self, block: &mut [f32]) {
+        if self.mix == 0.0 && self.mix_step == 0.0 {
+            return;
+        }
+        for frame in block.chunks_exact_mut(2) {
+            self.mix += self.mix_step;
+            for (x, delay) in frame.iter_mut().zip(&mut self.delay) {
+                let input = *x as f64;
+                let wet = delay.tick(&self.coeffs, input);
+                *x = (input + (wet - input) * self.mix) as f32;
+            }
+        }
+        // Snap accumulated rounding so that the end points are exact.
+        if self.mix < 1e-6 {
+            self.mix = 0.0;
+        } else if self.mix > 1.0 - 1e-6 {
+            self.mix = 1.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::TAU;
+
+    const RATE: f32 = 48_000.0;
+
+    fn sine(freq: f32, amp: f32, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .flat_map(|i| [(TAU * freq * i as f32 / RATE).sin() * amp; 2])
+            .collect()
+    }
+
+    fn rms_db(samples: &[f32]) -> f32 {
+        let power = samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32;
+        10.0 * (power * 2.0).log10()
+    }
+
+    fn manual(bands: Vec<Band>) -> Profile {
+        Profile {
+            preamp_db: 0.0,
+            auto_preamp: false,
+            bands,
+        }
+    }
+
+    #[test]
+    fn processed_level_matches_the_displayed_curve() {
+        let profile = manual(vec![
+            Band::new(FilterKind::LowShelf, 100.0, 5.0, 0.71),
+            Band::peak(1000.0, -7.0, 2.0),
+            Band::new(FilterKind::HighPass, 40.0, 0.0, 0.71),
+        ]);
+        for freq in [60.0, 1000.0, 1500.0, 9000.0] {
+            let mut p = Processor::new(RATE, &profile, true);
+            let mut audio = sine(freq, 0.1, 48_000);
+            p.process(&mut audio);
+            let measured = rms_db(&audio[48_000..]) + 20.0;
+            let expected = profile.response_db(freq, RATE);
+            assert!(
+                (measured - expected).abs() < 0.1,
+                "{freq} Hz: {measured} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_is_bit_transparent_apart_from_latency() {
+        let profile = Profile::octaves([6.0; 10]);
+        let mut p = Processor::new(RATE, &profile, false);
+        let input = sine(440.0, 0.4, 4800);
+        let mut out = input.clone();
+        p.process(&mut out);
+        let d = p.latency() * 2;
+        for i in d..out.len() {
+            assert!((out[i] - input[i - d]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn changes_do_not_click() {
+        let mut p = Processor::new(RATE, &Profile::flat(), true);
+        let mut audio = sine(200.0, 0.2, 48_000);
+        let changes = [
+            manual(vec![Band::peak(200.0, 12.0, 1.0)]),
+            manual(vec![Band::new(FilterKind::Notch, 5000.0, 0.0, 1.0)]),
+            manual(vec![]),
+            Profile::octaves([8.0; 10]),
+            manual(vec![Band::new(FilterKind::LowPass, 90.0, 0.0, 0.7)]),
+        ];
+        for (i, chunk) in audio.chunks_mut(9600).enumerate() {
+            p.set_profile(&changes[i % changes.len()]);
+            p.set_enabled(i % 4 != 3);
+            p.process(chunk);
+        }
+        // A 200 Hz sine at the maximum amplitude of 0.8 moves by 0.021 per frame.
+        let jump = audio
+            .chunks_exact(2)
+            .zip(audio.chunks_exact(2).skip(1))
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(jump < 0.03, "discontinuity of {jump}");
+    }
+
+    #[test]
+    fn output_never_clips() {
+        let mut profile = Profile::octaves([15.0; 10]);
+        profile.auto_preamp = false;
+        profile.preamp_db = 12.0;
+        let mut p = Processor::new(RATE, &profile, true);
+        let mut audio = sine(100.0, 1.0, 24_000);
+        let reduction = p.process(&mut audio);
+        assert!(reduction < 0.5);
+        assert!(audio.iter().all(|x| x.abs() < 1.0));
+    }
+}

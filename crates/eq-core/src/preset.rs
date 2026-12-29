@@ -1,0 +1,433 @@
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Band, FilterKind, Profile};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Game,
+    Music,
+    User,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    pub category: Category,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub profile: Profile,
+}
+
+impl Preset {
+    pub fn is_user(&self) -> bool {
+        self.category == Category::User
+    }
+}
+
+/// Built-in presets. Their ids are stable because the app stores them.
+pub fn factory_presets() -> Vec<Preset> {
+    use FilterKind::{HighPass, HighShelf, LowShelf, Peak};
+
+    let preset = |id: &str, name: &str, category, description: &str, profile| Preset {
+        id: format!("factory.{id}"),
+        name: name.into(),
+        category,
+        description: description.into(),
+        profile,
+    };
+    let bands = |list: &[(FilterKind, f32, f32, f32)]| Profile {
+        preamp_db: 0.0,
+        auto_preamp: true,
+        bands: list
+            .iter()
+            .map(|&(kind, freq, gain, q)| Band::new(kind, freq, gain, q))
+            .collect(),
+    };
+    let game = Category::Game;
+    let music = Category::Music;
+
+    vec![
+        preset(
+            "fps",
+            "발소리 강조",
+            game,
+            "폭발음 저역을 줄이고 발소리와 재장전 소리를 키웁니다",
+            bands(&[
+                (HighPass, 30.0, 0.0, 0.71),
+                (LowShelf, 110.0, -5.0, 0.71),
+                (Peak, 250.0, -2.0, 1.0),
+                (Peak, 1800.0, 2.5, 1.2),
+                (Peak, 3200.0, 4.5, 1.1),
+                (Peak, 6500.0, 2.0, 1.8),
+                (HighShelf, 12_000.0, -1.5, 0.71),
+            ]),
+        ),
+        preset(
+            "immersive",
+            "몰입형 어드벤처",
+            game,
+            "저역의 무게감과 공간감을 더합니다",
+            bands(&[
+                (LowShelf, 80.0, 4.0, 0.71),
+                (Peak, 320.0, -2.0, 0.9),
+                (Peak, 2500.0, 1.5, 1.0),
+                (Peak, 5000.0, -1.0, 2.0),
+                (HighShelf, 10_000.0, 3.0, 0.71),
+            ]),
+        ),
+        preset(
+            "racing",
+            "레이싱·액션",
+            game,
+            "엔진음과 타격감을 강조합니다",
+            bands(&[
+                (LowShelf, 65.0, 5.0, 0.71),
+                (Peak, 130.0, 2.5, 1.0),
+                (Peak, 450.0, -2.5, 1.0),
+                (Peak, 3500.0, 2.0, 1.0),
+                (HighShelf, 9000.0, 1.0, 0.71),
+            ]),
+        ),
+        preset(
+            "voice_chat",
+            "음성 채팅",
+            game,
+            "팀원 목소리가 잘 들리도록 중역을 앞으로 냅니다",
+            bands(&[
+                (HighPass, 80.0, 0.0, 0.71),
+                (Peak, 200.0, -3.0, 0.9),
+                (Peak, 1500.0, 2.5, 0.8),
+                (Peak, 3000.0, 3.5, 1.0),
+                (HighShelf, 9000.0, -3.0, 0.71),
+            ]),
+        ),
+        preset(
+            "night",
+            "야간 게임",
+            game,
+            "울리는 저역과 날카로운 고역을 억제합니다",
+            bands(&[
+                (HighPass, 45.0, 0.0, 0.71),
+                (LowShelf, 150.0, -6.0, 0.71),
+                (Peak, 2500.0, 1.5, 0.8),
+                (Peak, 7000.0, -2.5, 1.2),
+            ]),
+        ),
+        preset(
+            "flat",
+            "플랫",
+            music,
+            "보정 없는 원음입니다",
+            Profile::flat(),
+        ),
+        preset(
+            "bass",
+            "베이스 부스트",
+            music,
+            "중역을 흐리지 않고 저역만 올립니다",
+            Profile::octaves([6.0, 5.0, 3.0, -0.5, -1.0, 0.0, 0.0, 0.0, 0.5, 1.0]),
+        ),
+        preset(
+            "vocal",
+            "보컬",
+            music,
+            "목소리의 존재감을 살립니다",
+            Profile::octaves([-2.0, -1.5, -1.0, -1.0, 0.5, 2.0, 3.0, 2.5, 0.5, 0.5]),
+        ),
+        preset(
+            "rock",
+            "록",
+            music,
+            "드럼과 기타의 양 끝을 강조합니다",
+            Profile::octaves([3.5, 3.0, 1.5, -0.5, -1.5, -0.5, 1.5, 2.5, 3.0, 2.5]),
+        ),
+        preset(
+            "electronic",
+            "일렉트로닉",
+            music,
+            "서브 베이스와 고역의 선명도를 올립니다",
+            Profile::octaves([5.0, 4.5, 1.5, -1.0, -2.0, 0.0, 0.5, 1.5, 3.0, 4.0]),
+        ),
+        preset(
+            "hiphop",
+            "힙합",
+            music,
+            "킥과 베이스에 무게를 싣습니다",
+            Profile::octaves([5.0, 5.0, 3.0, 1.0, -1.0, -0.5, 1.0, 0.5, 1.5, 2.0]),
+        ),
+        preset(
+            "acoustic",
+            "어쿠스틱·재즈",
+            music,
+            "악기의 질감과 공기감을 살립니다",
+            Profile::octaves([1.5, 1.5, 2.0, 1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 1.5]),
+        ),
+        preset(
+            "classical",
+            "클래식",
+            music,
+            "과장 없이 홀의 저역과 고역을 보탭니다",
+            Profile::octaves([2.0, 1.5, 0.5, 0.0, 0.0, 0.0, -0.5, -0.5, 1.0, 2.0]),
+        ),
+    ]
+}
+
+#[derive(Debug)]
+pub enum LibraryError {
+    Io(io::Error),
+    /// The file was unreadable and has been moved aside.
+    Corrupt {
+        backup: PathBuf,
+    },
+}
+
+impl fmt::Display for LibraryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Corrupt { backup } => {
+                write!(f, "파일이 손상되어 {}(으)로 옮겼습니다", backup.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for LibraryError {}
+
+impl From<io::Error> for LibraryError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// Factory presets plus the presets created by the user.
+pub struct PresetLibrary {
+    presets: Vec<Preset>,
+}
+
+impl Default for PresetLibrary {
+    fn default() -> Self {
+        Self {
+            presets: factory_presets(),
+        }
+    }
+}
+
+impl PresetLibrary {
+    pub fn iter(&self) -> impl Iterator<Item = &Preset> {
+        self.presets.iter()
+    }
+
+    pub fn in_category(&self, category: Category) -> impl Iterator<Item = &Preset> {
+        self.presets.iter().filter(move |p| p.category == category)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Preset> {
+        self.presets.iter().find(|p| p.id == id)
+    }
+
+    /// Adds a user preset and returns its id. Name clashes get a number.
+    pub fn add(&mut self, name: &str, profile: Profile) -> String {
+        let number = self
+            .presets
+            .iter()
+            .filter_map(|p| p.id.strip_prefix("user.")?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n.saturating_add(1));
+        let id = format!("user.{number}");
+        self.presets.push(Preset {
+            id: id.clone(),
+            name: self.unique_name(name, None),
+            category: Category::User,
+            description: String::new(),
+            profile: profile.sanitized(),
+        });
+        id
+    }
+
+    /// Replaces the profile of a user preset.
+    pub fn overwrite(&mut self, id: &str, profile: Profile) -> bool {
+        self.user_mut(id)
+            .map(|p| p.profile = profile.sanitized())
+            .is_some()
+    }
+
+    pub fn rename(&mut self, id: &str, name: &str) -> bool {
+        let name = self.unique_name(name, Some(id));
+        self.user_mut(id).map(|p| p.name = name).is_some()
+    }
+
+    /// Removes a user preset, returning it with its position for undo.
+    pub fn remove(&mut self, id: &str) -> Option<(usize, Preset)> {
+        let index = self
+            .presets
+            .iter()
+            .position(|p| p.is_user() && p.id == id)?;
+        Some((index, self.presets.remove(index)))
+    }
+
+    /// Puts back a preset returned by [`remove`](Self::remove).
+    pub fn restore(&mut self, index: usize, mut preset: Preset) {
+        if self.get(&preset.id).is_some() {
+            self.add(&preset.name, preset.profile);
+        } else {
+            preset.name = self.unique_name(&preset.name, None);
+            self.presets.insert(index.min(self.presets.len()), preset);
+        }
+    }
+
+    /// `wanted`, or `wanted 2`, `wanted 3`, ... if it is already in use.
+    pub fn unique_name(&self, wanted: &str, except: Option<&str>) -> String {
+        let wanted = match wanted.trim() {
+            "" => "새 프리셋",
+            name => name,
+        };
+        let taken = |name: &str| {
+            self.presets
+                .iter()
+                .any(|p| p.name == name && Some(p.id.as_str()) != except)
+        };
+        if !taken(wanted) {
+            return wanted.into();
+        }
+        (2..)
+            .map(|n| format!("{wanted} {n}"))
+            .find(|name| !taken(name))
+            .expect("the range is endless")
+    }
+
+    fn user_mut(&mut self, id: &str) -> Option<&mut Preset> {
+        self.presets.iter_mut().find(|p| p.is_user() && p.id == id)
+    }
+
+    /// Reads user presets. On error the library still has factory presets.
+    pub fn load(path: &Path) -> (Self, Option<LibraryError>) {
+        let mut library = Self::default();
+        let error = match read_json::<Vec<Preset>>(path) {
+            Ok(user) => {
+                for mut preset in user.unwrap_or_default() {
+                    if library.get(&preset.id).is_some() {
+                        continue;
+                    }
+                    preset.category = Category::User;
+                    preset.profile = preset.profile.sanitized();
+                    library.presets.push(preset);
+                }
+                None
+            }
+            Err(e) => Some(e),
+        };
+        (library, error)
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let user: Vec<&Preset> = self.in_category(Category::User).collect();
+        write_json(path, &user)
+    }
+}
+
+/// Reads a JSON file. A missing file is `None`, a broken one is moved aside so
+/// that the next save does not destroy it.
+pub fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<Option<T>, LibraryError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(Some(value)),
+        Err(_) => {
+            let backup = path.with_extension("corrupt.json");
+            fs::rename(path, &backup)?;
+            Err(LibraryError::Corrupt { backup })
+        }
+    }
+}
+
+/// Writes JSON through a temporary file so a crash cannot truncate it.
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
+    fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("eq-core-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("presets.json")
+    }
+
+    #[test]
+    fn factory_presets_are_valid_and_unique() {
+        let presets = factory_presets();
+        for (i, p) in presets.iter().enumerate() {
+            assert_eq!(p.profile, p.profile.clone().sanitized(), "{}", p.name);
+            assert!(
+                presets[..i]
+                    .iter()
+                    .all(|o| o.id != p.id && o.name != p.name)
+            );
+        }
+    }
+
+    #[test]
+    fn user_presets_round_trip() {
+        let path = temp_file("round-trip");
+        let mut library = PresetLibrary::default();
+        let first = library.add("내 헤드폰", Profile::octaves([1.0; 10]));
+        let second = library.add(" 내 헤드폰 ", Profile::flat());
+        assert_eq!(library.get(&second).unwrap().name, "내 헤드폰 2");
+        assert!(library.rename(&second, "게임용"));
+        assert!(library.overwrite(&first, Profile::octaves([2.0; 10])));
+        library.save(&path).unwrap();
+
+        let (loaded, error) = PresetLibrary::load(&path);
+        assert!(error.is_none());
+        assert!(loaded.iter().eq(library.iter()));
+    }
+
+    #[test]
+    fn factory_presets_cannot_be_changed() {
+        let mut library = PresetLibrary::default();
+        assert!(!library.rename("factory.flat", "x"));
+        assert!(!library.overwrite("factory.flat", Profile::octaves([1.0; 10])));
+        assert!(library.remove("factory.flat").is_none());
+    }
+
+    #[test]
+    fn remove_and_restore_keeps_order() {
+        let mut library = PresetLibrary::default();
+        let a = library.add("a", Profile::flat());
+        library.add("b", Profile::flat());
+        let before: Vec<Preset> = library.iter().cloned().collect();
+        let (index, preset) = library.remove(&a).unwrap();
+        library.restore(index, preset);
+        assert!(library.iter().eq(before.iter()));
+    }
+
+    #[test]
+    fn corrupt_file_is_kept_aside() {
+        let path = temp_file("corrupt");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{ nope").unwrap();
+        let (library, error) = PresetLibrary::load(&path);
+        assert!(matches!(error, Some(LibraryError::Corrupt { .. })));
+        assert_eq!(library.in_category(Category::User).count(), 0);
+        assert!(!path.exists());
+        assert!(path.with_extension("corrupt.json").exists());
+    }
+}
