@@ -125,6 +125,21 @@ fn plugin_exchanges_audio_with_the_engine() {
     let steady = run(&mut instances, 200, 0);
     let editing = run(&mut instances, 200, 5);
     let status = engine.status();
+
+    // Another program opens the microphone, and loading its filter takes long.
+    engine.set_filter(Some(Arc::new(|| {
+        thread::sleep(Duration::from_millis(60));
+        Box::new(Constant)
+    })));
+    run(&mut instances, 60, 0);
+    let other = Instance::new(main);
+    let mut beside = Vec::new();
+    for block in 0..100 {
+        beside.extend(run(&mut instances, 1, 0));
+        other.process(&[block as f32 * 1e-3 + 1e-3; BLOCK]);
+    }
+    let streams = engine.status().streams;
+    drop(other);
     println!("{status:?}");
     let wrong = |audio: &[f32]| audio.iter().filter(|x| (**x - LEVEL).abs() > 1e-4).count();
     println!(
@@ -135,6 +150,8 @@ fn plugin_exchanges_audio_with_the_engine() {
     assert_eq!(status.streams, 1);
     assert_eq!(wrong(&steady), 0);
     assert_eq!(wrong(&editing), 0);
+    println!("{} beside another stream", wrong(&beside));
+    assert_eq!((streams, wrong(&beside)), (2, 0));
 
     // The app quits: back to the original without silence.
     drop(engine);

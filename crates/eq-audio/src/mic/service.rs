@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -30,7 +30,8 @@ pub struct MicEngine {
 struct Shared {
     quit: AtomicBool,
     connected: AtomicBool,
-    streams: AtomicUsize,
+    /// One bit for each slot with a running stream.
+    streams: AtomicU32,
     input: Meter,
     output: Meter,
     factory: Mutex<Option<Factory>>,
@@ -87,7 +88,7 @@ impl MicEngine {
     pub fn status(&self) -> MicStatus {
         MicStatus {
             connected: self.shared.connected.load(Relaxed),
-            streams: self.shared.streams.load(Relaxed),
+            streams: self.shared.streams.load(Relaxed).count_ones() as usize,
             input_peak: self.shared.input.take(),
             output_peak: self.shared.output.take(),
         }
@@ -120,37 +121,59 @@ impl Shared {
     }
 
     fn serve(&self, memory: &Memory) {
-        let mut epoch = None;
-        let mut factory: Option<Factory> = None;
-        let mut channels: [Option<Channel>; SLOTS] = Default::default();
         while !self.quit.load(Relaxed) {
-            let current = self.epoch.load(Relaxed);
-            if epoch != Some(current) {
-                epoch = Some(current);
-                factory = lock(&self.factory).clone();
-                channels = Default::default();
-            }
+            let epoch = self.epoch.load(Relaxed);
+            let factory = lock(&self.factory).clone();
+            let changed = || self.quit.load(Relaxed) || self.epoch.load(Relaxed) != epoch;
             let Some(factory) = &factory else {
                 memory.retire_app();
-                self.streams.store(0, Relaxed);
-                thread::sleep(Duration::from_millis(50));
+                while !changed() {
+                    thread::sleep(Duration::from_millis(50));
+                }
                 continue;
             };
-            memory.wait(50);
-            memory.beat_app(now());
-            let mut tap = self.tapping.load(Relaxed);
-            for (slot, channel) in channels.iter_mut().enumerate() {
-                if channel.as_ref().is_none_or(|c| !c.is_alive(memory)) {
-                    *channel = Channel::open(memory, slot, factory);
+            // Every slot has a thread, so that a stream that is just starting or
+            // needs a lot of time does not interrupt the others.
+            let stop = AtomicBool::new(false);
+            thread::scope(|scope| {
+                let workers: [_; SLOTS] = std::array::from_fn(|slot| {
+                    let stop = &stop;
+                    scope.spawn(move || self.work(memory, slot, factory, stop))
+                });
+                let wake = || workers.iter().for_each(|worker| worker.thread().unpark());
+                while !changed() && !workers.iter().any(|worker| worker.is_finished()) {
+                    memory.wait(50);
+                    memory.beat_app(now());
+                    wake();
                 }
-                if let Some(channel) = channel {
-                    // All streams carry the same microphone, one is enough.
-                    channel.process(memory, self, std::mem::take(&mut tap));
+                stop.store(true, Relaxed);
+                wake();
+            });
+        }
+    }
+
+    /// Filters the streams that use this slot, one after the other.
+    fn work(&self, memory: &Memory, slot: usize, factory: &Factory, stop: &AtomicBool) {
+        let _priority = ProAudio::enter();
+        let bit = 1 << slot;
+        let mut channel: Option<Channel> = None;
+        while !stop.load(Relaxed) {
+            thread::park_timeout(Duration::from_millis(50));
+            if channel.as_ref().is_none_or(|c| !c.is_alive(memory)) {
+                channel = Channel::open(memory, slot, factory);
+                if channel.is_some() {
+                    self.streams.fetch_or(bit, Relaxed);
+                } else {
+                    self.streams.fetch_and(!bit, Relaxed);
                 }
             }
-            self.streams
-                .store(channels.iter().flatten().count(), Relaxed);
+            if let Some(channel) = &mut channel {
+                // All streams carry the same microphone, one is enough.
+                let first = self.streams.load(Relaxed).trailing_zeros() as usize == slot;
+                channel.process(memory, self, first && self.tapping.load(Relaxed));
+            }
         }
+        self.streams.fetch_and(!bit, Relaxed);
     }
 }
 
