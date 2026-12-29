@@ -949,10 +949,19 @@ dependencies = [
  "egui_kittest",
  "eq-audio",
  "eq-core",
+ "eq-voice",
  "raw-window-handle",
  "rfd",
  "serde",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "eq-voice"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

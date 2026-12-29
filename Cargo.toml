@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/eq-core", "crates/eq-audio", "crates/eq-bridge", "crates/eq-gui"]
+members = ["crates/eq-core", "crates/eq-audio", "crates/eq-bridge", "crates/eq-voice", "crates/eq-gui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 eq-core = { path = "crates/eq-core" }
 eq-audio = { path = "crates/eq-audio" }
 eq-bridge = { path = "crates/eq-bridge" }
+eq-voice = { path = "crates/eq-voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
