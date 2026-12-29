@@ -10,8 +10,8 @@ use eframe::egui::{
     Modifiers, RichText, SidePanel, Stroke, TopBottomPanel, Ui, ViewportCommand, vec2,
 };
 use eq_audio::{Device, MicStatus, Mode, State, Status};
-use eq_core::{Analyzer, Preset, Profile};
-use eq_voice::{LockState, VoiceConfig};
+use eq_core::{Analyzer, Profile};
+use eq_voice::VoiceConfig;
 
 use crate::backend::Backend;
 use crate::model::{Model, OutputMethod};
@@ -22,7 +22,7 @@ use crate::ui::graph::Graph;
 use crate::ui::microphone;
 use crate::ui::sidebar::{self, Action};
 use crate::ui::widgets::{Emphasis, Icon, button, icon_button, paint_icon, switch, tabs};
-use crate::voice::{Enrollment, Test};
+use crate::voice::{Enrollment, Test, VoiceStatus};
 
 const SPECTRUM_POINTS: usize = 160;
 /// Pauses that end an edit, so that a drag or a scroll is one undo step.
@@ -31,6 +31,8 @@ const SAVE_AFTER: f64 = 1.0;
 /// Minimum time between updates of the audio path while dragging.
 const APPLY_INTERVAL: f64 = 0.04;
 const TOAST_SECONDS: f64 = 6.0;
+/// Pause before a failed setup is tried again.
+const RETRY_AFTER: f64 = 3.0;
 
 /// Settings the audio path was last updated with.
 #[derive(Clone, PartialEq)]
@@ -57,7 +59,8 @@ struct Toast {
 
 enum ToastUndo {
     LastEdit,
-    Deleted(usize, Preset),
+    /// Id of the preset.
+    Deleted(String),
 }
 
 pub struct App {
@@ -67,17 +70,27 @@ pub struct App {
     status: Status,
     microphones: Vec<Device>,
     mic_status: MicStatus,
-    lock_state: LockState,
+    voice_status: VoiceStatus,
+    /// Devices that Equalizer APO was not installed on at some point since the
+    /// start, and those of them that have it now. Windows may need a restart
+    /// for these.
+    seen_without_apo: Vec<String>,
+    newly_set_up: Vec<String>,
 
     page: Page,
     test: Test,
     enrollment: Option<Enrollment>,
+    enroll_error: Option<String>,
     /// A recording did not reach the plugin although it is set up.
     mic_unreached: bool,
     autostart: bool,
 
     applied: Option<Applied>,
     applied_at: f64,
+    /// Why Equalizer APO could not be set up and when to try again.
+    apo_error: Option<(String, f64)>,
+    /// The user holds the button that plays the original sound.
+    comparing: bool,
     /// Settings of the running microphone filter.
     voice: Option<VoiceConfig>,
     /// Session as of the previous frame and when it last changed.
@@ -114,12 +127,17 @@ impl App {
             status: Status::default(),
             microphones: Vec::new(),
             mic_status: MicStatus::default(),
-            lock_state: LockState::Off,
+            voice_status: VoiceStatus::default(),
+            seen_without_apo: Vec::new(),
+            newly_set_up: Vec::new(),
             page: Page::Sound,
             test: Test::default(),
             enrollment: None,
+            enroll_error: None,
             mic_unreached: false,
             autostart: backend.autostart(),
+            apo_error: None,
+            comparing: false,
             voice: None,
             applied: None,
             applied_at: f64::NEG_INFINITY,
@@ -193,7 +211,7 @@ impl App {
     fn preset_action(&mut self, ctx: &Context, action: Action) {
         match action {
             Action::Select(id) => {
-                let loses_edits = self.model.is_modified();
+                let loses_edits = self.model.preset().is_some() && self.model.is_modified();
                 self.step(|m| m.select_preset(&id));
                 if loses_edits {
                     self.notify(
@@ -202,7 +220,9 @@ impl App {
                         Some(ToastUndo::LastEdit),
                     );
                 } else {
-                    self.toast = None;
+                    // The way back to a deleted preset stays open.
+                    self.toast
+                        .take_if(|t| !matches!(t.undo, Some(ToastUndo::Deleted(_))));
                 }
             }
             Action::New => self.open(Dialog::SaveAs(self.model.suggested_name())),
@@ -222,15 +242,25 @@ impl App {
                 self.report(ctx, "복제하지 못했습니다", result);
             }
             Action::Export(id) => self.export(ctx, &id),
-            Action::Delete(id) => match self.step(|m| m.delete_preset(&id)) {
-                Ok(Some((index, preset))) => {
-                    let text = format!("'{}' 프리셋을 삭제했습니다", preset.name);
-                    self.notify(ctx, text, Some(ToastUndo::Deleted(index, preset)));
+            Action::Delete(id) => {
+                let name = self.model.library().get(&id).map(|p| p.name.clone());
+                let result = self.step(|m| m.delete_preset(&id));
+                if self.report(ctx, "삭제하지 못했습니다", result) {
+                    let text = format!("'{}' 프리셋을 삭제했습니다", name.unwrap_or_default());
+                    self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
                 }
-                Ok(None) => {}
-                Err(e) => self.notify(ctx, format!("삭제하지 못했습니다: {e}"), None),
-            },
+            }
         }
+    }
+
+    fn undo(&mut self, ctx: &Context) {
+        let result = self.model.undo();
+        self.report(ctx, "실행 취소를 저장하지 못했습니다", result);
+    }
+
+    fn redo(&mut self, ctx: &Context) {
+        let result = self.model.redo();
+        self.report(ctx, "다시 실행을 저장하지 못했습니다", result);
     }
 
     fn import(&mut self, ctx: &Context, path: &Path) {
@@ -303,13 +333,18 @@ impl App {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
-            profile: session.profile.clone(),
+            profile: if self.comparing {
+                without_bands(&session.profile)
+            } else {
+                session.profile.clone()
+            },
             microphone,
         };
-        if self.applied.as_ref() == Some(&wanted) {
+        let now = ctx.input(|i| i.time);
+        let retry = self.apo_error.as_ref().is_some_and(|(_, at)| now >= *at);
+        if self.applied.as_ref() == Some(&wanted) && !retry {
             return;
         }
-        let now = ctx.input(|i| i.time);
         let wait = self.applied_at + APPLY_INTERVAL - now;
         if wait > 0.0 {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));
@@ -337,7 +372,7 @@ impl App {
         }
         self.applied = Some(wanted);
         self.applied_at = now;
-        self.report(ctx, "Equalizer APO 설정을 쓰지 못했습니다", result);
+        self.apo_error = result.err().map(|e| (e.to_string(), now + RETRY_AFTER));
     }
 
     fn poll_audio(&mut self, ctx: &Context) {
@@ -347,7 +382,8 @@ impl App {
         self.meter
             .update(self.status.peak, self.status.limiter_gain, dt);
         self.microphones = self.backend.microphones();
-        (self.mic_status, self.lock_state) = self.backend.mic_status();
+        (self.mic_status, self.voice_status) = self.backend.mic_status();
+        self.watch_setup(ctx);
         self.mic_input.update(self.mic_status.input_peak, 1.0, dt);
         self.mic_output.update(self.mic_status.output_peak, 1.0, dt);
         self.mic_unreached &= self.mic_status.streams == 0;
@@ -376,6 +412,24 @@ impl App {
             (false, true) => Duration::from_millis(250),
         };
         ctx.request_repaint_after(interval);
+    }
+
+    /// Tells the user when Equalizer APO has been installed on a device.
+    fn watch_setup(&mut self, ctx: &Context) {
+        let mut installed = None;
+        for device in self.devices.iter().chain(&self.microphones) {
+            let known = self.seen_without_apo.contains(&device.id);
+            if !device.has_apo && !known {
+                self.seen_without_apo.push(device.id.clone());
+            } else if device.has_apo && known && !self.newly_set_up.contains(&device.id) {
+                self.newly_set_up.push(device.id.clone());
+                installed = Some(device.name.clone());
+            }
+        }
+        if let Some(name) = installed {
+            let text = format!("{name}에 설정했습니다. 변화가 없으면 PC를 재부팅하세요.");
+            self.notify(ctx, text, None);
+        }
     }
 
     /// Ends undo steps and saves the session once the user pauses.
@@ -414,10 +468,10 @@ impl App {
         }
         let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         if pressed(ctrl_shift, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-            self.model.redo();
+            self.redo(ctx);
         }
         if pressed(Modifiers::COMMAND, Key::Z) {
-            self.model.undo();
+            self.undo(ctx);
         }
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save(ctx);
@@ -472,8 +526,8 @@ impl App {
                     ),
                     Page::Microphone => (
                         &mut session.microphone.enabled,
-                        "내 목소리만 전달",
-                        "내 목소리만 전달 켜기/끄기 (Space)",
+                        "마이크 소음 제거",
+                        "마이크 소음 제거 켜기/끄기 (Space)",
                     ),
                 };
                 switch(ui, enabled, name).on_hover_text(hint);
@@ -553,11 +607,20 @@ impl App {
             ));
         }
         let Some(device) = self.microphone() else {
-            return Some((
-                "마이크를 찾을 수 없습니다. 연결을 확인하거나 다른 마이크를 고르세요.".into(),
-                "소리 설정 열기",
-                Outcome::OpenSoundSettings,
-            ));
+            // The chosen one is missing, the default one may be there.
+            return Some(if self.microphones.is_empty() {
+                (
+                    "마이크가 연결되어 있지 않습니다.".into(),
+                    "소리 설정 열기",
+                    Outcome::OpenSoundSettings,
+                )
+            } else {
+                (
+                    "선택한 마이크가 연결되어 있지 않습니다.".into(),
+                    "기본 마이크 사용",
+                    Outcome::UseDefaultMicrophone,
+                )
+            });
         };
         if !device.has_apo {
             return Some((
@@ -569,6 +632,17 @@ impl App {
                 Outcome::Open,
             ));
         }
+        if let Some(notice) = self.apo_notice() {
+            return Some(notice);
+        }
+        if self.voice_status.failed {
+            return Some((
+                "소음 제거를 시작하지 못해 마이크 소리가 그대로 전달됩니다. 앱을 다시 시작하세요."
+                    .into(),
+                "종료",
+                Outcome::Quit,
+            ));
+        }
         self.mic_unreached.then(|| {
             (
                 "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.".into(),
@@ -576,6 +650,15 @@ impl App {
                 Outcome::Open,
             )
         })
+    }
+
+    fn apo_notice(&self) -> Option<(String, &'static str, Outcome)> {
+        let (reason, _) = self.apo_error.as_ref()?;
+        Some((
+            format!("설정을 저장하지 못해 적용되지 않았습니다: {reason}"),
+            "다시 시도",
+            Outcome::Retry,
+        ))
     }
 
     /// The reason why the user would not hear the equalizer, with a remedy.
@@ -590,16 +673,17 @@ impl App {
             )),
             OutputMethod::Apo => {
                 let device = self.devices.iter().find(|d| d.is_default)?;
-                (!device.has_apo).then(|| {
-                    (
-                        format!(
-                            "아직 소리에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
-                            device.name
-                        ),
-                        setup,
-                        Outcome::Open,
-                    )
-                })
+                if device.has_apo {
+                    return self.apo_notice();
+                }
+                Some((
+                    format!(
+                        "아직 소리에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
+                        device.name
+                    ),
+                    setup,
+                    Outcome::Open,
+                ))
             }
             OutputMethod::Relay => match &self.status.state {
                 State::NoOutput => Some((
@@ -687,24 +771,31 @@ impl App {
                 }
                 if self.model.preset().is_some()
                     && modified
-                    && button(ui, "되돌리기", Emphasis::Normal, true)
-                        .on_hover_text("프리셋의 원래 값으로 되돌립니다")
+                    && button(ui, "변경 모두 취소", Emphasis::Normal, true)
+                        .on_hover_text("저장된 프리셋 값으로 돌아갑니다")
                         .clicked()
                 {
                     let id = self.model.session.preset_id.clone().unwrap_or_default();
                     self.step(|m| m.select_preset(&id));
+                    let undo = Some(ToastUndo::LastEdit);
+                    self.notify(&ctx, "변경을 모두 취소했습니다", undo);
                 }
+                let session = &self.model.session;
+                let differs = session.enabled && !session.profile.is_neutral();
+                let compare = button(ui, "원래 소리 듣기", Emphasis::Normal, differs)
+                    .on_hover_text("누르고 있는 동안 보정 전 소리를 같은 음량으로 들려줍니다");
+                self.comparing = compare.is_pointer_button_down_on();
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if icon_button(ui, Icon::Redo, "다시 실행 (Ctrl+Y)", self.model.can_redo())
                     .clicked()
                 {
-                    self.model.redo();
+                    self.redo(&ctx);
                 }
                 if icon_button(ui, Icon::Undo, "실행 취소 (Ctrl+Z)", self.model.can_undo())
                     .clicked()
                 {
-                    self.model.undo();
+                    self.undo(&ctx);
                 }
                 ui.add_space(12.0);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -741,10 +832,10 @@ impl App {
         ui.spacing_mut().item_spacing.y = 12.0;
         self.banner(ui);
         let view = microphone::View {
-            attached: self.mic_notice().is_none(),
+            notice: self.mic_notice().is_some(),
             in_use: self.mic_status.streams > 0,
-            lock: self.lock_state,
-            has_device: self.microphone().is_some(),
+            lock: self.voice_status.lock,
+            device: self.microphone().map(|d| d.name.clone()),
             input: self.mic_input.level(),
             output: self.mic_output.level(),
             test: self.test.state(),
@@ -758,6 +849,7 @@ impl App {
         let backend = &mut *self.backend;
         let result = match action {
             microphone::Action::Enroll => {
+                self.enroll_error = None;
                 self.open(Dialog::Enroll);
                 Ok(())
             }
@@ -790,7 +882,7 @@ impl App {
             self.mic_unreached = set_up && self.mic_status.streams == 0;
         }
         if let Some(problem) = problem {
-            self.notify(ctx, format!("녹음하지 못했습니다: {problem}"), None);
+            self.notify(ctx, problem, None);
         }
 
         let Some(result) = self.enrollment.as_mut().and_then(Enrollment::result) else {
@@ -799,13 +891,19 @@ impl App {
         self.enrollment = None;
         match result {
             Ok(print) => {
-                let voice = &mut self.model.session.microphone.voice;
-                voice.print = Some(print);
-                voice.lock = true;
+                let microphone = &mut self.model.session.microphone;
+                microphone.voice.print = Some(print);
+                microphone.voice.lock = true;
+                // Nobody enrols without wanting to use it.
+                microphone.enabled = true;
                 self.dialog = None;
-                self.notify(ctx, "내 목소리를 등록했습니다", None);
+                self.notify(
+                    ctx,
+                    "내 목소리를 등록했습니다. 이제 다른 사람 목소리를 막습니다.",
+                    None,
+                );
             }
-            Err(problem) => self.notify(ctx, problem, None),
+            Err(problem) => self.enroll_error = Some(problem),
         }
     }
 
@@ -820,7 +918,9 @@ impl App {
             apo_installed: self.backend.apo_installed(),
             microphone: self.microphone(),
             needs_reboot: self.mic_unreached,
+            newly_set_up: &self.newly_set_up,
             enrollment: self.enrollment.as_ref(),
+            enroll_error: self.enroll_error.as_deref(),
         };
         // The system borrows the app, so the settings are edited on the side.
         let mut session = self.model.session.clone();
@@ -845,12 +945,15 @@ impl App {
             Outcome::Close => self.enrollment = None,
             Outcome::StartEnrollment => {
                 self.test.stop();
+                self.enroll_error = None;
                 let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
                 match Enrollment::start(&mut *self.backend, &device) {
                     Ok(enrollment) => self.enrollment = Some(enrollment),
-                    Err(e) => self.notify(ctx, format!("녹음하지 못했습니다: {e}"), None),
+                    Err(e) => self.enroll_error = Some(e),
                 }
             }
+            Outcome::Retry => self.apo_error = self.apo_error.take().map(|(e, _)| (e, 0.0)),
+            Outcome::UseDefaultMicrophone => self.model.session.microphone.device = None,
             Outcome::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Outcome::SaveAs(name) => {
                 let result = self.step(|m| m.save_as(&name));
@@ -918,9 +1021,9 @@ impl App {
             return;
         }
         match toast.undo {
-            Some(ToastUndo::LastEdit) => self.model.undo(),
-            Some(ToastUndo::Deleted(index, preset)) => {
-                let result = self.model.restore_preset(index, preset);
+            Some(ToastUndo::LastEdit) => self.undo(ctx),
+            Some(ToastUndo::Deleted(id)) => {
+                let result = self.model.restore_deleted(&id);
                 self.report(ctx, "복원하지 못했습니다", result);
             }
             None => {}
@@ -934,7 +1037,10 @@ impl App {
         let relaying = self.status.state == State::Relaying;
         if requested && !self.closing && (relaying || self.mic_status.streams > 0) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.open(Dialog::ConfirmClose { relaying });
+            self.open(Dialog::ConfirmClose {
+                relaying,
+                microphone: self.mic_status.streams > 0,
+            });
         }
     }
 }
@@ -978,6 +1084,12 @@ impl App {
                 self.preset_action(ctx, action);
             }
         }
+        // Shows behind the rounded corner of the main area.
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            ctx.available_rect(),
+            0.0,
+            theme::SIDEBAR,
+        );
         CentralPanel::default()
             .frame(
                 Frame::new()
@@ -1020,6 +1132,16 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // The window is gone, there is nobody left to tell about a failure.
         let _ = self.model.save_session();
+    }
+}
+
+/// The original sound, as loud as with the profile.
+fn without_bands(profile: &Profile) -> Profile {
+    Profile {
+        preamp_db: profile.effective_preamp_db(),
+        auto_preamp: false,
+        leveling: 0.0,
+        bands: Vec::new(),
     }
 }
 

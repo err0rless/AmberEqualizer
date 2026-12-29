@@ -171,7 +171,7 @@ fn dragging_a_node_is_one_undo_step() {
 #[test]
 fn sliders_react_to_drag_wheel_and_double_click() {
     let mut ui = Ui::new("slider");
-    let at = ui.center("250 Hz 피크");
+    let at = ui.center("250 Hz 주변만");
     ui.drag(at, vec2(0.0, -30.0));
     let dragged = ui.gains()[3];
     assert!(dragged > 5.0 && dragged < 10.0, "{dragged}");
@@ -211,14 +211,14 @@ fn bands_can_be_added_and_removed() {
     assert!((band.freq - 700.0).abs() < 10.0 && (band.gain_db - 5.0).abs() < 0.2);
     ui.key(Modifiers::NONE, Key::Delete);
     assert_eq!(ui.gains().len(), 10);
-    ui.click("밴드 추가");
+    ui.click("조절점 추가");
     assert_eq!(ui.gains().len(), 11);
 }
 
 #[test]
 fn a_new_preset_is_saved_renamed_and_deleted() {
     let mut ui = Ui::new("save");
-    let at = ui.center("250 Hz 피크");
+    let at = ui.center("250 Hz 주변만");
     ui.drag(at, vec2(0.0, -20.0));
     ui.click("새 프리셋으로 저장");
     // The suggested name is selected, so typing replaces it.
@@ -250,7 +250,7 @@ fn a_new_preset_is_saved_renamed_and_deleted() {
 #[test]
 fn switching_presets_can_bring_edits_back() {
     let mut ui = Ui::new("switch");
-    let at = ui.center("250 Hz 피크");
+    let at = ui.center("250 Hz 주변만");
     ui.drag(at, vec2(0.0, -20.0));
     let edited = ui.gains();
     ui.click("록");
@@ -271,7 +271,7 @@ fn setup_explains_itself_and_opens_the_tool() {
 fn relay_asks_for_another_default_device() {
     let mut ui = Ui::new("relay");
     ui.click("설정하기");
-    ui.click("재부팅 없이 바로 써 보기 (소리가 약 30 ms 늦습니다)");
+    ui.click("설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)");
     ui.click("헤드폰(FiiO K11)  (현재 기본 출력)");
     assert_eq!(
         ui.log.borrow().mode,
@@ -293,7 +293,7 @@ fn missing_apo_leads_to_the_download() {
 #[test]
 fn everything_is_restored_after_a_restart() {
     let mut ui = Ui::new("restart");
-    let at = ui.center("250 Hz 피크");
+    let at = ui.center("250 Hz 주변만");
     ui.drag(at, vec2(0.0, -20.0));
     let gains = ui.gains();
     ui.harness.run_steps(80);
@@ -321,10 +321,14 @@ fn controls_have_names_and_fit_the_smallest_window() {
     let mut ui = Ui::new("fit");
     ui.harness.set_size(vec2(980.0, 640.0));
     ui.run();
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, -10.0));
+    let (delete, add) = (ui.center("조절점 삭제 (Delete)"), ui.center("조절점 추가"));
+    assert!(add.x - delete.x >= 32.0, "{delete:?} {add:?}");
     for label in [
-        "16k Hz 하이 셸프",
+        "16k Hz 위 전체",
         "작은 소리 키우기",
-        "밴드 추가",
+        "조절점 추가",
         "이퀄라이저",
     ] {
         for node in ui.harness.get_all_by_label(label) {
@@ -362,7 +366,7 @@ fn wait_until(ui: &mut Ui, what: &str, done: impl Fn(&mut App) -> bool) {
 fn the_microphone_is_filtered_independently_of_the_equalizer() {
     let mut ui = microphone_page("mic");
     assert_eq!(ui.log.borrow().voice, None);
-    ui.click("내 목소리만 전달");
+    ui.click("마이크 소음 제거");
     assert_eq!(ui.log.borrow().voice, Some(VoiceConfig::default()));
     assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{mic}"));
 
@@ -383,7 +387,7 @@ fn the_microphone_is_filtered_independently_of_the_equalizer() {
 #[test]
 fn another_microphone_can_be_chosen() {
     let mut ui = microphone_page("mic-choice");
-    ui.click("내 목소리만 전달");
+    ui.click("마이크 소음 제거");
     ui.click("      마이크(fifine Microphone)");
     ui.click("마이크(HD Webcam)");
     assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{cam}"));
@@ -400,6 +404,7 @@ fn enrolling_locks_the_microphone_to_the_user() {
     ui.run();
     assert!(ui.app().dialog.is_none());
     assert!(ui.app().model.session.microphone.voice.lock);
+    assert!(ui.app().model.session.microphone.enabled);
     ui.click("다른 사람 목소리 막기 사용");
     assert!(!ui.app().model.session.microphone.voice.lock);
 }
@@ -425,7 +430,7 @@ fn microphone_setup_opens_the_tool() {
     let mut ui = Ui::new("mic-setup");
     ui.click("마이크");
     assert!(ui.harness.query_by_label("설정하기").is_none());
-    ui.click("내 목소리만 전달");
+    ui.click("마이크 소음 제거");
     ui.click("설정하기");
     ui.click("설정 시작");
     assert_eq!(ui.log.borrow().opened, ["device selector"]);
@@ -437,4 +442,82 @@ fn starting_with_windows_is_optional() {
     assert!(!ui.log.borrow().autostart);
     ui.click("PC를 켤 때 자동으로 시작 사용");
     assert!(ui.log.borrow().autostart);
+}
+
+#[test]
+fn a_deleted_preset_survives_choosing_another_one() {
+    let mut ui = Ui::new("delete-select");
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, -20.0));
+    let id = {
+        let model = &mut ui.app().model;
+        model.save_as("랭크").unwrap();
+        model.session.preset_id.clone().unwrap()
+    };
+    let ctx = ui.harness.ctx.clone();
+    ui.app().preset_action(&ctx, Action::Delete(id.clone()));
+    ui.run();
+    ui.click("록");
+    ui.click("실행 취소");
+    assert!(ui.app().model.library().get(&id).is_some());
+    assert_eq!(
+        ui.app().model.session.preset_id.as_deref(),
+        Some("factory.rock")
+    );
+}
+
+#[test]
+fn the_relay_is_not_offered_while_the_equalizer_works() {
+    let mut ui = Ui::with("no-relay", |b| b.devices[0].has_apo = true);
+    ui.click("      헤드폰(FiiO K11)");
+    ui.click("소리 설정 열기");
+    let link = ui.harness.query_by_label_contains("임시로 써 보기");
+    assert!(link.is_none());
+}
+
+#[test]
+fn failed_setup_stays_visible_until_it_works() {
+    let mut ui = Ui::with("broken", |b| {
+        b.devices[0].has_apo = true;
+        b.log.borrow_mut().broken = true;
+    });
+    ui.harness.run_steps(60 * 10);
+    assert!(ui.harness.query_by_label("다시 시도").is_some());
+    ui.log.borrow_mut().broken = false;
+    ui.click("다시 시도");
+    assert!(ui.harness.query_by_label("다시 시도").is_none());
+    assert!(matches!(ui.log.borrow().apo, Some(Some(_))));
+}
+
+#[test]
+fn holding_the_button_plays_the_original_as_loud() {
+    let mut ui = Ui::new("compare");
+    ui.click("베이스 부스트");
+    let normal = ui.log.borrow().apo.clone().unwrap().unwrap();
+    let at = ui.center("원래 소리 듣기");
+    ui.event(Event::PointerMoved(at));
+    ui.button(at, true);
+    ui.run();
+    let original = ui.log.borrow().apo.clone().unwrap().unwrap();
+    assert!(original.bands.is_empty());
+    assert_eq!(original.effective_preamp_db(), normal.effective_preamp_db());
+    ui.button(at, false);
+    ui.run();
+    assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+}
+
+#[test]
+fn a_click_beside_the_dialog_keeps_the_name() {
+    let mut ui = Ui::new("beside");
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, -20.0));
+    ui.click("새 프리셋으로 저장");
+    let beside = pos2(1100.0, 700.0);
+    ui.event(Event::PointerMoved(beside));
+    ui.button(beside, true);
+    ui.button(beside, false);
+    ui.run();
+    assert!(matches!(ui.app().dialog, Some(Dialog::SaveAs(_))));
+    ui.key(Modifiers::NONE, Key::Escape);
+    assert!(ui.app().dialog.is_none());
 }

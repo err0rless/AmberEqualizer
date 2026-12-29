@@ -174,6 +174,11 @@ impl Profile {
         grid.chain(centres).map(at).fold(0.0, f32::max)
     }
 
+    /// Whether the profile changes anything apart from the volume.
+    pub fn is_neutral(&self) -> bool {
+        self.leveling == 0.0 && !self.bands.iter().any(Band::is_active)
+    }
+
     /// The preamp that is actually applied.
     pub fn effective_preamp_db(&self) -> f32 {
         if self.auto_preamp {

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::voice::Microphone;
 
 const UNDO_LIMIT: usize = 200;
+/// The preset that changes nothing.
+pub const NEUTRAL: &str = "factory.flat";
 
 /// How the equalizer reaches the audio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +41,7 @@ impl Default for Session {
         Self {
             enabled: true,
             profile: Profile::flat(),
-            preset_id: Some("factory.flat".into()),
+            preset_id: Some(NEUTRAL.into()),
             method: OutputMethod::Unset,
             relay_output: None,
             microphone: Microphone::default(),
@@ -53,6 +55,13 @@ struct Snapshot {
     preset_id: Option<String>,
 }
 
+enum Step {
+    /// The state before an edit.
+    Edit(Snapshot),
+    /// A deleted preset and its position.
+    Deleted(usize, Preset),
+}
+
 pub struct Model {
     pub session: Session,
     pub selected_band: Option<usize>,
@@ -60,8 +69,8 @@ pub struct Model {
     dir: PathBuf,
     saved_session: Session,
     committed: Snapshot,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
 }
 
 impl Model {
@@ -94,7 +103,9 @@ impl Model {
             undo: Vec::new(),
             redo: Vec::new(),
         };
-        this.fix_references();
+        if this.preset().is_none() {
+            this.session.preset_id = None;
+        }
         this.committed = this.snapshot();
         (this, problems)
     }
@@ -153,8 +164,8 @@ impl Model {
     pub fn suggested_name(&self) -> String {
         let base = match self.preset() {
             Some(p) if p.category == Category::User => p.name.clone(),
-            Some(p) => format!("내 {}", p.name),
-            None => "새 프리셋".into(),
+            Some(p) if p.id != NEUTRAL => format!("내 {}", p.name),
+            _ => "내 프리셋".into(),
         };
         self.library.unique_name(&base, None)
     }
@@ -183,15 +194,26 @@ impl Model {
         self.save_library()
     }
 
-    pub fn delete_preset(&mut self, id: &str) -> std::io::Result<Option<(usize, Preset)>> {
-        let removed = self.library.remove(id);
-        self.save_library()?;
-        Ok(removed)
+    /// Deletes a user preset as one undo step. The sound stays as it is.
+    pub fn delete_preset(&mut self, id: &str) -> std::io::Result<()> {
+        self.commit();
+        if let Some((index, preset)) = self.library.remove(id) {
+            self.push_undo(Step::Deleted(index, preset));
+            self.save_library()?;
+        }
+        Ok(())
     }
 
-    pub fn restore_preset(&mut self, index: usize, preset: Preset) -> std::io::Result<()> {
-        self.library.restore(index, preset);
-        self.save_library()
+    /// Brings back a deleted preset, no matter what happened since.
+    pub fn restore_deleted(&mut self, id: &str) -> std::io::Result<()> {
+        let is_it = |step: &Step| matches!(step, Step::Deleted(_, p) if p.id == id);
+        if let Some(at) = self.undo.iter().rposition(is_it)
+            && let Step::Deleted(index, preset) = self.undo.remove(at)
+        {
+            self.library.restore(index, preset);
+            self.save_library()?;
+        }
+        Ok(())
     }
 
     // --- Bands -----------------------------------------------------------
@@ -277,12 +299,16 @@ impl Model {
         if self.has_uncommitted() {
             let current = self.snapshot();
             let previous = std::mem::replace(&mut self.committed, current);
-            self.undo.push(previous);
-            if self.undo.len() > UNDO_LIMIT {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
+            self.push_undo(Step::Edit(previous));
         }
+    }
+
+    fn push_undo(&mut self, step: Step) {
+        self.undo.push(step);
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -293,37 +319,47 @@ impl Model {
         !self.redo.is_empty() && !self.has_uncommitted()
     }
 
-    pub fn undo(&mut self) {
+    pub fn undo(&mut self) -> std::io::Result<()> {
         self.commit();
-        if let Some(previous) = self.undo.pop() {
-            self.redo.push(self.committed.clone());
-            self.restore(previous);
+        match self.undo.pop() {
+            Some(Step::Edit(previous)) => {
+                self.redo.push(Step::Edit(self.committed.clone()));
+                self.restore(previous);
+            }
+            Some(Step::Deleted(index, preset)) => {
+                self.redo.push(Step::Deleted(index, preset.clone()));
+                self.library.restore(index, preset);
+                self.save_library()?;
+            }
+            None => {}
         }
+        Ok(())
     }
 
-    pub fn redo(&mut self) {
+    pub fn redo(&mut self) -> std::io::Result<()> {
         self.commit();
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(self.committed.clone());
-            self.restore(next);
+        match self.redo.pop() {
+            Some(Step::Edit(next)) => {
+                self.undo.push(Step::Edit(self.committed.clone()));
+                self.restore(next);
+            }
+            Some(Step::Deleted(index, preset)) => {
+                self.library.remove(&preset.id);
+                self.undo.push(Step::Deleted(index, preset));
+                self.save_library()?;
+            }
+            None => {}
         }
+        Ok(())
     }
 
+    /// The preset may be gone, but undoing further can bring it back.
     fn restore(&mut self, snapshot: Snapshot) {
         self.session.profile = snapshot.profile.clone();
         self.session.preset_id = snapshot.preset_id.clone();
         self.committed = snapshot;
-        self.fix_references();
-    }
-
-    /// Drops a selection that no longer exists.
-    fn fix_references(&mut self) {
         let bands = self.session.profile.bands.len();
         self.selected_band = self.selected_band.filter(|i| *i < bands);
-        if self.preset().is_none() {
-            self.session.preset_id = None;
-            self.committed.preset_id = None;
-        }
     }
 }
 
@@ -347,15 +383,15 @@ mod tests {
         m.commit();
         assert!(!m.is_modified());
 
-        m.undo();
+        m.undo().unwrap();
         assert_eq!(m.session.profile.bands[3].gain_db, 4.0);
         assert_eq!(m.session.preset_id.as_deref(), Some("factory.flat"));
         assert!(m.is_modified());
-        m.undo();
+        m.undo().unwrap();
         assert!(!m.is_modified());
         assert!(!m.can_undo());
-        m.redo();
-        m.redo();
+        m.redo().unwrap();
+        m.redo().unwrap();
         assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
         assert!(!m.can_redo());
     }
@@ -365,8 +401,8 @@ mod tests {
         let (mut m, _) = model("save");
         m.session.profile.bands[0].gain_db = 5.0;
         assert!(!m.can_overwrite());
-        assert_eq!(m.suggested_name(), "내 플랫");
-        m.save_as("내 플랫").unwrap();
+        assert_eq!(m.suggested_name(), "내 프리셋");
+        m.save_as("내 프리셋").unwrap();
         assert!(!m.is_modified());
         m.session.profile.bands[0].gain_db = 6.0;
         assert!(m.can_overwrite());
@@ -382,11 +418,35 @@ mod tests {
         m.save_as("x").unwrap();
         m.commit();
         let id = m.session.preset_id.clone().unwrap();
-        let (index, preset) = m.delete_preset(&id).unwrap().unwrap();
+        m.delete_preset(&id).unwrap();
         assert!(m.preset().is_none());
         assert!(m.is_modified());
-        m.restore_preset(index, preset).unwrap();
+        m.undo().unwrap();
         assert!(!m.is_modified());
+        m.redo().unwrap();
+        assert!(m.preset().is_none());
+    }
+
+    #[test]
+    fn deleted_presets_come_back_after_further_steps() {
+        let (mut m, dir) = model("delete-more");
+        m.save_as("x").unwrap();
+        m.commit();
+        let id = m.session.preset_id.clone().unwrap();
+        m.delete_preset(&id).unwrap();
+        m.select_preset("factory.rock");
+        m.commit();
+        m.undo().unwrap();
+        m.undo().unwrap();
+        assert_eq!(m.preset().unwrap().name, "x");
+
+        m.delete_preset(&id).unwrap();
+        m.select_preset("factory.rock");
+        m.commit();
+        m.restore_deleted(&id).unwrap();
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
+        assert!(m.library().get(&id).is_some());
+        assert!(Model::load(&dir).0.library().get(&id).is_some());
     }
 
     #[test]

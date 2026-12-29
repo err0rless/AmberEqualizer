@@ -21,6 +21,7 @@ pub enum Dialog {
     },
     ConfirmClose {
         relaying: bool,
+        microphone: bool,
     },
     /// Setup of the microphone.
     Microphone,
@@ -39,6 +40,8 @@ pub enum Outcome {
     OpenSoundSettings,
     StartEnrollment,
     Minimize,
+    Retry,
+    UseDefaultMicrophone,
 }
 
 /// What the output dialog needs to know about the system.
@@ -49,7 +52,10 @@ pub struct System<'a> {
     pub microphone: Option<&'a Device>,
     /// The microphone is set up, but Windows has not picked it up yet.
     pub needs_reboot: bool,
+    /// Ids of devices that were set up since the start.
+    pub newly_set_up: &'a [String],
     pub enrollment: Option<&'a Enrollment>,
+    pub enroll_error: Option<&'a str>,
 }
 
 /// Shows the dialog and returns what happened in it.
@@ -92,12 +98,21 @@ pub fn show(
                     Form::Cancel => Outcome::Close,
                     Form::Editing => Outcome::Open,
                 },
-                Dialog::ConfirmClose { relaying } => confirm_close(ui, *relaying),
+                Dialog::ConfirmClose {
+                    relaying,
+                    microphone,
+                } => confirm_close(ui, *relaying, *microphone),
                 Dialog::Microphone => microphone(ui, system),
-                Dialog::Enroll => enroll(ui, system.enrollment),
+                Dialog::Enroll => enroll(ui, system),
             }
         });
-    if matches!(modal.inner, Outcome::Open) && modal.should_close() {
+    // A click next to the dialog must not discard what the user has entered.
+    let keeps_input = matches!(
+        dialog,
+        Dialog::Enroll | Dialog::SaveAs(_) | Dialog::Rename { .. }
+    );
+    let missed = keeps_input && modal.backdrop_response.clicked();
+    if matches!(modal.inner, Outcome::Open) && !missed && modal.should_close() {
         return Outcome::Close;
     }
     modal.inner
@@ -158,17 +173,21 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
     })
 }
 
-fn confirm_close(ui: &mut Ui, relaying: bool) -> Outcome {
+fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
     title(ui, "종료할까요?");
     ui.add_space(4.0);
-    muted(
-        ui,
-        if relaying {
-            "중계 방식은 앱이 실행 중일 때만 소리가 납니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다."
-        } else {
-            "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다."
-        },
-    );
+    if relaying {
+        muted(
+            ui,
+            "지금 방식은 앱이 켜져 있을 때만 소리가 납니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다.",
+        );
+    }
+    if microphone {
+        muted(
+            ui,
+            "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다.",
+        );
+    }
     footer(ui, |ui| {
         if button(ui, "최소화", Emphasis::Primary, true).clicked() {
             Outcome::Minimize
@@ -210,14 +229,18 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
         if system.needs_reboot {
             check(ui, false, "PC를 재부팅하면 적용됩니다", None);
         } else {
-            check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+            set_up(ui, device, system);
         }
+        muted(
+            ui,
+            "이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다. 앱을 닫으면 원래 마이크 소리로 돌아갑니다.",
+        );
         return Outcome::Open;
     }
     muted(
         ui,
         &format!(
-            "{}에 한 번만 설정하면 Discord와 모든 게임에 적용됩니다.",
+            "{}에 한 번만 설정하면 됩니다. 이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다.",
             device.name
         ),
     );
@@ -243,6 +266,16 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
     }
 }
 
+/// Tells that Equalizer APO is installed on the device.
+fn set_up(ui: &mut Ui, device: &Device, system: &System) {
+    if system.newly_set_up.contains(&device.id) {
+        check(ui, true, &format!("{}에 설정했습니다", device.name), None);
+        muted(ui, "소리에 변화가 없으면 PC를 재부팅하세요.");
+    } else {
+        check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+    }
+}
+
 /// Varied sentences, so that the voice print covers all kinds of sounds.
 const READING: &str = "\
 오늘은 날씨가 맑아서 친구와 함께 강가를 천천히 걸었습니다.
@@ -251,7 +284,7 @@ const READING: &str = "\
 저녁에는 집에 돌아와 좋아하는 게임을 켜고 팀원들과 이야기했습니다.
 왼쪽 통로를 조심해. 나는 뒤쪽 계단으로 빠르게 올라갈게.";
 
-fn enroll(ui: &mut Ui, enrollment: Option<&Enrollment>) -> Outcome {
+fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     if closable_title(ui, "내 목소리 등록") {
         return Outcome::Close;
     }
@@ -272,9 +305,15 @@ fn enroll(ui: &mut Ui, enrollment: Option<&Enrollment>) -> Outcome {
             }
         });
     ui.add_space(8.0);
-    let Some(enrollment) = enrollment else {
+    let Some(enrollment) = system.enrollment else {
+        let label = if let Some(problem) = system.enroll_error {
+            ui.label(RichText::new(problem).color(theme::WARNING));
+            "다시 시도"
+        } else {
+            "읽기 시작"
+        };
         let start = footer(ui, |ui| {
-            button(ui, "읽기 시작", Emphasis::Primary, true).clicked()
+            button(ui, label, Emphasis::Primary, true).clicked()
         });
         return if start {
             Outcome::StartEnrollment
@@ -315,15 +354,20 @@ fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
     };
     let outcome = details.unwrap_or(Outcome::Open);
 
-    ui.add_space(4.0);
+    let default = system.devices.iter().find(|d| d.is_default);
+    let works = system.apo_installed && default.is_some_and(|d| d.has_apo);
     let (other, text) = if relay {
         (OutputMethod::Apo, "지연 없는 기본 방식으로 돌아가기")
-    } else {
+    } else if !works && system.devices.len() > 1 {
         (
             OutputMethod::Relay,
-            "재부팅 없이 바로 써 보기 (소리가 약 30 ms 늦습니다)",
+            "설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)",
         )
+    } else {
+        // Never offer a worse way while the good one works.
+        return outcome;
     };
+    ui.add_space(4.0);
     if ui.link(RichText::new(text).color(theme::ACCENT)).clicked() {
         session.method = other;
     }
@@ -397,9 +441,17 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
     let device = system.devices.iter().find(|d| d.is_default)?;
     if device.has_apo {
         ui.add_space(4.0);
-        check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+        set_up(ui, device, system);
         muted(ui, "지연이 없고, 앱을 닫아도 유지됩니다.");
-        return None;
+        ui.add_space(4.0);
+        muted(
+            ui,
+            "다른 헤드폰이나 스피커로 들으려면 Windows 소리 설정에서 바꾸세요.",
+        );
+        return footer(ui, |ui| {
+            button(ui, "소리 설정 열기", Emphasis::Normal, true).clicked()
+        })
+        .then_some(Outcome::OpenSoundSettings);
     }
     muted(
         ui,

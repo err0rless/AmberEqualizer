@@ -1,10 +1,11 @@
 //! Band sliders, the editor for the selected band and the preamp.
 
 use eframe::egui::{
-    self, Align, Align2, ComboBox, CornerRadius, DragValue, EventFilter, Frame, Layout, Margin,
-    Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, Align2, Color32, ComboBox, CornerRadius, DragValue, EventFilter, Frame, Layout,
+    Margin, Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType,
+    pos2, vec2,
 };
-use eq_core::{Band, FilterKind, gain_to_db, ranges};
+use eq_core::{Band, FilterKind, Profile, gain_to_db, ranges};
 
 use super::graph::tidy_gain;
 use super::widgets::{
@@ -22,12 +23,12 @@ const WHEEL_STEP_DB: f32 = 0.5;
 
 pub fn kind_name(kind: FilterKind) -> &'static str {
     match kind {
-        FilterKind::Peak => "피크",
-        FilterKind::LowShelf => "로우 셸프",
-        FilterKind::HighShelf => "하이 셸프",
-        FilterKind::HighPass => "저역 컷",
-        FilterKind::LowPass => "고역 컷",
-        FilterKind::Notch => "노치",
+        FilterKind::Peak => "주변만",
+        FilterKind::LowShelf => "아래 전체",
+        FilterKind::HighShelf => "위 전체",
+        FilterKind::HighPass => "아래 자르기",
+        FilterKind::LowPass => "위 자르기",
+        FilterKind::Notch => "한 점 제거",
     }
 }
 
@@ -57,15 +58,20 @@ pub fn editor(ui: &mut Ui, model: &mut Model) {
                     }
                     _ => {
                         ui.label(
-                            RichText::new("점을 끌어 조절하고, 휠로 폭을 바꿉니다. 빈 곳을 더블클릭하면 밴드가 추가됩니다.")
+                            RichText::new("점을 위로 끌면 그 소리가 커지고, 아래로 끌면 작아집니다. 휠로 범위를 넓히거나 좁힙니다.")
                                 .color(theme::MUTED),
                         );
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let can_add = model.can_add_band();
-                    let add = button(ui, "밴드 추가", Emphasis::Normal, can_add)
-                        .on_disabled_hover_text("밴드는 최대 20개입니다");
+                    // Next to the controls of a band there is little room.
+                    let add = if model.selected_band.is_some() {
+                        icon_button(ui, Icon::Plus, "조절점 추가", can_add)
+                    } else {
+                        button(ui, "조절점 추가", Emphasis::Normal, can_add)
+                    }
+                    .on_disabled_hover_text("조절점은 최대 20개입니다");
                     if add.clicked() {
                         model.add_band_in_gap();
                     }
@@ -78,7 +84,7 @@ fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
     let mut band = model.session.profile.bands[index];
     let mut kind = band.kind;
 
-    switch(ui, &mut band.enabled, "밴드 사용").on_hover_text("이 밴드 켜기/끄기");
+    switch(ui, &mut band.enabled, "조절점 사용").on_hover_text("이 조절점 켜기/끄기");
     ui.add_space(4.0);
     ComboBox::from_id_salt("kind")
         .selected_text(kind_name(kind))
@@ -110,7 +116,7 @@ fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
     if band.kind.has_gain() {
         field(
             ui,
-            "게인",
+            "크기",
             DragValue::new(&mut band.gain_db)
                 .range(ranges::GAIN)
                 .speed(0.05)
@@ -120,7 +126,7 @@ fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
     }
     field(
         ui,
-        "Q",
+        "좁기",
         DragValue::new(&mut band.q)
             .range(ranges::Q)
             .speed(0.01)
@@ -129,7 +135,7 @@ fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
 
     model.session.profile.bands[index] = band;
     model.set_kind(index, kind);
-    if icon_button(ui, Icon::Trash, "밴드 삭제 (Delete)", true).clicked() {
+    if icon_button(ui, Icon::Trash, "조절점 삭제 (Delete)", true).clicked() {
         model.remove_band(index);
     }
 }
@@ -138,18 +144,18 @@ fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
 pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
     let band = &mut model.session.profile.bands[index];
     let toggle = if band.enabled {
-        "밴드 끄기"
+        "조절점 끄기"
     } else {
-        "밴드 켜기"
+        "조절점 켜기"
     };
     if ui.button(toggle).clicked() {
         band.enabled = !band.enabled;
     }
-    if band.kind.has_gain() && ui.button("게인 0으로").clicked() {
+    if band.kind.has_gain() && ui.button("크기 0으로").clicked() {
         band.gain_db = 0.0;
     }
     let current = band.kind;
-    ui.menu_button("필터 종류", |ui| {
+    ui.menu_button("적용 범위", |ui| {
         for kind in FilterKind::ALL {
             if ui
                 .selectable_label(kind == current, kind_name(kind))
@@ -226,7 +232,7 @@ fn band_sliders(ui: &mut Ui, model: &mut Model) {
     let count = model.session.profile.bands.len();
     if count == 0 {
         ui.centered_and_justified(|ui| {
-            ui.label(RichText::new("밴드가 없습니다").color(theme::MUTED));
+            ui.label(RichText::new("조절점이 없습니다").color(theme::MUTED));
         });
         return;
     }
@@ -277,10 +283,10 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
         };
         painter.rect_filled(rect.shrink2(vec2(2.0, 0.0)), theme::RADIUS, fill);
     }
-    let value = if band.kind.has_gain() {
-        signed_db(gain)
-    } else {
-        kind_name(band.kind).into()
+    let value = match band.kind {
+        FilterKind::Notch => "제거".into(),
+        kind if !kind.has_gain() => "자름".into(),
+        _ => signed_db(gain),
     };
     let value_color = match (on, gain != 0.0 || !band.kind.has_gain()) {
         (false, _) => theme::FAINT,
@@ -302,7 +308,7 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
         if on { theme::MUTED } else { theme::FAINT },
     );
     let position = band.kind.has_gain().then(|| gain_position(gain));
-    paint_slider(ui, track, position, 0.5, on);
+    paint_slider(ui, track, position, 0.5, slider_color(on));
     focus_ring(ui, &response, rect.shrink(2.0));
 
     if response.secondary_clicked() {
@@ -346,9 +352,13 @@ fn slider_input(ui: &Ui, response: &Response, height: f32, gain: &mut f32) {
     *gain = gain.clamp(*ranges::GAIN.start(), *ranges::GAIN.end());
 }
 
+fn slider_color(on: bool) -> Color32 {
+    if on { theme::ACCENT } else { theme::FAINT }
+}
+
 /// Vertical slider. `t` is the position from the bottom, the bar starts at
 /// `origin`.
-fn paint_slider(ui: &Ui, rect: Rect, t: Option<f32>, origin: f32, on: bool) {
+fn paint_slider(ui: &Ui, rect: Rect, t: Option<f32>, origin: f32, color: Color32) {
     let painter = ui.painter();
     let x = rect.center().x;
     let round = CornerRadius::same(2);
@@ -358,7 +368,6 @@ fn paint_slider(ui: &Ui, rect: Rect, t: Option<f32>, origin: f32, on: bool) {
     };
     painter.rect_filled(bar(rect.top(), rect.bottom()), round, theme::TRACK);
     let Some(t) = t else { return };
-    let color = if on { theme::ACCENT } else { theme::FAINT };
     painter.rect_filled(bar(y(origin), y(t)), round, color);
     let handle = Rect::from_center_size(pos2(x, y(t)), vec2(20.0, 10.0));
     painter.rect_filled(handle, CornerRadius::same(5), color);
@@ -424,24 +433,45 @@ fn preamp(ui: &mut Ui, model: &mut Model, rect: Rect) {
     .response
     .on_hover_text("올린 만큼 전체 음량을 낮춰 소리가 깨지지 않게 합니다");
 
-    let manual = !profile.auto_preamp;
-    let sense = if manual {
-        Sense::click_and_drag()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(body, ui.id().with("preamp"), sense);
-    response.widget_info(|| WidgetInfo::slider(manual, effective as f64, "전체 음량"));
-    if manual {
-        let mut gain = effective;
-        slider_input(ui, &response, body.height(), &mut gain);
-        if gain != effective {
-            profile.preamp_db = gain;
+    if profile.auto_preamp {
+        let response = ui.interact(body, ui.id().with("preamp"), Sense::hover());
+        if effective == 0.0 {
+            return;
         }
+        for (i, line) in ["깨짐을 막으려고", "낮췄습니다"].into_iter().enumerate() {
+            ui.painter().text(
+                body.center() + vec2(0.0, (i as f32 - 0.5) * 16.0),
+                Align2::CENTER_CENTER,
+                line,
+                theme::regular(12.0),
+                theme::MUTED,
+            );
+        }
+        response.on_hover_text(
+            "키운 소리가 한계를 넘지 않게 전체를 낮췄습니다. 작게 들리면 Windows 볼륨을 올리세요.",
+        );
+        return;
     }
-    let t = gain_position(effective);
-    paint_slider(ui, body, Some(t), 0.5, enabled && manual);
+    let response = ui.interact(body, ui.id().with("preamp"), Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::slider(true, effective as f64, "전체 음량"));
+    let mut gain = effective;
+    slider_input(ui, &response, body.height(), &mut gain);
+    profile.preamp_db = gain;
+    let safe = Profile {
+        auto_preamp: true,
+        ..profile.clone()
+    };
+    let too_loud = gain > safe.effective_preamp_db() + 0.05;
+    let color = match (enabled, too_loud) {
+        (false, _) => theme::FAINT,
+        (true, true) => theme::WARNING,
+        (true, false) => theme::ACCENT,
+    };
+    paint_slider(ui, body, Some(gain_position(gain)), 0.5, color);
     focus_ring(ui, &response, body);
+    if too_loud {
+        response.on_hover_text("큰 소리가 깨질 수 있습니다. 낮추거나 자동으로 두세요.");
+    }
 }
 
 fn leveling(ui: &mut Ui, model: &mut Model, rect: Rect) {
@@ -474,7 +504,8 @@ fn leveling(ui: &mut Ui, model: &mut Model, rect: Rect) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
     *amount = percent.clamp(0.0, 100.0) / 100.0;
-    paint_slider(ui, body, Some(*amount), 0.0, enabled && *amount > 0.0);
+    let color = slider_color(enabled && *amount > 0.0);
+    paint_slider(ui, body, Some(*amount), 0.0, color);
     focus_ring(ui, &response, rect);
     response.on_hover_text("발소리처럼 작은 소리는 키우고 큰 소리는 그대로 둡니다");
 }

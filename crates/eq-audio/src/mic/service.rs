@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use eq_bridge::protocol::{Receiver, SLOTS, Section};
 use eq_bridge::shared::{Memory, now};
-use windows::Win32::Foundation::ERROR_TIMEOUT;
-use windows::core::Result;
+use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_NOT_FOUND, ERROR_TIMEOUT};
+use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
+use windows::core::{Error, Result};
 
 use super::{MicStatus, VoiceFilter};
 use crate::engine::{Meter, lock};
@@ -241,6 +242,21 @@ fn record(shared: &Shared, device: &str, mut sink: impl FnMut(&[f32]) -> bool) -
     }
 }
 
+/// What the user can do about a failed recording.
+fn explain(error: &Error) -> String {
+    let code = error.code();
+    if code == E_ACCESSDENIED {
+        "Windows가 마이크 사용을 막고 있습니다. 설정 > 개인 정보 및 보안 > 마이크에서 허용하세요."
+    } else if code == ERROR_TIMEOUT.to_hresult() {
+        "마이크에서 소리가 오지 않습니다. 음소거 버튼과 연결을 확인하세요."
+    } else if code == ERROR_NOT_FOUND.to_hresult() || code == AUDCLNT_E_DEVICE_INVALIDATED {
+        "마이크를 찾을 수 없습니다. 연결을 확인하세요."
+    } else {
+        return format!("마이크를 열지 못했습니다: {}", error.message());
+    }
+    .into()
+}
+
 /// A recording that runs in the background. Dropping it stops the recording.
 pub struct Recording {
     shared: Arc<Shared>,
@@ -252,8 +268,8 @@ impl Recording {
     /// The error that ended the recording, if there was one.
     pub fn finish(mut self) -> std::result::Result<(), String> {
         match self.thread.take().map(JoinHandle::join) {
-            Some(Ok(Err(e))) => Err(e.message()),
-            Some(Err(_)) => Err("녹음이 중단되었습니다".into()),
+            Some(Ok(Err(e))) => Err(explain(&e)),
+            Some(Err(_)) => Err("녹음이 중단되었습니다.".into()),
             _ => Ok(()),
         }
     }
@@ -277,7 +293,7 @@ impl Drop for Recording {
 /// Plays mono 48 kHz audio on the default output in the background.
 pub struct Player {
     quit: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Result<()>>>,
 }
 
 impl Player {
@@ -285,13 +301,23 @@ impl Player {
         let quit = Arc::new(AtomicBool::new(false));
         let thread = thread::Builder::new().name("eq-player".into()).spawn({
             let quit = quit.clone();
-            // Nothing depends on this, a missing device just stays silent.
-            move || drop(play(&audio, &quit))
+            move || play(&audio, &quit)
         })?;
         Ok(Self {
             quit,
             thread: Some(thread),
         })
+    }
+
+    pub fn finish(mut self) -> std::result::Result<(), String> {
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(Err(e))) if e.code() == ERROR_NOT_FOUND.to_hresult() => {
+                Err("소리를 재생할 장치가 없습니다.".into())
+            }
+            Some(Ok(Err(e))) => Err(format!("재생하지 못했습니다: {}", e.message())),
+            Some(Err(_)) => Err("재생이 중단되었습니다.".into()),
+            _ => Ok(()),
+        }
     }
 
     pub fn is_finished(&self) -> bool {
@@ -312,7 +338,7 @@ fn play(audio: &[f32], quit: &AtomicBool) -> Result<()> {
     let com = Com::init()?;
     let enumerator = Enumerator::new(&com)?;
     let Some(output) = enumerator.outputs()?.into_iter().find(|d| d.is_default) else {
-        return Ok(());
+        return Err(ERROR_NOT_FOUND.into());
     };
     let playback = Playback::open(&enumerator, &output.id, FILTER_RATE)?;
     let mut rest = audio;

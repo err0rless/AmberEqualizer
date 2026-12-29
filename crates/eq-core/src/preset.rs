@@ -133,7 +133,7 @@ pub fn factory_presets() -> Vec<Preset> {
         ),
         preset(
             "flat",
-            "플랫",
+            "원래 소리",
             music,
             "보정 없는 원음입니다",
             Profile::flat(),

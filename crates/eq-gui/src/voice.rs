@@ -30,12 +30,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VoiceStatus {
+    pub lock: LockState,
+    /// The engine could not start, the microphone passes unfiltered.
+    pub failed: bool,
+}
+
 /// The connection between the UI and the running filters.
 #[derive(Default)]
 pub struct Live {
     config: Mutex<VoiceConfig>,
     epoch: AtomicU64,
-    lock_state: Mutex<LockState>,
+    status: Mutex<VoiceStatus>,
 }
 
 // Only the Windows backend has a microphone to filter.
@@ -46,16 +53,18 @@ impl Live {
         self.epoch.fetch_add(1, Relaxed);
     }
 
-    pub fn lock_state(&self) -> LockState {
-        *lock(&self.lock_state)
+    pub fn status(&self) -> VoiceStatus {
+        *lock(&self.status)
     }
 
     /// Creates a filter for one microphone stream.
     pub fn filter(self: &Arc<Self>) -> Box<dyn VoiceFilter> {
         let epoch = self.epoch.load(Relaxed);
         let config = lock(&self.config).clone();
+        let processor = VoiceProcessor::new(&config).ok();
+        lock(&self.status).failed = processor.is_none();
         Box::new(Filter {
-            processor: VoiceProcessor::new(&config).ok(),
+            processor,
             live: self.clone(),
             epoch,
             ready: VecDeque::with_capacity(FRAME * 8),
@@ -87,7 +96,7 @@ impl VoiceFilter for Filter {
         }
         self.chunk.clear();
         processor.process(input, &mut self.chunk);
-        *lock(&self.live.lock_state) = processor.state().lock;
+        lock(&self.live.status).lock = processor.state().lock;
         self.ready.extend(&self.chunk);
         if self.ready.len() < input.len() {
             // The processor works in frames. One frame of reserve is enough for
@@ -227,7 +236,9 @@ impl Test {
     }
 
     fn advance(&mut self, backend: &mut dyn Backend, config: &VoiceConfig) -> Result<(), String> {
-        self.playing.take_if(|(_, job)| job.is_finished());
+        if let Some((_, job)) = self.playing.take_if(|(_, job)| job.is_finished()) {
+            job.finish()?;
+        }
         if let Some((job, audio)) = self.recording.take_if(|(job, _)| job.is_finished()) {
             job.finish()?;
             self.original = Some(Arc::new(std::mem::take(&mut *lock(&audio))));
@@ -238,7 +249,7 @@ impl Test {
         {
             let clip = thread
                 .join()
-                .map_err(|_| "녹음을 처리하지 못했습니다".to_string())??;
+                .map_err(|_| "녹음을 처리하지 못했습니다.".to_string())??;
             self.processed = Some((Arc::new(clip), config.clone()));
             self.play(backend, Heard::Processed, &config)
                 .map_err(|e| e.to_string())?;
@@ -330,7 +341,7 @@ impl Enrollment {
         Some(match (ended, result) {
             (_, Some(result)) => result,
             (Err(e), None) => Err(e),
-            (Ok(()), None) => Err("녹음이 중단되었습니다".into()),
+            (Ok(()), None) => Err("녹음이 중단되었습니다.".into()),
         })
     }
 }

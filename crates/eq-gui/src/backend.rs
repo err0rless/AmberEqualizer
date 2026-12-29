@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use eq_audio::{Device, MicStatus, Mode, Status};
 use eq_core::Profile;
-use eq_voice::{LockState, VoiceConfig};
+use eq_voice::VoiceConfig;
+
+use crate::voice::VoiceStatus;
 
 /// Receives mono 48 kHz audio on another thread until it returns false.
 pub type Sink = Box<dyn FnMut(&[f32]) -> bool + Send>;
@@ -35,7 +37,7 @@ pub trait Backend {
     fn open_sound_settings(&self) -> io::Result<()>;
 
     fn microphones(&self) -> Vec<Device>;
-    fn mic_status(&self) -> (MicStatus, LockState);
+    fn mic_status(&self) -> (MicStatus, VoiceStatus);
     /// Filters the microphone with these settings, `None` stops that.
     fn set_voice(&mut self, config: Option<&VoiceConfig>);
     /// Records the unprocessed microphone with the given endpoint id.
@@ -78,17 +80,13 @@ mod system {
     impl SystemBackend {
         pub fn new() -> io::Result<Self> {
             let apo = Apo::detect();
-            // Without the plugin only leveling and the microphone are missing.
-            let plugin = (apo.is_some() && !PLUGIN.is_empty())
-                .then(|| eq_audio::apo::install_plugin(&plugin_dir(), PLUGIN).ok())
-                .flatten();
             Ok(Self {
                 engine: Engine::start()?,
                 microphone: MicEngine::start("Global")?,
                 live: Arc::default(),
                 filtering: false,
                 apo,
-                plugin,
+                plugin: None,
             })
         }
     }
@@ -109,7 +107,7 @@ mod system {
         }
 
         fn finish(self: Box<Self>) -> Result<(), String> {
-            Ok(())
+            Player::finish(*self)
         }
     }
 
@@ -157,15 +155,26 @@ mod system {
             if profile.is_none() && microphone.is_none() {
                 return apo.release();
             }
+            let needs_plugin = microphone.is_some() || profile.is_some_and(|p| p.leveling > 0.0);
+            let mut result = Ok(());
+            if needs_plugin && self.plugin.is_none() {
+                let installed = if PLUGIN.is_empty() {
+                    Err(io::Error::other("플러그인 없이 빌드된 버전입니다"))
+                } else {
+                    eq_audio::apo::install_plugin(&plugin_dir(), PLUGIN)
+                };
+                match installed {
+                    Ok(path) => self.plugin = Some(path),
+                    // The bands work without it.
+                    Err(e) => result = Err(e),
+                }
+            }
             apo.apply(&Setup {
                 profile,
                 microphone,
                 plugin: self.plugin.as_deref(),
             })?;
-            if microphone.is_some() && self.plugin.is_none() {
-                return Err(io::Error::other("마이크 플러그인을 설치하지 못했습니다"));
-            }
-            Ok(())
+            result
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
@@ -187,8 +196,8 @@ mod system {
             self.engine.microphones()
         }
 
-        fn mic_status(&self) -> (MicStatus, LockState) {
-            (self.microphone.status(), self.live.lock_state())
+        fn mic_status(&self) -> (MicStatus, VoiceStatus) {
+            (self.microphone.status(), self.live.status())
         }
 
         fn set_voice(&mut self, config: Option<&VoiceConfig>) {
@@ -258,6 +267,8 @@ pub mod demo {
         pub voice: Option<VoiceConfig>,
         pub played: usize,
         pub autostart: bool,
+        /// Lets writing the Equalizer APO setup fail.
+        pub broken: bool,
         pub opened: Vec<&'static str>,
     }
 
@@ -360,6 +371,9 @@ pub mod demo {
             microphone: Option<&str>,
         ) -> io::Result<()> {
             let mut log = self.log.borrow_mut();
+            if log.broken {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             log.apo = Some(profile.cloned());
             log.microphone = microphone.map(Into::into);
             Ok(())
@@ -384,7 +398,7 @@ pub mod demo {
             self.microphones.clone()
         }
 
-        fn mic_status(&self) -> (MicStatus, LockState) {
+        fn mic_status(&self) -> (MicStatus, VoiceStatus) {
             let active = self.log.borrow().voice.is_some();
             let status = MicStatus {
                 connected: active,
@@ -392,7 +406,7 @@ pub mod demo {
                 input_peak: if active { 0.2 } else { 0.0 },
                 output_peak: if active { 0.15 } else { 0.0 },
             };
-            (status, LockState::Off)
+            (status, VoiceStatus::default())
         }
 
         fn set_voice(&mut self, config: Option<&VoiceConfig>) {

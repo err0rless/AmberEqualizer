@@ -41,20 +41,24 @@ impl SingleInstance {
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// Whether this program starts when the user signs in.
+fn autostart_command() -> io::Result<String> {
+    let program = std::env::current_exe()?;
+    Ok(format!("\"{}\" {}", program.display(), crate::MINIMIZED))
+}
+
+/// Whether this program starts when the user signs in. An entry for a copy
+/// somewhere else does not count.
 pub fn autostart() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER)
+    let entry = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(RUN_KEY)
-        .and_then(|key| key.get_value::<String, _>(crate::TITLE))
-        .is_ok()
+        .and_then(|key| key.get_value::<String, _>(crate::TITLE));
+    matches!((entry, autostart_command()), (Ok(entry), Ok(own)) if entry == own)
 }
 
 pub fn set_autostart(on: bool) -> io::Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
     if on {
-        let program = std::env::current_exe()?;
-        let command = format!("\"{}\" {}", program.display(), crate::MINIMIZED);
-        key.set_value(crate::TITLE, &command)
+        key.set_value(crate::TITLE, &autostart_command()?)
     } else {
         match key.delete_value(crate::TITLE) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),

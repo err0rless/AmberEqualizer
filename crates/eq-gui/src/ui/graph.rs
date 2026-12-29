@@ -133,7 +133,7 @@ impl Graph {
             painter.text(
                 scale.rect.center() - vec2(0.0, 24.0),
                 Align2::CENTER_CENTER,
-                "더블클릭하면 밴드가 추가됩니다",
+                "더블클릭하면 조절점이 추가됩니다",
                 theme::regular(14.0),
                 theme::MUTED,
             );
@@ -145,7 +145,7 @@ impl Graph {
                 band_menu(ui, model, index);
             }
             _ => {
-                if ui.button("모든 게인 0으로").clicked() {
+                if ui.button("모두 0으로").clicked() {
                     model.reset_gains();
                 }
             }
@@ -258,6 +258,21 @@ fn paint_grid(painter: &egui::Painter, scale: Scale) {
             theme::MUTED,
         );
     }
+    // Rough guide for people who do not think in frequencies.
+    for (low, high, name) in [
+        (20.0, 150.0, "저음·폭발음"),
+        (300.0, 2000.0, "목소리"),
+        (2000.0, 5000.0, "발소리"),
+        (7000.0, 20_000.0, "고음"),
+    ] {
+        painter.text(
+            pos2((scale.x(low) + scale.x(high)) / 2.0, rect.top() + 2.0),
+            Align2::CENTER_TOP,
+            name,
+            font.clone(),
+            theme::FAINT,
+        );
+    }
     for db in [-12.0, -6.0, 0.0, 6.0, 12.0f32] {
         let y = scale.y(db);
         let color = if db == 0.0 { theme::HOVER } else { theme::LINE };
@@ -364,7 +379,6 @@ fn paint_readout(ui: &Ui, scale: Scale, band: &Band) {
     if band.kind.has_gain() {
         text += &format!("   {} dB", signed_db(band.gain_db));
     }
-    text += &format!("   Q {:.2}", band.q);
     let painter = ui.painter();
     let galley = painter.layout_no_wrap(text, theme::semibold(12.0), theme::TEXT);
     let size = galley.size() + vec2(20.0, 12.0);
