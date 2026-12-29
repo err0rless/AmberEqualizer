@@ -25,7 +25,6 @@ mod models;
 mod nn;
 mod print;
 mod processor;
-#[cfg(test)]
 mod signals;
 mod speaker;
 mod stft;
@@ -35,6 +34,7 @@ pub use config::VoiceConfig;
 pub use enroll::{EnrollError, Enroller, SignalProblem};
 pub use print::VoicePrint;
 pub use processor::{LockState, VoiceProcessor, VoiceState, process_recording};
+pub use signals::demo_speech;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 

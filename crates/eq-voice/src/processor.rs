@@ -17,6 +17,8 @@ pub struct VoiceProcessor {
     config: VoiceConfig,
     /// Samples that do not fill a frame yet.
     input: Vec<f32>,
+    /// The newest frames, latest first.
+    past: [[f32; FRAME]; LATENCY / FRAME + 1],
     analyzer: Analyzer,
     /// The newest spectra of the input, latest first.
     recent: [Vec<Complex32>; Suppressor::LOOKAHEAD + 1],
@@ -31,6 +33,8 @@ pub struct VoiceProcessor {
     helper: Helper,
     mixed: Vec<Complex32>,
     synthesizer: Synthesizer,
+    /// Whether nothing was changed in the last frame.
+    untouched: bool,
     meter: Meter,
     state: VoiceState,
 }
@@ -68,6 +72,7 @@ impl VoiceProcessor {
         let mut processor = Self {
             config: VoiceConfig::default(),
             input: Vec::with_capacity(FRAME * 8),
+            past: [[0.0; FRAME]; LATENCY / FRAME + 1],
             analyzer: Analyzer::new(FRAME),
             recent: std::array::from_fn(|_| silence()),
             suppressor: Suppressor::new(),
@@ -79,6 +84,7 @@ impl VoiceProcessor {
             helper,
             mixed: silence(),
             synthesizer: Synthesizer::new(FRAME),
+            untouched: false,
             meter: Meter::default(),
             state: VoiceState::default(),
         };
@@ -191,6 +197,8 @@ impl VoiceProcessor {
 
     /// Processes the next frame and returns one from `LATENCY` samples ago.
     fn frame(&mut self, input: &[f32]) -> &[f32] {
+        self.past.rotate_right(1);
+        self.past[0].copy_from_slice(input);
         self.recent.rotate_right(1);
         self.recent[0].copy_from_slice(self.analyzer.run(input));
         let noisy = &self.recent[Suppressor::LOOKAHEAD];
@@ -205,8 +213,15 @@ impl VoiceProcessor {
             self.meter = Meter::default();
             self.state.speech = 0.0;
             self.state.reduction_db = 0.0;
-            return self.synthesizer.run(noisy);
+            let output = self.synthesizer.run(noisy);
+            // Without the overlap of the last change there is nothing to compute.
+            return if std::mem::replace(&mut self.untouched, true) {
+                &self.past[LATENCY / FRAME]
+            } else {
+                output
+            };
         }
+        self.untouched = false;
         self.suppressor.run(&self.recent[0], &mut self.clean);
         for ((y, x), clean) in self.mixed.iter_mut().zip(noisy).zip(&self.clean) {
             *y = clean + (x - clean) * self.dry;
@@ -329,9 +344,8 @@ mod tests {
         }
         assert_eq!(out.len(), input.len() / FRAME * FRAME);
         let d = p.latency();
-        for i in d..out.len() {
-            assert!((out[i] - input[i - d]).abs() < 1e-6);
-        }
+        assert!(out[..d].iter().all(|x| *x == 0.0));
+        assert_eq!(out[d..], input[..out.len() - d]);
     }
 
     #[test]
@@ -343,10 +357,7 @@ mod tests {
         for length in [0, 100, 9600, 9601] {
             let input = &voice(1.0, 48_000.0)[..length];
             let output = process_recording(&config, input).unwrap();
-            assert_eq!(output.len(), length);
-            for (x, y) in input.iter().zip(&output) {
-                assert!((x - y).abs() < 1e-6);
-            }
+            assert_eq!(output, input);
         }
     }
 

@@ -1,6 +1,13 @@
-//! Signals for the tests.
+//! Synthetic signals.
+
+/// Synthetic speech that an [`Enroller`](crate::Enroller) accepts, for tests and
+/// demonstrations without a microphone.
+pub fn demo_speech(seconds: f32) -> Vec<f32> {
+    speech(MAN, seconds, crate::SAMPLE_RATE as f32)
+}
 
 /// Something like a voice: a gliding tone with overtones, in syllables.
+#[cfg(test)]
 pub(crate) fn voice(seconds: f32, rate: f32) -> Vec<f32> {
     let mut phase = 0.0;
     (0..(seconds * rate) as usize)
@@ -14,6 +21,7 @@ pub(crate) fn voice(seconds: f32, rate: f32) -> Vec<f32> {
 }
 
 /// White noise at about -39 dB.
+#[cfg(test)]
 pub(crate) fn noise(n: usize) -> Vec<f32> {
     let mut seed = 1u32;
     let mut next = || {
@@ -34,12 +42,13 @@ pub(crate) const MAN: Speaker = Speaker {
     pitch: 80.0,
     size: 1.2,
 };
+#[cfg(test)]
 pub(crate) const CHILD: Speaker = Speaker {
     pitch: 350.0,
     size: 0.65,
 };
 
-/// Synthetic speech: the vocal cords open and close at a certain pitch, and the
+/// The vocal cords open and close at a certain pitch, and the
 /// sound goes through the resonances of a mouth that moves from vowel to vowel,
 /// with a hiss in between.
 pub(crate) fn speech(speaker: Speaker, seconds: f32, rate: f32) -> Vec<f32> {
