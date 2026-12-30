@@ -28,7 +28,8 @@ pub struct Setup<'a> {
     /// Guid of an output that should prove that its sound gets here, see
     /// [`MicEngine::last_check`](crate::MicEngine::last_check).
     pub check: Option<&'a str>,
-    /// The library built from `eq-bridge`. All but the bands need it.
+    /// The library built from `eq-bridge`. Without it only the bands work, and dynamic
+    /// ones are constant.
     pub plugin: Option<&'a Path>,
 }
 

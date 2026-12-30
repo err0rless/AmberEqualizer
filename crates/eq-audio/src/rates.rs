@@ -1,3 +1,5 @@
+//! Lets the voice filter work on devices with another sample rate.
+
 use eq_core::Resampler;
 
 use crate::VoiceFilter;

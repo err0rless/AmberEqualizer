@@ -38,9 +38,11 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | --- | --- | --- |
 | UI | eq-gui `App::show` | The only owner of the state. Runs once per frame |
 | `eq-tray` | [tray.rs](../crates/eq-gui/src/tray.rs) | The tray icon. Wakes the UI every 0.5 s while the window is hidden |
-| `eq-mic` | [mic/service.rs](../crates/eq-audio/src/mic/service.rs) | Processes the microphone |
+| `eq-mic` | [mic/service.rs](../crates/eq-audio/src/mic/service.rs) | Waits for the plugin and wakes the four workers, one for each possible stream of the microphone, which run the filters |
 | `eq-mixer` | [mixer.rs](../crates/eq-audio/src/mixer.rs) | Reads and changes the volumes of programs |
-| Audio engine | [engine.rs](../crates/eq-audio/src/engine.rs) | Watches or relays the output |
+| `eq-audio` | [engine.rs](../crates/eq-audio/src/engine.rs) | Captures the output for the spectrum, or relays it |
+| `eq-devices` | [engine.rs](../crates/eq-audio/src/engine.rs) | Looks for devices every second |
+| `eq-record`, `eq-program`, `eq-player` | [sync.rs](../crates/eq-audio/src/sync.rs) (`Task`) | Record the microphone or a program, and play sounds of the app. They only exist meanwhile |
 | Voice helper | [helper.rs](../crates/eq-voice/src/helper.rs) | Work that would block the audio thread, such as preparing an enrollment or comparing voices |
 
 The real-time path (`Processor::process`, `process` in the plugin, `VoiceProcessor::process`) never waits for another thread and never reads or writes files.

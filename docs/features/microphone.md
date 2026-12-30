@@ -20,7 +20,7 @@ Only the layers that are needed are implemented. Each kernel is written once, co
 
 ## Exchange with the plugin
 
-[stream.rs](../../crates/eq-bridge/src/stream.rs) sends a block and plays the earlier one that the app has processed.
+[stream.rs](../../crates/eq-bridge/src/stream.rs) sends a block and plays the earlier one that the app has processed. [lateness.rs](../../crates/eq-bridge/src/lateness.rs) decides how long it waits.
 
 - **It waits for one block (10 ms).** The whole delay of a 48 kHz microphone is 40 ms. If the blocks of a device are shorter, it waits for as many as make up 10 ms.
 - **If waiting twice as long would have closed two gaps within a minute,** it does so until the stream ends. This includes being a little late all the time. It doesn't count cases where waiting wouldn't help, such as an app that has stopped or a filter that is being rebuilt.

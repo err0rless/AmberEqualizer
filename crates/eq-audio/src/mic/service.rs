@@ -1,3 +1,5 @@
+//! The threads that filter the microphone.
+
 use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
