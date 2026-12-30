@@ -22,8 +22,13 @@ const LOGO_BARS: [(f32, f32); 3] = [(0.35, 0.85), (0.1, 0.9), (0.25, 0.65)];
 
 fn main() -> eframe::Result {
     #[cfg(windows)]
-    let Some(_instance) = platform::SingleInstance::acquire(TITLE) else {
-        return Ok(());
+    let _instance = if is_separate() {
+        None
+    } else {
+        match platform::SingleInstance::acquire(TITLE) {
+            None => return Ok(()),
+            instance => instance,
+        }
     };
     let result = run();
     #[cfg(windows)]
@@ -63,9 +68,17 @@ fn run() -> eframe::Result {
     )
 }
 
-/// `RUST_EQ_DATA` overrides the location, for example for test runs.
+/// Overrides where the settings are, for test runs.
+const DATA: &str = "RUST_EQ_DATA";
+
+/// A test run must not touch what the installed app is doing.
+#[cfg(windows)]
+fn is_separate() -> bool {
+    std::env::var_os(DATA).is_some()
+}
+
 fn data_dir() -> PathBuf {
-    std::env::var_os("RUST_EQ_DATA")
+    std::env::var_os(DATA)
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join(TITLE)))
         .unwrap_or_else(|| std::env::temp_dir().join(TITLE))

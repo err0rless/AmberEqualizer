@@ -82,7 +82,11 @@ mod system {
             let apo = Apo::detect();
             Ok(Self {
                 engine: Engine::start()?,
-                microphone: MicEngine::start("Global")?,
+                microphone: MicEngine::start(if crate::is_separate() {
+                    "Local"
+                } else {
+                    "Global"
+                })?,
                 live: Arc::default(),
                 filtering: false,
                 apo,
