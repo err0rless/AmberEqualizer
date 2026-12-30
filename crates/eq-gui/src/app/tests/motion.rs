@@ -83,6 +83,15 @@ fn everything_comes_to_rest() {
         assert_eq!(pause(&ui), Duration::ZERO, "{name} appears without moving");
         settle(&mut ui, name);
     }
+    let at = tab(&ui, "설정");
+    tap(&mut ui, at);
+    settle(&mut ui, "the settings");
+    let at = ui.center("번지는 소리 로고");
+    tap(&mut ui, at);
+    settle(&mut ui, "a logo");
+    let at = tab(&ui, "소리");
+    tap(&mut ui, at);
+    settle(&mut ui, "the way back");
     ui.harness.set_size(vec2(980.0, 640.0));
     ui.harness.step();
     settle(&mut ui, "another size");

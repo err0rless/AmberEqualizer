@@ -2,10 +2,11 @@
 
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Rect, Sense, TextureHandle, Ui, Vec2, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Align2, Color32, CornerRadius, Rect, Sense, Shape, TextureHandle, Ui, Vec2, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
 
+use super::motion::{self, Spring};
 use super::page::{
     caption, cell, column, findings, footnote, group, heading, separator, switch_row,
 };
@@ -94,6 +95,12 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
     let width = (ui.available_width() - GAP * (count - 1.0)) / count;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
+        let round = CornerRadius::from(theme::RADIUS);
+        let id = ui.id().with("chosen logo");
+        // Below the pictures, but only known after them.
+        let slot = ui.painter().add(Shape::Noop);
+        let start = ui.cursor().min.to_vec2();
+        let mut target = None;
         for (logo, picture) in logos {
             let is_chosen = logo == chosen;
             let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
@@ -102,12 +109,10 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
                 WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, &label)
             });
             let touch = Touch::of(ui, &response);
-            let shade = if is_chosen {
-                touch.fill()
-            } else {
-                theme::FILL.gamma_multiply(touch.hover.max(touch.press))
-            };
-            let round = CornerRadius::from(theme::RADIUS);
+            let on = motion::on(ui.ctx(), id.with(label), is_chosen, Spring::QUICK);
+            // It makes room for the highlight that is on its way.
+            let veil = 0.6 * touch.hover.max(touch.press) * (1.0 - on.min(1.0));
+            let shade = theme::FILL.gamma_multiply(veil);
             ui.painter().rect_filled(rect, round, shade);
             let center = pos2(rect.center().x, rect.top() + 14.0 + LOGO_SIZE / 2.0);
             let place = Rect::from_center_size(center, Vec2::splat(LOGO_SIZE));
@@ -116,7 +121,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             ui.painter()
                 .image(picture.id(), place, whole, Color32::WHITE);
-            let color = if is_chosen { theme::TEXT } else { theme::MUTED };
+            let color = theme::MUTED.lerp_to_gamma(theme::TEXT, on);
             let at = pos2(rect.center().x, rect.bottom() - 18.0);
             let font = theme::semibold(13.0);
             let name = text(
@@ -127,14 +132,24 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
                 font,
                 color,
             );
-            if is_chosen {
+            if on > 0.0 {
                 let at = name.left_center() - vec2(12.0, 0.0);
-                paint_sized_icon(ui.painter(), at, 12.0, Icon::Check, theme::ACCENT);
+                let color = theme::ACCENT.gamma_multiply(on.min(1.0));
+                paint_sized_icon(ui.painter(), at, 12.0, Icon::Check, color);
             }
             focus_ring(ui, &response, rect, theme::RADIUS);
             if response.clicked() {
                 *chosen = *logo;
             }
+            if logo == chosen {
+                target = Some(rect);
+            }
+        }
+        if let Some(target) = target {
+            // Relative to the row, which may move together with the page.
+            let pill = motion::slide(ui.ctx(), id, target.translate(-start)).translate(start);
+            let shape = Shape::rect_filled(pill, round, theme::FILL_HOVER);
+            ui.painter().set(slot, shape);
         }
     });
 }
