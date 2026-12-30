@@ -150,18 +150,29 @@ impl Lock {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn judge(&self) -> &Judge {
+        &self.judge
+    }
+
     /// Speech that the lock wants to have identified, now and then.
     pub(crate) fn question(&mut self) -> Option<Question> {
         self.judge.question()
     }
 
-    pub(crate) fn answer(&mut self, question: Question, voice: &Fingerprint) {
-        self.judge.answer(question, voice);
+    /// Returns memory that is left over, if there is any.
+    pub(crate) fn answer(&mut self, question: Question, voice: &Fingerprint) -> Option<Vec<f32>> {
+        self.judge.answer(question, voice)
     }
 
     /// Fresh speech of the user to learn from, now and then.
     pub(crate) fn lesson(&mut self) -> Option<Vec<f32>> {
         self.judge.lesson()
+    }
+
+    /// Takes the memory of a lesson that is over. Returns what is left over.
+    pub(crate) fn take_back(&mut self, lesson: Vec<f32>) -> Option<Vec<f32>> {
+        self.judge.take_back(lesson)
     }
 
     /// Takes new knowledge about the voice, with or without lessons in it, and

@@ -38,6 +38,8 @@ pub(crate) enum Outcome {
     Identified(Question, Box<Fingerprint>),
     /// What is known about the voice now, and whether that includes any lesson.
     Taught(Box<Voice>, bool),
+    /// The speech from `Learn`, whether it was of use or not.
+    LessonOver(Vec<f32>),
     Done,
 }
 
@@ -103,10 +105,14 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
                 }
                 Some(Outcome::Identified(question, Box::new(voice)))
             }
-            Job::Learn(speech) => user.as_mut().and_then(|user| {
-                let learned = user.learn(speech, &speaker);
-                learned.then(|| user.learned())
-            }),
+            Job::Learn(mut speech) => {
+                if let Some(user) = &mut user
+                    && user.learn(&mut speech, &speaker)
+                {
+                    let _ = outbox.send(user.learned());
+                }
+                Some(Outcome::LessonOver(speech))
+            }
             Job::Discard(waste) => {
                 drop(waste);
                 None
@@ -162,19 +168,20 @@ impl User {
 
     /// Adds a lesson, but only if it certainly comes from the user: with a wrong
     /// one the extractor would let somebody else pass. Tells whether it did.
-    fn learn(&mut self, mut speech: Vec<f32>, speaker: &SpeakerNet) -> bool {
+    /// Changes the speech.
+    fn learn(&mut self, speech: &mut [f32], speaker: &SpeakerNet) -> bool {
         const CERTAIN: f32 = 0.55;
         /// The extractor needs more time for every lesson.
         const MOST: usize = 2;
-        let fingerprint = speaker.run(&speech);
+        let fingerprint = speaker.run(speech);
         if fingerprint.similarity(&self.fingerprint) < CERTAIN {
             return false;
         }
         if self.lessons.len() == MOST {
             self.lessons.pop_front();
         }
-        HighPass::new().run(&mut speech);
-        let phrase = self.encoder.run(&speech);
+        HighPass::new().run(speech);
+        let phrase = self.encoder.run(speech);
         self.lessons.push_back(Lesson {
             phrase,
             fingerprint,
@@ -205,11 +212,11 @@ mod tests {
     #[test]
     fn only_speech_of_the_user_is_learned() {
         let speaker = SpeakerNet::new(&Weights::new(models::SPEAKER));
-        let own = speech(MAN, 3.0, 16_000.0);
+        let mut own = speech(MAN, 3.0, 16_000.0);
         let foreign = speech(CHILD, 3.0, 16_000.0);
         let mut user = User::new(&VoicePrint::new(&own), &speaker);
-        assert!(!user.learn(foreign.clone(), &speaker));
-        assert!(user.learn(own, &speaker));
+        assert!(!user.learn(&mut foreign.clone(), &speaker));
+        assert!(user.learn(&mut own, &speaker));
 
         let fingerprint = speaker.run(&foreign);
         assert!(!user.doubt(&fingerprint));

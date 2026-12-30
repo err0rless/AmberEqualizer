@@ -58,6 +58,8 @@ pub(crate) struct Judge {
     /// whether it already knows some.
     lesson: Vec<f32>,
     taught: bool,
+    /// Memory for the next lesson, missing while one is being learned.
+    spare_lesson: Option<Vec<f32>>,
 }
 
 /// Power of a frame in the voice band.
@@ -112,6 +114,7 @@ impl Phrase {
 impl Judge {
     pub(crate) fn new(user: Fingerprint) -> Self {
         let buffer = || Vec::with_capacity(WINDOW * FRAME);
+        let lesson = || Vec::with_capacity(LESSON + WINDOW * FRAME);
         Self {
             user,
             strictness: 0.5,
@@ -124,8 +127,9 @@ impl Judge {
             silence: PAUSE,
             phrase: Phrase::new(buffer()),
             spare: Some(buffer()),
-            lesson: Vec::with_capacity(LESSON + WINDOW * FRAME),
+            lesson: lesson(),
             taught: false,
+            spare_lesson: Some(lesson()),
         }
     }
 
@@ -194,7 +198,9 @@ impl Judge {
         })
     }
 
-    pub(crate) fn answer(&mut self, question: Question, voice: &Fingerprint) {
+    /// Returns memory that is left over: after a question of another judge there is
+    /// more than one spare.
+    pub(crate) fn answer(&mut self, question: Question, voice: &Fingerprint) -> Option<Vec<f32>> {
         let Question {
             speech,
             phrase,
@@ -210,9 +216,9 @@ impl Judge {
             self.lesson.extend_from_slice(&speech[speech.len() - new..]);
             self.phrase.learned = length;
         }
-        self.spare = Some(speech);
+        let unused = self.spare.replace(speech);
         if !current {
-            return;
+            return unused;
         }
         // Who shouts sounds different, but is also louder than usual.
         let louder = self.usual.map_or(0.0, |usual| level - usual);
@@ -223,6 +229,7 @@ impl Judge {
             self.usual = Some(self.usual.map_or(level, |x| x + 0.3 * (level - x)));
             self.phrase.next = self.phrase.next.max(length + RELAXED);
         }
+        unused
     }
 
     /// Decides whose voice it is. The numbers come from replaying the decisions
@@ -264,10 +271,25 @@ impl Judge {
         if self.lesson.len() < enough {
             return None;
         }
-        let end = &self.lesson[self.lesson.len().saturating_sub(LESSON)..];
-        let lesson = end.to_vec();
-        self.lesson.clear();
+        let mut lesson = std::mem::replace(&mut self.lesson, self.spare_lesson.take()?);
+        lesson.drain(..lesson.len().saturating_sub(LESSON));
         Some(lesson)
+    }
+
+    /// Takes the memory of a lesson that is over. Returns what is left over.
+    pub(crate) fn take_back(&mut self, mut lesson: Vec<f32>) -> Option<Vec<f32>> {
+        lesson.clear();
+        self.spare_lesson.replace(lesson)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_asking(&self) -> bool {
+        self.spare.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_teaching(&self) -> bool {
+        self.spare_lesson.is_none()
     }
 
     /// Whether the extractor knows any lesson now.
@@ -456,6 +478,7 @@ mod tests {
         let lesson = judge.lesson().unwrap();
         assert!((START..=LESSON).contains(&lesson.len()));
         assert_eq!(judge.lesson(), None);
+        assert_eq!(judge.take_back(lesson), None);
         judge.set_taught(true);
         // From now on only what it did not recognise.
         speak(&mut judge, 1000, 1.0, &voice(0));

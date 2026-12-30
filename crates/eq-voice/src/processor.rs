@@ -150,9 +150,11 @@ impl VoiceProcessor {
                 }
             }
             Outcome::Identified(question, voice) => {
-                if let Some(lock) = &mut self.lock {
-                    lock.answer(question, &voice);
-                }
+                let unused = match &mut self.lock {
+                    Some(lock) => lock.answer(question, &voice),
+                    None => Some(question.speech),
+                };
+                self.discard(unused);
             }
             Outcome::Taught(mut voice, lessons) => {
                 if let Some(lock) = &mut self.lock {
@@ -160,7 +162,21 @@ impl VoiceProcessor {
                 }
                 self.helper.give(Job::Discard(voice));
             }
+            Outcome::LessonOver(speech) => {
+                let unused = match &mut self.lock {
+                    Some(lock) => lock.take_back(speech),
+                    None => Some(speech),
+                };
+                self.discard(unused);
+            }
             Outcome::Done => {}
+        }
+    }
+
+    /// Has memory freed that belonged to a lock from before.
+    fn discard(&self, speech: Option<Vec<f32>>) {
+        if let Some(speech) = speech {
+            self.helper.give(Job::Discard(Box::new(speech)));
         }
     }
 
@@ -434,10 +450,8 @@ mod tests {
 
     /// Has been running for a second, and its lock knows `MAN`.
     fn with_new_lock() -> (VoiceProcessor, VoiceConfig) {
-        let mut enroller = Enroller::new();
-        enroller.push(&speech(MAN, 15.0, 48_000.0));
         let mut config = VoiceConfig {
-            print: Some(enroller.finish().unwrap()),
+            print: Some(VoicePrint::new(&speech(MAN, 5.0, 16_000.0))),
             ..VoiceConfig::default()
         };
         let mut p = VoiceProcessor::new(&config).unwrap();
@@ -458,6 +472,45 @@ mod tests {
         });
         assert!(p.lock.is_some());
         assert!(largest < SMALL, "{largest} bytes");
+    }
+
+    #[test]
+    fn learning_the_voice_needs_no_large_memory_on_the_audio_thread() {
+        let (mut p, _) = with_new_lock();
+        p.wait();
+        let input = speech(MAN, 10.0, 48_000.0);
+        let mut out = Vec::with_capacity(input.len());
+        let mut lessons = 0;
+        let largest = largest_piece(|| {
+            for block in input.chunks(480) {
+                p.process(block, &mut out);
+                lessons += p.lock.as_ref().unwrap().judge().is_teaching() as usize;
+                p.wait();
+            }
+        });
+        assert!(lessons > 1);
+        assert!(largest < SMALL, "{largest} bytes");
+    }
+
+    #[test]
+    fn answers_for_an_old_lock_leave_no_large_memory_on_the_audio_thread() {
+        let input = speech(MAN, 2.0, 48_000.0);
+        for next in [None, Some(VoicePrint::new(&voice(3.0, 16_000.0)))] {
+            let (mut p, mut config) = with_new_lock();
+            p.wait();
+            let mut out = Vec::with_capacity(input.len());
+            let asks = input.chunks(480).any(|block| {
+                p.process(block, &mut out);
+                p.lock.as_ref().unwrap().judge().is_asking()
+            });
+            assert!(asks);
+            config.lock = next.is_some();
+            config.print = next;
+            p.set_config(&config);
+            let largest = largest_piece(|| p.wait());
+            assert_eq!(p.lock.is_some(), config.lock);
+            assert!(largest < SMALL, "{largest} bytes");
+        }
     }
 
     #[test]
