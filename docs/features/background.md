@@ -1,4 +1,4 @@
-# 트레이, 확인음, 시작과 종료
+# 트레이, 시작과 종료
 
 ## 트레이
 
@@ -16,7 +16,3 @@
 
 - '자동으로 시작'은 `--minimized` 인자로 실행합니다. eframe이 첫 프레임 뒤에 창을 보여 주므로 두 프레임이 지난 뒤 숨깁니다(`hide_in`).
 - 앱은 하나만 실행됩니다([platform.rs](../../crates/eq-gui/src/platform.rs)의 `SingleInstance`). `RUST_EQ_DATA`가 있으면 예외입니다.
-
-## 확인음
-
-[cue.rs](../../crates/eq-gui/src/cue.rs)가 짧은 음을 만듭니다. 올라가면 켜짐, 내려가면 꺼짐이고, 이퀄라이저와 마이크는 음의 개수로 구분합니다. `confirm_changes`가 이전 설정(`Audible`)과 비교하므로, 어디서 바꾸든 따로 호출할 필요가 없습니다.

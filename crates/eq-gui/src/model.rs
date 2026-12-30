@@ -7,7 +7,6 @@ use eq_core::storage::{LoadError, read_json, set_aside, write_json};
 use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile};
 use serde::{Deserialize, Serialize};
 
-use crate::cue::CueMode;
 use crate::games::{Games, Switch};
 use crate::mixer::Mixer;
 use crate::outputs::Outputs;
@@ -56,7 +55,6 @@ pub struct Session {
     pub close_to_tray: bool,
     /// The user has been told where the app is then.
     pub tray_explained: bool,
-    pub cue: CueMode,
 }
 
 impl Default for Session {
@@ -73,7 +71,6 @@ impl Default for Session {
             outputs: Outputs::default(),
             close_to_tray: true,
             tray_explained: false,
-            cue: CueMode::default(),
         }
     }
 }

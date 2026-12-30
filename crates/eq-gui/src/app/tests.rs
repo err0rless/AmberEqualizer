@@ -999,24 +999,6 @@ fn games_can_be_added_and_removed() {
     assert_eq!(session.games.list.len(), 2);
 }
 
-#[test]
-fn changes_are_confirmed_with_a_sound() {
-    let mut ui = Ui::new("cue");
-    let played = |ui: &Ui| ui.log.borrow().played;
-    ui.click("록");
-    assert_eq!(played(&ui), 1);
-    ui.click("이퀄라이저");
-    assert_eq!(played(&ui), 2);
-    // Moving a band can be heard anyway.
-    let at = ui.center("250 Hz 주변만");
-    ui.drag(at, vec2(0.0, -20.0));
-    assert_eq!(played(&ui), 2);
-    ui.click("설정");
-    ui.click("끄기");
-    command(&mut ui, TrayCommand::Equalizer);
-    assert_eq!(played(&ui), 2);
-}
-
 fn titles(ui: &mut Ui) -> Vec<(Verdict, String)> {
     let Check::Done(findings) = &ui.app().check else {
         panic!("the check has not finished");

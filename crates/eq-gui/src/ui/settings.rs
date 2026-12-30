@@ -3,8 +3,7 @@
 use eframe::egui::{RichText, Ui};
 
 use super::page::{card, column, findings, heading, switch_card};
-use super::widgets::{Emphasis, button, tabs};
-use crate::cue::CueMode;
+use super::widgets::{Emphasis, button};
 use crate::finding::{Finding, Remedy};
 use crate::model::Session;
 use crate::theme;
@@ -47,19 +46,6 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
             "창을 닫아도 계속 실행",
             "마이크 소음 제거와 게임별 전환이 이어집니다. 완전히 끄려면 작업 표시줄 오른쪽의 아이콘을 우클릭하고 종료를 누르세요.",
         );
-        card(ui, |ui| {
-            let text =
-                "이퀄라이저나 소음 제거를 켜고 끌 때, 프리셋이 바뀔 때 짧은 소리로 알려줍니다.";
-            heading(ui, "변경 확인음", text, |ui| {
-                // The layout runs from right to left.
-                let modes = [
-                    (CueMode::Always, "항상"),
-                    (CueMode::Background, "다른 창을 볼 때만"),
-                    (CueMode::Off, "끄기"),
-                ];
-                tabs(ui, &mut session.cue, &modes);
-            });
-        });
         let credits = RichText::new("오픈 소스 정보")
             .color(theme::MUTED)
             .size(12.0);

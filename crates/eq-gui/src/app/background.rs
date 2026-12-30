@@ -1,56 +1,14 @@
-//! What the app does without its window: the icon in the notification area, games
-//! and sounds that confirm a change.
+//! What the app does without its window: the icon in the notification area and
+//! games.
 
 use eq_core::Preset;
 
 use super::*;
 use crate::backend::{TrayCommand, TrayMenu};
-use crate::cue::{Cue, CueMode};
-use crate::model::{GameSwitch, Session};
+use crate::model::GameSwitch;
 
 /// Time between two looks at the running programs.
 const GAMES_INTERVAL: f64 = 2.0;
-
-/// The settings that are confirmed with a sound.
-pub(super) struct Audible {
-    equalizer: bool,
-    microphone: bool,
-    preset: Option<String>,
-    profile: Profile,
-}
-
-impl Audible {
-    pub(super) fn of(model: &Model) -> Self {
-        let session = &model.session;
-        Self {
-            equalizer: session.enabled,
-            microphone: session.microphone.enabled,
-            preset: session.preset_id.clone(),
-            profile: session.profile.clone(),
-        }
-    }
-
-    /// The same as with `of`, without a copy.
-    fn is_of(&self, session: &Session) -> bool {
-        self.equalizer == session.enabled
-            && self.microphone == session.microphone.enabled
-            && self.preset == session.preset_id
-            && self.profile == session.profile
-    }
-
-    /// The most important difference to an earlier state.
-    fn cue_after(&self, before: &Self) -> Option<Cue> {
-        if self.equalizer != before.equalizer {
-            Some(Cue::Equalizer(self.equalizer))
-        } else if self.microphone != before.microphone {
-            Some(Cue::Microphone(self.microphone))
-        } else if self.preset != before.preset && self.profile != before.profile {
-            Some(Cue::Preset)
-        } else {
-            None
-        }
-    }
-}
 
 impl App {
     pub(super) fn poll_tray(&mut self, ctx: &Context) {
@@ -161,28 +119,6 @@ impl App {
             };
             let undo = ToastUndo::Edit(self.model.revision());
             self.notify(ctx, text, Some(undo));
-        }
-    }
-
-    /// Plays a sound when a setting has changed.
-    pub(super) fn confirm_changes(&mut self, ctx: &Context, hidden: bool) {
-        self.cue.take_if(|job| job.is_finished());
-        let session = &self.model.session;
-        if self.audible.is_of(session) {
-            return;
-        }
-        let before = std::mem::replace(&mut self.audible, Audible::of(&self.model));
-        let wanted = match session.cue {
-            CueMode::Off => false,
-            CueMode::Background => hidden || !ctx.input(|i| i.focused),
-            CueMode::Always => true,
-        };
-        if wanted
-            && let Some(cue) = self.audible.cue_after(&before)
-            // Without a device there is nothing to hear anyway.
-            && let Ok(job) = self.backend.play(cue.sound().into())
-        {
-            self.cue = Some(job);
         }
     }
 }

@@ -1,12 +1,12 @@
 //! Records a game while the player does what sounds tell them to.
 
+use std::f32::consts::TAU;
 use std::io;
 use std::sync::{Arc, Mutex};
 
 use eq_core::measurement::{Flaw, Measurement, RATE, Recordings};
 
 use crate::backend::{Backend, Job};
-use crate::cue;
 use crate::lock;
 
 /// Time to get back to the game.
@@ -69,10 +69,38 @@ fn guide() -> Vec<f32> {
         track.extend(sound);
     };
     for ((_, at), count) in stages.into_iter().zip(1..) {
-        add(at, cue::count(count));
+        add(at, notes(count));
     }
-    add(end, cue::end());
+    add(end, falling_notes());
     track
+}
+
+/// That many notes, loud enough for a game.
+fn notes(count: usize) -> Vec<f32> {
+    tones(&vec![1046.5; count], 0.25, 0.22)
+}
+
+/// Falling notes.
+fn falling_notes() -> Vec<f32> {
+    tones(&[1046.5, 784.0, 523.3], 0.25, 0.15)
+}
+
+/// Notes that start `spacing` seconds apart.
+fn tones(notes: &[f32], level: f32, spacing: f32) -> Vec<f32> {
+    const LENGTH: f32 = 0.25;
+    let rate = RATE as f32;
+    let spacing = (spacing * rate) as usize;
+    let length = (LENGTH * rate) as usize;
+    let mut sound = vec![0.0; (notes.len() - 1) * spacing + length];
+    for (i, freq) in notes.iter().enumerate() {
+        for (n, sample) in sound[i * spacing..][..length].iter_mut().enumerate() {
+            let t = n as f32 / rate;
+            let envelope = (t / 0.004).min(1.0) * (-t / 0.05).exp() * (1.0 - t / LENGTH);
+            let wave = (TAU * freq * t).sin() + 0.2 * (TAU * 2.0 * freq * t).sin();
+            *sample += level * envelope * wave;
+        }
+    }
+    sound
 }
 
 #[derive(Default)]

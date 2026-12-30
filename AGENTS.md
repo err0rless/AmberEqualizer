@@ -18,7 +18,7 @@ Windows용 게임·음악 이퀄라이저입니다. Rust와 egui로 만들고, W
 | [docs/features/games.md](docs/features/games.md) | 게임별 자동 전환, 게임 소리 측정 |
 | [docs/features/volume.md](docs/features/volume.md) | 프로그램별 음량, 통화할 때 줄이기 |
 | [docs/features/microphone.md](docs/features/microphone.md) | 소음 제거, 내 목소리만, 음색과 음량, 신경망 추론 |
-| [docs/features/background.md](docs/features/background.md) | 트레이, 확인음, 자동 시작, 종료 |
+| [docs/features/background.md](docs/features/background.md) | 트레이, 자동 시작, 종료 |
 
 사용자를 위한 소개는 [README.md](README.md)에 있습니다.
 

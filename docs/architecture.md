@@ -57,7 +57,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 1. 트레이 명령, 장치와 상태, 창 닫기 처리
 2. 듣는 장치에 맞는 소리, 게임 감지, 프로그램별 음량, 녹음·점검·측정 갱신
 3. 창이 보이면 `draw`
-4. `leave_page`, `settle`(실행 취소 단계 확정과 저장), 확인음
+4. `leave_page`, `settle`(실행 취소 단계 확정과 저장)
 5. `sync_audio`: 세션이 요구하는 상태 `wanted()`를 마지막으로 적용한 `Applied`와 비교해, 다를 때만 적용
 
 UI 코드는 `session`의 값만 바꾸면 됩니다. 오디오를 직접 호출하지 말고 `sync_audio`가 반영하게 합니다.

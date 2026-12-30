@@ -11,7 +11,6 @@ mod volume;
 use std::io;
 use std::path::Path;
 
-use background::Audible;
 use check::Check;
 use eframe::egui::{
     self, CentralPanel, Context, CornerRadius, Event, Frame, Key, KeyboardShortcut, Margin,
@@ -22,7 +21,7 @@ use eq_core::{Analyzer, Follower, Profile};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
 
-use crate::backend::{Backend, Job, OpenProgram};
+use crate::backend::{Backend, OpenProgram};
 use crate::finding::Remedy;
 use crate::measuring::Measuring;
 use crate::model::{Model, OutputMethod};
@@ -152,9 +151,6 @@ pub struct App {
     measuring: Option<Measuring>,
     mixing: volume::Mixing,
     check: Check,
-    audible: Audible,
-    /// The sound that is confirming a change.
-    cue: Option<Box<dyn Job>>,
 }
 
 impl App {
@@ -200,8 +196,6 @@ impl App {
             measuring: None,
             mixing: volume::Mixing::default(),
             check: Check::default(),
-            audible: Audible::of(&model),
-            cue: None,
             model,
             backend,
         }
@@ -559,7 +553,6 @@ impl App {
         }
         self.leave_page();
         self.settle(ctx);
-        self.confirm_changes(ctx, hidden);
         self.sync_audio(ctx);
         self.update_tray();
     }
