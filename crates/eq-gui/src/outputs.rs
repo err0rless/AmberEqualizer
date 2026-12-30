@@ -70,13 +70,19 @@ impl Outputs {
     /// name is gone, unless both have been seen together.
     pub fn recognise(&mut self, present: &[Device]) {
         for i in 0..self.list.len() {
+            let output = &mut self.list[i];
+            let itself = present.iter().find(|d| d.guid() == output.guid);
+            if let Some(device) = itself {
+                // The user can rename it in Windows.
+                output.name.clone_from(&device.name);
+            }
+            let is_present = itself.is_some();
             let output = &self.list[i];
             let same = present.iter().filter(|d| d.name == output.name);
             let mut new = same.filter(|d| {
                 let is_known = output.twins.iter().any(|t| t == d.guid());
                 !is_known && self.find(d).is_none()
             });
-            let is_present = present.iter().any(|d| d.guid() == output.guid);
             if is_present {
                 let twins: Vec<String> = new.map(|d| d.guid().into()).collect();
                 self.list[i].twins.extend(twins);
@@ -235,6 +241,17 @@ mod tests {
         outputs.recognise(&[device("{c}", "speakers"), new.clone()]);
         assert!(outputs.is_own(&new) && !outputs.is_other(&new));
         assert!(!outputs.is_own(&old));
+    }
+
+    #[test]
+    fn a_renamed_device_is_known_by_its_new_name() {
+        let mut outputs = Outputs::default();
+        outputs.set_own(&device("{a}", "phones"), true, &sound(1.0));
+        outputs.recognise(&[device("{a}", "desk")]);
+        let other = device("{b}", "speakers");
+        assert_eq!(outputs.others(&other).collect::<Vec<_>>(), ["desk"]);
+        outputs.recognise(&[device("{c}", "desk")]);
+        assert!(outputs.is_own(&device("{c}", "desk")));
     }
 
     #[test]
