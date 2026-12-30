@@ -4,9 +4,17 @@ Webamp: the curves of the presets of Winamp
 https://github.com/captbaritone/webamp
 Copyright (c) [2015] [Jordan Eldredge]
 
-EasyEffects-Presets: the values of Perfect EQ by Ziyad Nazem
+EasyEffects-Presets: the values of Perfect EQ and Boosted by Ziyad Nazem
 https://github.com/JackHack96/EasyEffects-Presets
 Copyright (c) 2018 Matteo Iervasi
+
+Fone FPS: the curves of Footsteps, Competitive, Anti-explosion and Voice
+https://github.com/unkdevv/fone-fps
+Copyright (c) 2026 unkdevv
+
+Sound Deck: the values of Battle Royale
+https://github.com/Pnipper/sound-deck
+Copyright (c) 2026 Pnipper
 
 The MIT License (MIT)
 

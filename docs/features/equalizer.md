@@ -34,11 +34,12 @@
 
 | 출처 | 프리셋 | 옮긴 방법 |
 | --- | --- | --- |
-| SteelSeries Sonar(2026-12-30, [Arctis-Sound-Manager](https://github.com/loteran/Arctis-Sound-Manager)에 실린 사본) | 발소리 강조(FPS Footsteps), 오버워치(Overwatch 2), 배틀그라운드(PUBG), 레이싱(Assetto Corsa), 음성 채팅(Clarity), 베이스 부스트(Deep Bass), 보컬(Clear Vocals), 케이팝, 힙합, 재즈 | 필터 값 그대로. 게인이 0인 필터와 전체를 1.5dB 낮추기만 하는 필터는 뺌 |
-| Winamp([Webamp](https://github.com/captbaritone/webamp)의 `builtin.json`, MIT) | 팝, 록, 일렉트로닉(Techno), 댄스, 클래식, 라이브 | 원본은 필터가 아니라 ±12dB 곡선의 점 10개. 조절점 8개로 근사했고 차이는 대부분 1dB 이내, 댄스의 최고음만 약 2dB |
-| Ziyad Nazem의 Perfect EQ([EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets), MIT) | 퍼펙트 EQ | 값 그대로 |
+| Winamp([Webamp](https://github.com/captbaritone/webamp)의 `builtin.json`, MIT) | 풀 베이스, 팝, 록, 일렉트로닉(Techno), 댄스, 클럽, 파티, 레게, 클래식, 라이브 | 원본은 필터가 아니라 ±12dB 곡선의 점 10개. 조절점 8개로 근사했고 차이는 대부분 1dB 이내, 댄스와 파티의 최고음만 약 2dB |
+| Ziyad Nazem의 Perfect EQ와 Boosted([EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets), MIT) | 퍼펙트 EQ, 베이스 부스트(Boosted) | 값 그대로 |
+| [Fone FPS](https://github.com/unkdevv/fone-fps)의 `src/apo.rs`(2026-12-31, MIT) | 발소리 강조(Footsteps), 경쟁전(Competitive), 폭발음 줄이기(Anti-explosion), 음성 채팅(Voice) | 원본은 `GraphicEQ` 곡선의 점 10개. 조절점 10개로 근사했고 차이는 0.5dB 이내 |
+| [Sound Deck](https://github.com/Pnipper/sound-deck)의 `sounddeck.py`(2026-12-31, MIT) | 배틀로얄(Battle Royale) | 필터 값 그대로 |
 
-**Sonar의 값은 SteelSeries의 것이고 공개 라이선스가 없습니다.** 앱을 배포하기 전에 허락을 받거나 빼야 합니다.
+**공개 라이선스가 있는 값만 넣습니다.** 한때 SteelSeries Sonar의 값을 썼지만 배포를 허락하는 라이선스가 없어 뺐습니다. 커뮤니티에 공유된 값도 라이선스가 없으면 마찬가지입니다. 게임용 두 출처는 라이선스가 분명해서 골랐을 뿐, 널리 쓰인다고 확인된 것은 아닙니다. 오버워치나 배틀그라운드 전용으로 공개된 값은 찾지 못했습니다.
 
 ## 가져오기와 내보내기
 

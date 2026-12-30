@@ -896,7 +896,7 @@ fn a_running_game_changes_the_preset() {
     ui.log.borrow_mut().running = vec!["Discord.exe".into(), "Overwatch.exe".into()];
     ui.harness.run_steps(200);
     let preset = |ui: &mut Ui| ui.app().model.session.preset_id.clone().unwrap();
-    assert_eq!(preset(&mut ui), "factory.overwatch");
+    assert_eq!(preset(&mut ui), "factory.fps");
     ui.log.borrow_mut().hidden = false;
     ui.app().page = Page::Games;
     ui.run();
@@ -924,10 +924,10 @@ fn a_game_does_not_undo_what_the_user_does_meanwhile() {
     // Another preset stays.
     ui.click("록");
     run_programs(&mut ui, &["Overwatch.exe"]);
-    ui.app().model.select_preset("factory.vocal");
+    ui.app().model.select_preset("factory.pop");
     ui.app().model.session.profile.preamp_db = -7.0;
     run_programs(&mut ui, &[]);
-    assert_eq!(selected(&mut ui), "factory.vocal");
+    assert_eq!(selected(&mut ui), "factory.pop");
     assert_eq!(ui.app().model.session.profile.preamp_db, -7.0);
 
     // A preset that was saved anew during the game comes back like that.
@@ -938,7 +938,7 @@ fn a_game_does_not_undo_what_the_user_does_meanwhile() {
     model.select_preset(&own);
     model.session.profile.preamp_db = -9.0;
     model.save().unwrap();
-    model.select_preset("factory.overwatch");
+    model.select_preset("factory.fps");
     run_programs(&mut ui, &[]);
     assert_eq!(selected(&mut ui), own);
     assert_eq!(ui.app().model.session.profile.preamp_db, -9.0);
@@ -951,7 +951,7 @@ fn a_new_preset_gets_the_sound_that_the_user_wanted_to_save() {
     ui.app().model.session.profile.preamp_db = -5.0;
     ui.app().ask_for_name();
     run_programs(&mut ui, &["Overwatch.exe"]);
-    assert_eq!(selected(&mut ui), "factory.overwatch");
+    assert_eq!(selected(&mut ui), "factory.fps");
     ui.click("저장");
     let model = &ui.app().model;
     assert!(model.preset().unwrap().is_user());

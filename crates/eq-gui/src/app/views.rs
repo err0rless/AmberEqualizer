@@ -9,7 +9,7 @@ use eframe::egui::{
 use eq_core::tr;
 
 use super::*;
-use crate::games::Game;
+use crate::games::{FOOTSTEPS, Game};
 use crate::ui::chrome::{self, End, GAP};
 use crate::ui::glass::{self, Look};
 use crate::ui::motion::{self, Picture, Spring};
@@ -431,7 +431,7 @@ impl App {
             );
             self.notify(ctx, text, None);
         } else {
-            let game = Game::new(name, program, "factory.fps".into());
+            let game = Game::new(name, program, FOOTSTEPS.into());
             games.list.insert(0, game);
         }
     }

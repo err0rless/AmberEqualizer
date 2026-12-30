@@ -162,6 +162,7 @@ impl Model {
             library.reserve(id);
         }
         session.outputs.sanitize();
+        session.games.replace_retired();
         session.profile = session.profile.sanitized();
         session.microphone.voice = session.microphone.voice.sanitized();
         let mut this = Self {
@@ -731,7 +732,7 @@ mod tests {
         let running = ["Overwatch.exe".to_string()];
         assert!(m.follow_games(&running, 1.0).is_some());
         assert!(!m.follow_output(&speakers, &all));
-        assert_eq!(m.session.preset_id.as_deref(), Some("factory.overwatch"));
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.fps"));
         assert!(!m.can_undo());
         // The headphones are back to normal.
         let sounds = m.session.outputs.sounds(&m.session.profile);
@@ -776,7 +777,7 @@ mod tests {
         let (phones, speakers) = (output("phones"), output("speakers"));
         let all = [phones.clone(), speakers.clone()];
         m.set_own_sound(&speakers, &all, true);
-        m.select_preset("factory.overwatch");
+        m.select_preset("factory.fps");
         m.follow_output(&phones, &all);
         m.follow_games(&["Overwatch.exe".into()], 1.0);
         m.select_preset("factory.rock");

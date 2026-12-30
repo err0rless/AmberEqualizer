@@ -517,7 +517,7 @@ fn the_source_of_a_preset_is_never_cut_off() {
     let presets: Vec<_> = presets
         .map(|p| (p.id.clone(), p.description.clone()))
         .collect();
-    assert!(presets.iter().any(|(_, text)| text.contains("SteelSeries")));
+    assert!(presets.iter().any(|(_, text)| text.contains("Fone FPS")));
     for (id, description) in presets {
         ui.app().model.select_preset(&id);
         // Takes room as well.

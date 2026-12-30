@@ -67,6 +67,21 @@ fn factory_presets() -> Vec<Preset> {
             (HighShelf, 9000.0, high, 0.71),
         ])
     };
+    // The curves of Fone FPS at ten frequencies, an octave apart.
+    let fone = |[low, a, b, c, d, e, f, g, h, high]: [f32; 10]| {
+        bands(&[
+            (LowShelf, 45.0, low, 0.71),
+            (Peak, 62.0, a, 1.0),
+            (Peak, 125.0, b, 1.0),
+            (Peak, 250.0, c, 1.0),
+            (Peak, 500.0, d, 1.0),
+            (Peak, 1000.0, e, 1.0),
+            (Peak, 2000.0, f, 1.0),
+            (Peak, 4000.0, g, 1.0),
+            (Peak, 8000.0, h, 1.0),
+            (HighShelf, 12_000.0, high, 0.71),
+        ])
+    };
     let game = Category::Game;
     let music = Category::Music;
 
@@ -76,50 +91,58 @@ fn factory_presets() -> Vec<Preset> {
             tr("발소리 강조", "Footsteps"),
             game,
             tr(
-                "발소리의 울림과 고음을 올립니다 · SteelSeries Sonar",
-                "Lifts the body and treble of footsteps · SteelSeries Sonar",
+                "저음을 줄이고 발소리와 재장전 소리를 올립니다 · Fone FPS",
+                "Less bass, clearer footsteps and reloads · Fone FPS",
             ),
-            bands(&[]),
+            fone([-4.5, -2.5, -2.0, -0.5, 0.0, 0.0, 2.5, 4.5, 2.0, 0.0]),
         ),
         preset(
-            "overwatch",
-            tr("오버워치", "Overwatch"),
+            "competitive",
+            tr("경쟁전", "Competitive"),
             game,
             tr(
-                "깊은 저음을 줄이고 고음을 올립니다 · SteelSeries Sonar",
-                "Less deep bass, more treble · SteelSeries Sonar",
+                "발소리를 올리되 오래 들어도 덜 피곤합니다 · Fone FPS",
+                "Clear footsteps, easier on the ears · Fone FPS",
             ),
-            bands(&[]),
+            fone([-3.0, -1.5, -0.5, 0.0, 0.0, 0.5, 2.0, 3.0, 1.0, 1.0]),
         ),
         preset(
-            "battlegrounds",
-            tr("배틀그라운드", "PUBG"),
+            "battle_royale",
+            tr("배틀로얄", "Battle royale"),
             game,
             tr(
-                "저음을 잘라내고 중음과 고음을 올립니다 · SteelSeries Sonar",
-                "Cuts the bass, lifts mids and treble · SteelSeries Sonar",
+                "폭발음과 총소리를 줄이고 발소리를 올립니다 · Sound Deck",
+                "Softer blasts and gunshots, clearer footsteps · Sound Deck",
             ),
-            bands(&[]),
+            bands(&[
+                (HighPass, 35.0, 0.0, 0.71),
+                (LowShelf, 110.0, -5.0, 0.7),
+                (Peak, 320.0, 3.0, 1.2),
+                (Peak, 1800.0, 2.0, 1.0),
+                (Peak, 3400.0, 4.0, 1.1),
+                (Peak, 6500.0, -2.0, 1.6),
+                (HighShelf, 10_000.0, 2.0, 0.7),
+            ]),
         ),
         preset(
-            "racing",
-            tr("레이싱", "Racing"),
+            "explosions",
+            tr("폭발음 줄이기", "Softer explosions"),
             game,
             tr(
-                "엔진음과 노면 소리를 키웁니다 · SteelSeries Sonar",
-                "Brings out engine and road noise · SteelSeries Sonar",
+                "폭발과 총소리의 저음을 크게 줄입니다 · Fone FPS",
+                "Cuts the low end of blasts and gunshots · Fone FPS",
             ),
-            bands(&[]),
+            fone([-8.5, -4.5, -2.5, 0.0, 0.0, 0.0, 0.5, 1.5, 0.5, 0.0]),
         ),
         preset(
             "voice_chat",
             tr("음성 채팅", "Voice chat"),
             game,
             tr(
-                "저음을 줄여 목소리를 또렷하게 합니다 · SteelSeries Sonar",
-                "Less bass for clearer voices · SteelSeries Sonar",
+                "저음을 줄여 팀원의 목소리를 또렷하게 합니다 · Fone FPS",
+                "Less bass, clearer teammates · Fone FPS",
             ),
-            bands(&[]),
+            fone([-4.0, -2.0, -0.5, 0.0, 0.5, 2.0, 2.0, 0.5, 0.0, -1.0]),
         ),
         preset(
             "flat",
@@ -157,20 +180,31 @@ fn factory_presets() -> Vec<Preset> {
             tr("베이스 부스트", "Bass boost"),
             music,
             tr(
-                "저음을 크게 올립니다 · SteelSeries Sonar",
-                "A lot more bass · SteelSeries Sonar",
+                "저음을 크게, 고음을 조금 올립니다 · Ziyad Nazem의 Boosted",
+                "A lot more bass, some more treble · Boosted by Ziyad Nazem",
             ),
-            bands(&[]),
+            bands(&[
+                (Peak, 32.0, 5.0, 1.5),
+                (Peak, 64.0, 5.0, 1.5),
+                (Peak, 125.0, 0.0, 1.5),
+                (Peak, 250.0, 0.0, 1.5),
+                (Peak, 500.0, 1.0, 1.5),
+                (Peak, 1000.0, 1.0, 1.5),
+                (Peak, 2000.0, 2.0, 1.5),
+                (Peak, 4000.0, 4.0, 1.5),
+                (Peak, 8000.0, 3.0, 1.5),
+                (Peak, 16_000.0, 2.0, 1.5),
+            ]),
         ),
         preset(
-            "vocal",
-            tr("보컬", "Vocals"),
+            "full_bass",
+            tr("풀 베이스", "Full bass"),
             music,
             tr(
-                "목소리를 앞으로 끌어냅니다 · SteelSeries Sonar",
-                "Brings voices forward · SteelSeries Sonar",
+                "저음을 올리고 고음을 크게 줄입니다 · Winamp",
+                "More bass, much less treble · Winamp",
             ),
-            bands(&[]),
+            winamp([5.5, 4.5, 3.5, 2.5, 0.0, -2.0, -4.0, -7.0]),
         ),
         preset(
             "pop",
@@ -178,16 +212,6 @@ fn factory_presets() -> Vec<Preset> {
             music,
             tr("중음을 도톰하게 올립니다 · Winamp", "Fuller mids · Winamp"),
             winamp([-1.5, 2.0, 2.5, 3.0, 2.0, -0.5, -1.5, -1.5]),
-        ),
-        preset(
-            "kpop",
-            tr("케이팝", "K-pop"),
-            music,
-            tr(
-                "저음과 목소리를 살짝 올립니다 · SteelSeries Sonar",
-                "A little more bass and vocals · SteelSeries Sonar",
-            ),
-            bands(&[]),
         ),
         preset(
             "rock",
@@ -220,24 +244,34 @@ fn factory_presets() -> Vec<Preset> {
             winamp([6.0, 3.5, 0.0, -0.5, 0.0, -3.0, -4.0, -2.0]),
         ),
         preset(
-            "hiphop",
-            tr("힙합", "Hip-hop"),
+            "club",
+            tr("클럽", "Club"),
             music,
             tr(
-                "킥과 베이스에 무게를 싣습니다 · SteelSeries Sonar",
-                "Adds weight to kick and bass · SteelSeries Sonar",
+                "중음을 넓게 올립니다 · Winamp",
+                "A broad lift of the mids · Winamp",
             ),
-            bands(&[]),
+            winamp([0.0, -0.5, 1.5, 2.0, 2.5, 3.0, 0.5, 0.0]),
         ),
         preset(
-            "acoustic",
-            tr("재즈", "Jazz"),
+            "party",
+            tr("파티", "Party"),
             music,
             tr(
-                "저음을 살짝 올려 따뜻하게 합니다 · SteelSeries Sonar",
-                "A little more bass for warmth · SteelSeries Sonar",
+                "저음과 가장 높은 소리를 올립니다 · Winamp",
+                "More bass and more of the highest treble · Winamp",
             ),
-            bands(&[]),
+            winamp([4.0, 4.0, -1.0, 0.0, 0.0, 0.0, -0.5, 2.5]),
+        ),
+        preset(
+            "reggae",
+            tr("레게", "Reggae"),
+            music,
+            tr(
+                "중음을 줄이고 목소리와 기타를 올립니다 · Winamp",
+                "Fewer mids, more vocals and guitar · Winamp",
+            ),
+            winamp([0.0, 0.0, 0.0, -4.0, 0.5, 3.0, 2.5, -0.5]),
         ),
         preset(
             "classical",
@@ -448,6 +482,9 @@ mod tests {
             ("electronic", [45, 42, 33, 23, 24, 33, 45, 48, 48, 47]),
             ("classical", [33, 33, 33, 33, 33, 33, 20, 20, 20, 16]),
             ("live", [24, 33, 39, 41, 42, 42, 39, 37, 37, 36]),
+            ("full_bass", [48, 48, 48, 42, 35, 25, 18, 15, 14, 14]),
+            ("club", [33, 33, 38, 42, 42, 42, 38, 33, 33, 33]),
+            ("reggae", [33, 33, 31, 22, 33, 43, 43, 33, 33, 33]),
         ];
         let library = PresetLibrary::default();
         for (id, points) in originals {
@@ -457,6 +494,40 @@ mod tests {
                 let curve = profile.response_db(freq, 48_000.0);
                 assert!(
                     (curve - wanted).abs() < 1.7,
+                    "{id} {freq}: {curve} {wanted}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fone_presets_follow_the_original_curve() {
+        let originals = [
+            (
+                "fps",
+                [-5.0, -4.0, -3.0, -1.0, 0.0, 1.0, 4.0, 6.0, 3.0, 0.0],
+            ),
+            (
+                "competitive",
+                [-3.0, -2.0, -1.0, 0.0, 0.0, 1.0, 3.0, 4.0, 2.0, 1.0],
+            ),
+            (
+                "explosions",
+                [-9.0, -7.0, -4.0, -1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0],
+            ),
+            (
+                "voice_chat",
+                [-4.0, -3.0, -1.0, 0.0, 1.0, 3.0, 3.0, 1.0, 0.0, -1.0],
+            ),
+        ];
+        let library = PresetLibrary::default();
+        for (id, gains) in originals {
+            let profile = &library.get(&format!("factory.{id}")).unwrap().profile;
+            for (i, wanted) in gains.into_iter().enumerate() {
+                let freq = 31.25 * 2f32.powi(i as i32);
+                let curve = profile.response_db(freq, 48_000.0);
+                assert!(
+                    (curve - wanted).abs() < 0.7,
                     "{id} {freq}: {curve} {wanted}"
                 );
             }

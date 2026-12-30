@@ -6,9 +6,14 @@ use serde::{Deserialize, Serialize};
 use crate::mixer::Volumes;
 use crate::model::Snapshot;
 
-/// Presets for the two games that are listed from the start.
-const OVERWATCH: &str = "factory.overwatch";
-const BATTLEGROUNDS: &str = "factory.battlegrounds";
+/// The preset of a game that has been added.
+pub const FOOTSTEPS: &str = "factory.fps";
+const BATTLE_ROYALE: &str = "factory.battle_royale";
+/// Presets that no longer come with the app, and what the games get instead.
+const RETIRED: [[&str; 2]; 2] = [
+    ["factory.overwatch", FOOTSTEPS],
+    ["factory.battlegrounds", BATTLE_ROYALE],
+];
 /// A game may be gone for a moment while it restarts itself.
 const GONE_AFTER: f64 = 5.0;
 
@@ -105,7 +110,7 @@ impl Default for Games {
         };
         Self {
             enabled: true,
-            list: vec![game(KNOWN[0], OVERWATCH), game(KNOWN[1], BATTLEGROUNDS)],
+            list: vec![game(KNOWN[0], FOOTSTEPS), game(KNOWN[1], BATTLE_ROYALE)],
             active: None,
         }
     }
@@ -119,6 +124,15 @@ pub enum Switch {
 }
 
 impl Games {
+    /// Gives games another preset if theirs no longer comes with the app.
+    pub fn replace_retired(&mut self) {
+        for game in &mut self.list {
+            if let Some([_, new]) = RETIRED.iter().find(|[old, _]| *old == game.preset) {
+                game.preset = (*new).into();
+            }
+        }
+    }
+
     /// The game that is running.
     pub fn active(&self) -> Option<&Game> {
         let program = &self.active.as_ref()?.program;
@@ -251,6 +265,19 @@ mod tests {
     }
 
     #[test]
+    fn a_game_keeps_a_preset_when_its_own_is_retired() {
+        let mut games = Games::default();
+        let wanted = games.clone();
+        games.list[0].preset = "factory.overwatch".into();
+        games.list[1].preset = "factory.battlegrounds".into();
+        games.replace_retired();
+        assert_eq!(games, wanted);
+        games.list[0].preset = "user.3".into();
+        games.replace_retired();
+        assert_eq!(games.list[0].preset, "user.3");
+    }
+
+    #[test]
     fn a_game_brings_its_preset_and_takes_it_away() {
         let mut games = Games::default();
         let music = Snapshot {
@@ -275,7 +302,7 @@ mod tests {
         };
         assert_eq!(at(&mut games, &["discord.exe"], 100.0), None);
         let started = at(&mut games, &["discord.exe", "tslgame.exe"], 102.0);
-        assert_eq!(started, Some(Switch::Preset(BATTLEGROUNDS.into())));
+        assert_eq!(started, Some(Switch::Preset(BATTLE_ROYALE.into())));
         assert_eq!(games.active().unwrap().name, "배틀그라운드");
         // Another game next to it changes nothing.
         assert_eq!(

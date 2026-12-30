@@ -22,7 +22,7 @@
 
 ## 기본 프리셋 추가
 
-[preset.rs](../../crates/eq-core/src/preset.rs)의 `factory_presets()`에 추가합니다. 값은 [출처가 있는 것](../features/equalizer.md#기본-프리셋의-출처)만 쓰고, 설명을 ` · 출처`로 끝냅니다. `factory.*` ID는 세션과 게임 목록에 저장되므로 기존 ID를 바꾸거나 다른 뜻으로 다시 쓰지 않습니다.
+[preset.rs](../../crates/eq-core/src/preset.rs)의 `factory_presets()`에 추가합니다. 값은 [출처가 있는 것](../features/equalizer.md#기본-프리셋의-출처)만 쓰고, 설명을 ` · 출처`로 끝냅니다. `factory.*` ID는 세션과 게임 목록에 저장되므로 기존 ID를 바꾸거나 다른 뜻으로 다시 쓰지 않습니다. 프리셋을 뺄 때는 [games.rs](../../crates/eq-gui/src/games.rs)의 `RETIRED`에 대신 쓸 것을 적어 게임별 전환이 끊기지 않게 합니다. 라이선스는 `LICENSE-PRESETS.txt`와 '오픈 소스 정보'에도 넣습니다.
 
 ## 필터 매개변수 추가
 

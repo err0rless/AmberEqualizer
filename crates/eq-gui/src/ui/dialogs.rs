@@ -536,7 +536,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
 }
 
 /// Name, purpose, and author with the licence.
-fn list_of_credits() -> [[&'static str; 3]; 6] {
+fn list_of_credits() -> [[&'static str; 3]; 8] {
     [
         [
             "DPDFNet",
@@ -570,10 +570,20 @@ fn list_of_credits() -> [[&'static str; 3]; 6] {
         [
             "EasyEffects-Presets",
             tr(
-                "퍼펙트 EQ 값 (Ziyad Nazem)",
-                "Values of Perfect EQ (Ziyad Nazem)",
+                "퍼펙트 EQ, 베이스 부스트 값 (Ziyad Nazem)",
+                "Values of Perfect EQ and Bass boost (Ziyad Nazem)",
             ),
             "Matteo Iervasi, MIT (github.com/JackHack96/EasyEffects-Presets)",
+        ],
+        [
+            "Fone FPS",
+            tr("게임 프리셋 값", "Values of game presets"),
+            "unkdevv, MIT (github.com/unkdevv/fone-fps)",
+        ],
+        [
+            "Sound Deck",
+            tr("배틀로얄 값", "Values of Battle royale"),
+            "Pnipper, MIT (github.com/Pnipper/sound-deck)",
         ],
         [
             "Pretendard",
