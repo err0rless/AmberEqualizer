@@ -3,6 +3,7 @@ name = "eq-audio"
 description = "Windows audio routing and Equalizer APO integration"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 

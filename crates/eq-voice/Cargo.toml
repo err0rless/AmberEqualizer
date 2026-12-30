@@ -3,6 +3,7 @@ name = "eq-voice"
 description = "Keeps the user's voice and removes everything else from a microphone signal"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 # The first version with AVX-512.
 rust-version = "1.89"
 publish.workspace = true

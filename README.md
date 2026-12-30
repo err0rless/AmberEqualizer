@@ -115,7 +115,7 @@ The program and its folders are called `rust-eq`, a name from before the app bec
 
 ## Building
 
-The Windows program is built from WSL. You need Rust 1.88 or later in WSL, and the Visual Studio C++ tools and the Windows SDK on Windows.
+The Windows program is built from WSL. You need Rust 1.89 or later in WSL, and the Visual Studio C++ tools and the Windows SDK on Windows.
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
@@ -145,6 +145,8 @@ The developer documentation is in Korean. [AGENTS.md](AGENTS.md) is its map, [do
 
 ## Credits and licenses
 
+AmberEQ is released under the [MIT License](LICENSE). It includes work by others, which keeps its own license:
+
 | Used for | Source | License |
 | --- | --- | --- |
 | Noise removal | [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva | Apache 2.0 |
@@ -155,8 +157,5 @@ The developer documentation is in Korean. [AGENTS.md](AGENTS.md) is its map, [do
 | Font | [Pretendard](https://github.com/orioncactus/pretendard) | SIL OFL 1.1 |
 
 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md) describes how the networks were converted. The source of each preset is listed in [docs/features/equalizer.md](docs/features/equalizer.md#기본-프리셋의-출처).
-
-> [!WARNING]
-> AmberEQ itself has no license yet.
 
 AmberEQ is a personal project and is not affiliated with Equalizer APO, Blizzard Entertainment, KRAFTON or Discord.

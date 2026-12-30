@@ -36,4 +36,4 @@
 - **마이크와 스피커:** 필요 없이 사용자의 마이크를 녹음하거나 들리는 소리를 재생하지 않습니다.
 - **게임:** 게임 프로세스를 열거나, 주입하거나, 메모리를 읽는 기능은 넣지 않습니다. 안티치트에 대해 "안전하다", "허용된다"고 쓰지 않습니다. 확인할 수 없는 말입니다.
 - **오디오 엔진:** `eq-bridge`는 `audiodg.exe` 안에서 돌아갑니다. 여기서 난 오류는 PC 전체의 소리를 끊으므로 패닉을 밖으로 내보내지 않고, 무거운 계산은 앱에서 합니다.
-- **라이선스:** 신경망을 바꾸면 [models/README.md](../../crates/eq-voice/models/README.md)를, 기본 프리셋의 출처를 바꾸면 [LICENSE-PRESETS.txt](../../crates/eq-gui/assets/LICENSE-PRESETS.txt)를 앱의 '오픈 소스 정보'와 함께 고칩니다.
+- **라이선스:** 저장소는 MIT([LICENSE](../../LICENSE))입니다. 신경망을 바꾸면 [models/README.md](../../crates/eq-voice/models/README.md)를, 기본 프리셋의 출처를 바꾸면 [LICENSE-PRESETS.txt](../../crates/eq-gui/assets/LICENSE-PRESETS.txt)를 앱의 '오픈 소스 정보'와 함께 고칩니다.

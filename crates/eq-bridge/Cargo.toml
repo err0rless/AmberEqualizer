@@ -3,6 +3,7 @@ name = "eq-bridge"
 description = "Plugin that lets Equalizer APO exchange microphone audio with the app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 

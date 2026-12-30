@@ -5,6 +5,7 @@ members = ["crates/eq-core", "crates/eq-audio", "crates/eq-bridge", "crates/eq-v
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 rust-version = "1.88"
 publish = false
 
