@@ -15,6 +15,7 @@ pub struct Log {
     pub apo: Option<Option<Profile>>,
     /// Another default output than at the start.
     pub default_output: Option<String>,
+    pub default_microphone: Option<String>,
     /// Profiles of single outputs.
     pub own: Vec<(String, Profile)>,
     pub microphone: Option<String>,
@@ -223,17 +224,26 @@ impl Backend for DemoBackend {
         Ok(())
     }
 
-    fn set_default_output(&mut self, id: &str) -> io::Result<()> {
+    fn set_default_device(&mut self, id: &str) -> io::Result<()> {
         let mut log = self.log.borrow_mut();
         if log.broken {
             return Err(io::Error::other("broken"));
         }
-        log.default_output = Some(id.into());
+        if self.microphones.iter().any(|d| d.id == id) {
+            log.default_microphone = Some(id.into());
+        } else {
+            log.default_output = Some(id.into());
+        }
         Ok(())
     }
 
     fn microphones(&self) -> Vec<Device> {
-        self.microphones.clone()
+        let mut microphones = self.microphones.clone();
+        if let Some(id) = &self.log.borrow().default_microphone {
+            let all = microphones.iter_mut();
+            all.for_each(|d| d.is_default = d.id == *id);
+        }
+        microphones
     }
 
     fn mic_status(&self) -> (MicStatus, VoiceStatus) {

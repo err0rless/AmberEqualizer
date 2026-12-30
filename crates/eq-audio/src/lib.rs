@@ -11,7 +11,7 @@
 
 pub mod apo;
 #[cfg(windows)]
-mod default_output;
+mod default_device;
 #[cfg(windows)]
 mod engine;
 #[cfg(windows)]
@@ -31,7 +31,7 @@ mod sync;
 mod wasapi;
 
 #[cfg(windows)]
-pub use default_output::set_default_output;
+pub use default_device::set_default_device;
 #[cfg(windows)]
 pub use engine::Engine;
 #[cfg(windows)]

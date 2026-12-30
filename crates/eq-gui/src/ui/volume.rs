@@ -18,6 +18,8 @@ pub enum Action {
     Master(Level),
     /// Plays everything on the device with this id.
     Output(String),
+    /// Records everything from the microphone with this id.
+    Input(String),
     Set(String, Level),
     /// Whether a program gets quieter during calls.
     Quiet(String, bool),
@@ -39,12 +41,26 @@ pub struct Row<'a> {
     pub is_caller: bool,
 }
 
+/// What Windows can use.
+pub struct Devices<'a> {
+    all: &'a [Device],
+    chosen: Option<&'a Device>,
+}
+
+impl<'a> Devices<'a> {
+    /// `new` is the id of one that Windows does not report as its default yet.
+    pub fn new(all: &'a [Device], new: Option<&(String, f64)>) -> Self {
+        let new = new.and_then(|(id, _)| all.iter().find(|d| d.id == *id));
+        let chosen = new.or_else(|| all.iter().find(|d| d.is_default));
+        Self { all, chosen }
+    }
+}
+
 pub struct View<'a> {
     pub master: Option<Master>,
-    /// What Windows can play on. Empty if that is not to be changed here.
-    pub outputs: &'a [Device],
-    /// Id of the chosen one.
-    pub output: Option<&'a str>,
+    /// Empty if the output is not to be changed here.
+    pub outputs: Devices<'a>,
+    pub inputs: Devices<'a>,
     pub rows: Vec<Row<'a>>,
     /// Files and names of programs, and whether they get quieter during calls.
     pub quiet: Vec<(String, String, bool)>,
@@ -77,13 +93,17 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
             if let Some(master) = &view.master {
                 group(ui, "master", |ui| {
                     if let Some(level) =
-                        fader(ui, &Fader::of_windows(master, !view.outputs.is_empty()))
+                        fader(ui, &Fader::of_windows(master, !view.outputs.all.is_empty()))
                     {
                         action = Some(Action::Master(level));
                     }
-                    if !view.outputs.is_empty() {
-                        separator(ui, 42.0);
-                        outputs(ui, view, &mut action);
+                    if let Some(id) = devices(ui, "출력 장치", &view.outputs, "이퀄라이저 없음")
+                    {
+                        action = Some(Action::Output(id));
+                    }
+                    if let Some(id) = devices(ui, "입력 장치", &view.inputs, "소음 제거 없음")
+                    {
+                        action = Some(Action::Input(id));
                     }
                 });
                 ui.add_space(4.0);
@@ -240,37 +260,39 @@ fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
     (level != row.level).then_some(level)
 }
 
-/// Where Windows plays.
-fn outputs(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
+/// A row to choose what Windows uses. `lack` says what a device without Equalizer APO
+/// has to do without. Returns the id of another one.
+fn devices(ui: &mut Ui, title: &str, devices: &Devices, lack: &str) -> Option<String> {
     const HEIGHT: f32 = 52.0;
+    if devices.all.is_empty() {
+        return None;
+    }
+    separator(ui, 42.0);
+    let mut new = None;
     let size = vec2(ui.available_width(), HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(HEIGHT);
         // In line with the names.
         ui.add_space(62.0);
-        ui.label(RichText::new("출력 장치").font(theme::semibold(14.0)));
+        ui.label(RichText::new(title).font(theme::semibold(14.0)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(14.0);
-            let chosen = view.outputs.iter().find(|d| Some(&*d.id) == view.output);
-            let name = chosen.map_or("장치 고르기", |d| &d.name);
+            let name = devices.chosen.map_or("장치 고르기", |d| &d.name);
             // Without any there is no difference to tell.
-            let some_have_it = view.outputs.iter().any(|d| d.has_apo);
-            picker(ui, "Windows 출력 장치", name, 300.0, |ui| {
-                for device in view.outputs {
+            let some_have_it = devices.all.iter().any(|d| d.has_apo);
+            picker(ui, &format!("Windows {title}"), name, 300.0, |ui| {
+                for device in devices.all {
                     let lacks_it = some_have_it && !device.has_apo;
-                    let note = if lacks_it {
-                        "이퀄라이저 없음"
-                    } else {
-                        ""
-                    };
-                    let is_chosen = Some(&*device.id) == view.output;
+                    let note = if lacks_it { lack } else { "" };
+                    let is_chosen = devices.chosen.is_some_and(|d| d.id == device.id);
                     if noted_choice(ui, &device.name, note, is_chosen).clicked() && !is_chosen {
-                        *action = Some(Action::Output(device.id.clone()));
+                        new = Some(device.id.clone());
                     }
                 }
             });
         });
     });
+    new
 }
 
 /// A thin line under the slider that shows what plays.

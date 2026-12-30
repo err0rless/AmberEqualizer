@@ -1,11 +1,13 @@
-//! Chooses the output that Windows uses.
+//! Chooses the output and the microphone that Windows uses.
 
 use std::ffi::c_void;
 use std::{io, thread};
 
-use windows::Win32::Media::Audio::{ERole, eCommunications, eConsole, eMultimedia, eRender};
+use windows::Win32::Media::Audio::{ERole, IMMEndpoint, eCommunications, eConsole, eMultimedia};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-use windows::core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, PCWSTR, Result, interface};
+use windows::core::{
+    GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, Result, interface,
+};
 
 use crate::wasapi::{Com, Enumerator};
 
@@ -29,8 +31,8 @@ unsafe trait IPolicyConfig: IUnknown {
     unsafe fn set_default_endpoint(&self, device: PCWSTR, role: ERole) -> HRESULT;
 }
 
-/// Makes the device with this [`id`](crate::Device::id) the default output.
-pub fn set_default_output(id: &str) -> io::Result<()> {
+/// Makes the device with this [`id`](crate::Device::id) the default one of its kind.
+pub fn set_default_device(id: &str) -> io::Result<()> {
     // The calling thread may have its own idea of COM.
     thread::scope(|scope| scope.spawn(|| choose(id)).join())
         .map_err(|_| io::Error::other("the thread has panicked"))?
@@ -40,9 +42,16 @@ pub fn set_default_output(id: &str) -> io::Result<()> {
 fn choose(id: &str) -> Result<()> {
     let com = Com::init()?;
     let enumerator = Enumerator::new(&com)?;
+    // SAFETY: plain call.
+    let kind = unsafe {
+        enumerator
+            .device(id)?
+            .cast::<IMMEndpoint>()?
+            .GetDataFlow()?
+    };
     // Whoever has chosen another device for calls keeps it.
     let is_shared =
-        enumerator.default(eRender, eCommunications)? == enumerator.default(eRender, eConsole)?;
+        enumerator.default(kind, eCommunications)? == enumerator.default(kind, eConsole)?;
     let id = HSTRING::from(id);
     // SAFETY: COM is initialised, the interface belongs to the class, and the id is valid
     // during the calls.
@@ -60,20 +69,27 @@ fn choose(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Media::Audio::{eCapture, eRender};
+
     use super::*;
 
     /// Chooses what is chosen already, so nothing changes.
     #[test]
-    #[ignore = "needs an output"]
-    fn the_default_output_can_be_chosen() {
+    #[ignore = "needs an output and a microphone"]
+    fn the_default_device_can_be_chosen() {
         let com = Com::init().unwrap();
         let enumerator = Enumerator::new(&com).unwrap();
         let roles = [eConsole, eMultimedia, eCommunications];
-        let defaults = || roles.map(|role| enumerator.default(eRender, role).unwrap());
+        let defaults = || {
+            [eRender, eCapture]
+                .map(|kind| roles.map(|role| enumerator.default(kind, role).unwrap()))
+        };
         let before = defaults();
-        set_default_output(before[0].as_ref().unwrap()).unwrap();
-        assert_eq!(defaults(), before);
-        assert!(set_default_output("{0.0.0.00000000}.{no-device}").is_err());
+        for of_kind in &before {
+            set_default_device(of_kind[0].as_ref().unwrap()).unwrap();
+            assert_eq!(defaults(), before);
+        }
+        assert!(set_default_device("{0.0.0.00000000}.{no-device}").is_err());
         assert_eq!(defaults(), before);
     }
 }

@@ -7,6 +7,13 @@ use eq_audio::apo::Setup;
 
 use super::*;
 
+/// With the time until which Windows may take to report it.
+fn chosen_now(ctx: &Context, id: String) -> Chosen {
+    /// More than it needs. After that the choice has failed.
+    const PATIENCE: f64 = 3.0;
+    (id, ctx.input(|i| i.time) + PATIENCE)
+}
+
 impl App {
     /// The device that the user listens to.
     pub(super) fn output(&self) -> Option<&Device> {
@@ -38,11 +45,19 @@ impl App {
 
     /// Makes Windows play on another output.
     pub(super) fn choose_output(&mut self, ctx: &Context, id: String) {
-        /// More than Windows needs. After that the choice has failed.
-        const PATIENCE: f64 = 3.0;
-        let result = self.backend.set_default_output(&id);
+        let result = self.backend.set_default_device(&id);
         if self.report(ctx, "출력 장치를 바꾸지 못했습니다", result) {
-            self.chosen_output = Some((id, ctx.input(|i| i.time) + PATIENCE));
+            self.chosen_output = Some(chosen_now(ctx, id));
+        }
+    }
+
+    /// Makes Windows listen to another microphone.
+    pub(super) fn choose_input(&mut self, ctx: &Context, id: String) {
+        let result = self.backend.set_default_device(&id);
+        if self.report(ctx, "입력 장치를 바꾸지 못했습니다", result) {
+            self.chosen_input = Some(chosen_now(ctx, id));
+            // Otherwise the filter would stay with the one that is no longer used.
+            self.model.session.microphone.device = None;
         }
     }
 
@@ -172,16 +187,20 @@ impl App {
 
     pub(super) fn poll_audio(&mut self, ctx: &Context, hidden: bool) {
         self.devices = self.backend.devices();
-        let now = ctx.input(|i| i.time);
-        let devices = &self.devices;
-        self.chosen_output.take_if(|(id, until)| {
-            now > *until || devices.iter().any(|d| d.is_default && d.id == *id)
-        });
         self.status = self.backend.status();
         let dt = ctx.input(|i| i.stable_dt).min(0.25);
         self.meter
             .update(self.status.peak, self.status.limiter_gain, dt);
         self.mic.devices = self.backend.microphones();
+        let now = ctx.input(|i| i.time);
+        for (chosen, devices) in [
+            (&mut self.chosen_output, &self.devices),
+            (&mut self.chosen_input, &self.mic.devices),
+        ] {
+            chosen.take_if(|(id, until)| {
+                now > *until || devices.iter().any(|d| d.is_default && d.id == *id)
+            });
+        }
         (self.mic.status, self.mic.voice) = self.backend.mic_status();
         self.watch_setup(ctx);
         self.mic.input.update(self.mic.status.input_peak, 1.0, dt);

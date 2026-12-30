@@ -1279,6 +1279,30 @@ fn the_output_of_windows_can_be_chosen() {
 }
 
 #[test]
+fn the_microphone_of_windows_can_be_chosen() {
+    let mut ui = Ui::new("choose-input");
+    ui.app().page = Page::Volume;
+    ui.run();
+    let microphones = ui.app().mic.devices.clone();
+    let other = microphones.iter().find(|d| !d.is_default).unwrap();
+    // The filter goes along, even if it was meant for a certain one.
+    let first = microphones.iter().find(|d| d.is_default).unwrap();
+    ui.app().model.session.microphone.device = Some(first.id.clone());
+    ui.click("Windows 입력 장치");
+    ui.click(&other.name);
+    let id = Some(&*other.id);
+    assert_eq!(ui.log.borrow().default_microphone.as_deref(), id);
+    assert_eq!(ui.app().microphone().map(|d| &*d.id), id);
+    assert!(ui.log.borrow().default_output.is_none());
+
+    // If Windows refuses, everything stays.
+    ui.log.borrow_mut().broken = true;
+    ui.click("Windows 입력 장치");
+    ui.click(&first.name);
+    assert_eq!(ui.app().microphone().map(|d| &*d.id), id);
+}
+
+#[test]
 fn the_logo_can_be_chosen() {
     let mut ui = Ui::new("logo");
     ui.app().page = Page::Settings;
@@ -1294,6 +1318,8 @@ fn music_gets_quieter_during_calls() {
     let mut ui = Ui::new("call");
     ui.app().page = Page::Volume;
     ui.run();
+    // It is below the bar at the bottom.
+    ui.wheel(ui.center("Spotify 음량"), -20.0);
     ui.click("통화할 때 Spotify 줄이기");
     ui.app().page = Page::Sound;
     ui.run();

@@ -153,8 +153,8 @@ impl Backend for SystemBackend {
         shell_open("ms-settings:sound")
     }
 
-    fn set_default_output(&mut self, id: &str) -> io::Result<()> {
-        eq_audio::set_default_output(id)?;
+    fn set_default_device(&mut self, id: &str) -> io::Result<()> {
+        eq_audio::set_default_device(id)?;
         self.mixer.look_again();
         Ok(())
     }

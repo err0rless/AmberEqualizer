@@ -54,6 +54,9 @@ const VERIFY_INTERVAL: f64 = 5.0;
 /// Seconds between two looks at whether Windows wants to see animations.
 const ANIMATIONS_INTERVAL: f64 = 1.0;
 
+/// Id of a device, and a time.
+type Chosen = (String, f64);
+
 /// Settings the audio path was last updated with.
 #[derive(Clone, PartialEq)]
 struct Applied {
@@ -106,7 +109,8 @@ pub struct App {
     backend: Box<dyn Backend>,
     devices: Vec<Device>,
     /// Chosen by the user, but not reported by Windows yet, and until when to wait.
-    chosen_output: Option<(String, f64)>,
+    chosen_output: Option<Chosen>,
+    chosen_input: Option<Chosen>,
     status: Status,
     /// Devices that Equalizer APO was not installed on at some point since the
     /// start, and those of them that have it now. Windows may need a restart
@@ -183,6 +187,7 @@ impl App {
             last_profile: model.session.profile.clone(),
             devices: Vec::new(),
             chosen_output: None,
+            chosen_input: None,
             status: Status::default(),
             seen_without_apo: Vec::new(),
             newly_set_up: Vec::new(),
