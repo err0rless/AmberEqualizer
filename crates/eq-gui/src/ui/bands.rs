@@ -13,8 +13,9 @@ use super::graph::tidy_gain;
 use super::menus::{choice, danger, heading, item, picker, separator};
 use super::motion::{self, Spring};
 use super::widgets::{
-    Emphasis, Icon, Touch, field, focus_ring, icon_button, is_held, labelled_icon_button,
-    level_bar, segmented, signed_db, switch, text, threshold_slider, wheel_notches,
+    Emphasis, Icon, Touch, double_clicked, field, focus_ring, icon_button, is_held,
+    labelled_icon_button, level_bar, segmented, signed_db, switch, text, threshold_slider,
+    wheel_notches,
 };
 use crate::model::Model;
 use crate::theme;
@@ -337,7 +338,7 @@ fn slider_input(ui: &Ui, response: &Response, steps: &Steps, value: &mut f32) {
         ui.data_mut(|d| d.insert_temp(id, raw));
         *value = round(raw);
     }
-    if response.double_clicked() {
+    if double_clicked(response) {
         *value = 0.0;
     }
     if response.hovered() {

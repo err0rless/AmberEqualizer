@@ -237,6 +237,22 @@ fn the_wheel_on_a_node_changes_its_width() {
 }
 
 #[test]
+fn quick_clicks_on_two_nodes_only_select() {
+    let mut ui = Ui::new("two-nodes");
+    ui.app().model.select_preset("factory.rock");
+    ui.run();
+    let before = ui.gains();
+    let nodes = [ui.node_of(1), ui.node_of(2)];
+    for (i, at) in nodes.into_iter().enumerate() {
+        ui.event(Event::PointerMoved(at));
+        ui.button(at, true);
+        ui.button(at, false);
+        assert_eq!(ui.app().model.selected_band, Some(i + 1));
+    }
+    assert_eq!(ui.gains(), before);
+}
+
+#[test]
 fn leveling_is_part_of_the_preset() {
     let mut ui = Ui::new("leveling");
     let at = ui.center("작은 소리 키우기");

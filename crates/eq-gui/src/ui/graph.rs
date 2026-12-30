@@ -10,7 +10,7 @@ use super::bands::{band_menu, kind_name, nudge};
 use super::glass::{self, Look};
 use super::menus::{context_menu, item};
 use super::motion::{self, Bob, Spring};
-use super::widgets::{area, short_freq, signed_db, text, wheel_notches};
+use super::widgets::{area, double_clicked, short_freq, signed_db, text, wheel_notches};
 use crate::model::Model;
 use crate::theme;
 
@@ -316,7 +316,7 @@ impl Graph {
                 model.selected_band = band;
             }
         }
-        if response.double_clicked() {
+        if double_clicked(response) {
             match band {
                 Some(index) => model.session.profile.bands[index].gain_db = 0.0,
                 None if scale.rect.contains(at) => {
