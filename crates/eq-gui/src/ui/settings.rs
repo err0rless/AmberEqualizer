@@ -6,7 +6,9 @@ use eframe::egui::{
     pos2, vec2,
 };
 
-use super::page::{caption, cell, column, findings, group, heading, separator, switch_row};
+use super::page::{
+    caption, cell, column, findings, footnote, group, heading, separator, switch_row,
+};
 use super::widgets::{
     Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, spinner, text,
 };
@@ -69,6 +71,10 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
             group(ui, "logo", |ui| {
                 cell(ui, |ui| logos(ui, &mut session.logo, view.logos));
             });
+            footnote(
+                ui,
+                "작업 표시줄에 고정한 아이콘은 PC를 다시 켠 뒤에 바뀝니다.",
+            );
             ui.add_space(6.0);
             group(ui, "about", |ui| {
                 if link_row(ui, "오픈 소스 정보") {
