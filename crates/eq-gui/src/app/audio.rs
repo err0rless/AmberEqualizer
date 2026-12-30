@@ -66,8 +66,14 @@ impl App {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
-            // Whatever a recording gets of the equalizer, it has to be the same.
-            profile: if self.comparing || self.is_measuring() {
+            // Dynamic bands judge the sound before everything else, so a recording
+            // must not get anything of the equalizer.
+            profile: if self.is_measuring() {
+                Profile {
+                    bands: Vec::new(),
+                    ..Profile::flat()
+                }
+            } else if self.comparing {
                 without_bands(&session.profile)
             } else {
                 session.profile.clone()

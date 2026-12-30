@@ -157,12 +157,18 @@ impl Follower {
             if !band.is_dynamic() {
                 continue;
             }
-            // Before, it was louder or quieter by this.
+            // Before, it was louder or quieter by this. A shelf only has its full
+            // gain away from its frequency.
+            let place = match band.kind {
+                FilterKind::LowShelf => band.freq / 2.0,
+                FilterKind::HighShelf => band.freq * 2.0,
+                _ => band.freq,
+            };
             let bands = profile.bands.iter().zip(&self.bands);
             let change: f32 = bands
                 .map(|(b, state)| {
                     let share = if b.is_dynamic() { state.share } else { 1.0 };
-                    share * b.response_db(band.freq, rate)
+                    share * b.response_db(place, rate)
                 })
                 .sum();
             let state = &mut self.bands[i];
@@ -219,6 +225,28 @@ mod tests {
                     "{band:?} {freq}: {level} for {expected}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_display_is_right_about_shelves() {
+        let band = Band::new(FilterKind::LowShelf, 110.0, -8.0, 0.71).with_threshold(-34.0);
+        let profile = Profile {
+            bands: vec![band],
+            ..Profile::flat()
+        };
+        for level in [-40.0, -31.0, -28.0, -24.0] {
+            let mut audio = tone(50.0, level);
+            let mut follower = Follower::new(RATE);
+            Processor::new(RATE, &profile, true).process(&mut audio);
+            for part in audio.chunks(1600) {
+                follower.update(&profile, part);
+            }
+            let mut detector = Detector::new(RATE);
+            detector.aim(&band, RATE);
+            detector.listen(&tone(50.0, level));
+            let real = band.share(level_db(detector.power()));
+            assert!((follower.share(0) - real).abs() < 0.15, "{level}: {real}");
         }
     }
 

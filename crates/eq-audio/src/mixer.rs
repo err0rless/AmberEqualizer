@@ -89,10 +89,10 @@ impl Mixer {
         }
     }
 
-    /// Changes all sessions of a program.
-    pub fn set(&mut self, program: &str, level: Level) {
+    /// Changes the volume of the channel with this id.
+    pub fn set(&mut self, id: &str, level: Level) {
         self.sent += 1;
-        self.send(Command::Set(program.into(), level));
+        self.send(Command::Set(id.into(), level));
     }
 
     fn send(&self, command: Command) {
@@ -134,14 +134,14 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
                     pace = new;
                     refreshed = None;
                 }
-                Command::Set(program, level) => {
+                Command::Set(id, level) => {
                     done += 1;
                     if found.is_empty()
                         && let Some(enumerator) = &enumerator
                     {
                         found = find(enumerator, &running(), ignored);
                     }
-                    let own = found.iter().filter(|s: &&Session| s.program == program);
+                    let own = found.iter().filter(|s: &&Session| s.id == id);
                     own.for_each(|session| session.set(level));
                 }
             }
@@ -172,6 +172,8 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
 
 /// What one program plays on one device.
 struct Session {
+    /// See [`Channel::id`].
+    id: String,
     program: String,
     path: Option<PathBuf>,
     control: IAudioSessionControl2,
@@ -207,7 +209,7 @@ impl Session {
     }
 }
 
-/// One channel for each program, in the order of their names.
+/// One channel for each program and device, in the order of their names.
 fn channels(sessions: &[Session]) -> Vec<Channel> {
     let mut channels: Vec<Channel> = Vec::new();
     for session in sessions {
@@ -215,7 +217,7 @@ fn channels(sessions: &[Session]) -> Vec<Channel> {
             continue;
         };
         // The volume of what plays counts, if they differ.
-        match channels.iter_mut().find(|c| c.program == session.program) {
+        match channels.iter_mut().find(|c| c.id == session.id) {
             Some(channel) => {
                 if is_active && !channel.is_active {
                     channel.level = level;
@@ -224,6 +226,7 @@ fn channels(sessions: &[Session]) -> Vec<Channel> {
                 channel.peak = channel.peak.max(peak);
             }
             None => channels.push(Channel {
+                id: session.id.clone(),
                 program: session.program.clone(),
                 path: session.path.clone(),
                 level,
@@ -271,6 +274,8 @@ fn on_device(
                 (program.name.clone(), path)
             };
             found.push(Session {
+                // File names cannot contain the separator.
+                id: format!("{program}|{device}"),
                 program,
                 path,
                 volume: control.cast()?,
@@ -358,7 +363,7 @@ mod tests {
             volume: 0.25,
             muted: true,
         };
-        mixer.set(&name, changed);
+        mixer.set(&before.id, changed);
         assert!(!mixer.status().is_settled);
         assert_eq!(wait(&mixer).level, changed);
         // The peak is the one before the volume.
@@ -366,14 +371,14 @@ mod tests {
             muted: false,
             ..changed
         };
-        mixer.set(&name, quieter);
+        mixer.set(&before.id, quieter);
         wait(&mixer);
         thread::sleep(Duration::from_millis(200));
         let peak = wait(&mixer).peak;
         assert!((peak / before.peak - 1.0).abs() < 0.2, "{peak}");
         // A change right before the end still happens.
         mixer.set_pace(Pace::Off);
-        mixer.set(&name, before.level);
+        mixer.set(&before.id, before.level);
         drop(mixer);
         let mut mixer = Mixer::with(String::new()).unwrap();
         mixer.set_pace(Pace::Slow);

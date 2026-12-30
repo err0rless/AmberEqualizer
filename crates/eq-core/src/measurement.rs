@@ -109,9 +109,11 @@ impl Measurement {
             ..Profile::octaves(gains)
         };
         for band in profile.bands.iter_mut().filter(|b| b.is_active()) {
-            // Below what shots reach, but steps alone must not reach it.
+            // Below what shots reach, but above most steps alone: their peaks are
+            // up to this far above the average that is measured here.
+            const PEAKS_DB: f32 = 10.0;
             let shots = measured(band, &self.shots) - Band::DYNAMIC_RANGE - 2.0;
-            let steps = measured(band, &self.steps) + 3.0;
+            let steps = measured(band, &self.steps) + PEAKS_DB;
             *band = band.with_threshold(shots.max(steps).round());
         }
         profile
@@ -308,10 +310,24 @@ mod tests {
                     .gain_db
             };
             assert!(near(steps) > near(shots) + 3.0, "{suggested:?}");
-            // While nobody shoots, steps are not lowered.
-            let alone = found.steps.map(|power| power * 0.5);
-            for band in suggested.bands.iter().filter(|b| b.gain_db < 0.0) {
-                assert_eq!(band.share(measured(band, &alone)), 0.0);
+            // Steps alone are raised, but not lowered. Shots are the other way round.
+            let recordings = game(steps, shots);
+            for band in suggested.bands.iter().filter(|b| b.is_dynamic()) {
+                let highest = |audio: &[f32]| {
+                    let mut detector = Detector::new(RATE as f32);
+                    detector.aim(band, RATE as f32);
+                    let levels = audio.chunks(64).map(|part| {
+                        detector.listen(part);
+                        level_db(detector.power())
+                    });
+                    band.share(levels.fold(-120.0, f32::max))
+                };
+                let (alone, shot) = (highest(&recordings.steps), highest(&recordings.shots));
+                if band.gain_db < 0.0 {
+                    assert!(alone < 0.35 && shot > 0.6, "{band:?} {alone} {shot}");
+                } else {
+                    assert!(alone > 0.65, "{band:?} {alone}");
+                }
             }
             for band in &suggested.bands {
                 assert!((-6.0..=5.0).contains(&band.gain_db));

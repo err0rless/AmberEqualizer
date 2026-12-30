@@ -141,11 +141,20 @@ impl Setup<'_> {
             text += "If: stage != \"capture\"\n";
             // The thresholds are meant for the sound before all other filters.
             let dynamic = eq_bridge::dynamics::parameters(&profile.bands);
-            let has_plugin = self.plugin.is_some();
-            if has_plugin && !dynamic.is_empty() {
-                text += &load(&dynamic);
+            if self.plugin.is_none() {
+                // Then they can only be constant.
+                let mut constant = profile.clone();
+                constant
+                    .bands
+                    .iter_mut()
+                    .for_each(|b| b.threshold_db = None);
+                text += &render_filters(&constant);
+            } else {
+                if !dynamic.is_empty() {
+                    text += &load(&dynamic);
+                }
+                text += &render_filters(profile);
             }
-            text += &render_filters(profile, !has_plugin);
             if profile.leveling > 0.0 {
                 text += &plugin(eq_bridge::LEVELING, profile.leveling);
             }
@@ -168,12 +177,12 @@ impl Setup<'_> {
 /// too low for them. Equalizer APO does not check that, and they would become
 /// unstable: headsets run at 8 or 16 kHz while their microphone is in use.
 ///
-/// Dynamic bands are the task of the plugin. Without it they can only be constant.
-fn render_filters(profile: &Profile, with_dynamic: bool) -> String {
+/// Dynamic bands are left to the plugin.
+fn render_filters(profile: &Profile) -> String {
     /// Every device supports filters up to here.
     const ALWAYS: f32 = 3900.0;
     let mut text = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
-    let active = |band: &&Band| band.is_active() && (with_dynamic || !band.is_dynamic());
+    let active = |band: &&Band| band.is_active() && !band.is_dynamic();
     for (i, band) in profile.bands.iter().filter(active).enumerate() {
         let line = eq_core::apo::filter_line(i + 1, band);
         if band.freq < ALWAYS {
@@ -369,7 +378,7 @@ mod tests {
             Band::peak(9000.0, 0.0, 1.0),
         ];
         assert_eq!(
-            render_filters(&profile, false),
+            render_filters(&profile),
             "Preamp: 0.00 dB\n\
              Filter 1: ON PK Fc 1000.00 Hz Gain 3.00 dB Q 1.000\n\
              If: sampleRate > 16400\n\

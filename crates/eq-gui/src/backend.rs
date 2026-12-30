@@ -96,7 +96,8 @@ pub trait Backend {
     /// Volumes of programs as of the last look, see [`Pace`].
     fn mixer(&self) -> MixerStatus;
     fn set_mixer_pace(&mut self, pace: Pace);
-    fn set_volume(&mut self, program: &str, level: Level);
+    /// Takes the id of the channel.
+    fn set_volume(&mut self, channel: &str, level: Level);
     /// Reads name and icon from the file of a program.
     fn look_at(&self, path: &Path) -> Look;
 
@@ -323,8 +324,8 @@ mod system {
             self.mixer.set_pace(pace);
         }
 
-        fn set_volume(&mut self, program: &str, level: Level) {
-            self.mixer.set(program, level);
+        fn set_volume(&mut self, channel: &str, level: Level) {
+            self.mixer.set(channel, level);
         }
 
         fn look_at(&self, path: &Path) -> Look {
@@ -469,6 +470,7 @@ pub mod demo {
                 has_apo: false,
             };
             let channel = |program: &str, volume, peak| Channel {
+                id: format!("{program}|a"),
                 program: program.into(),
                 path: None,
                 level: Level {
@@ -668,10 +670,10 @@ pub mod demo {
             self.log.borrow_mut().pace = pace;
         }
 
-        fn set_volume(&mut self, program: &str, level: Level) {
+        fn set_volume(&mut self, channel: &str, level: Level) {
             let channels = &mut self.log.borrow_mut().mixer.channels;
-            let own = channels.iter_mut().filter(|c| c.program == program);
-            own.for_each(|channel| channel.level = level);
+            let own = channels.iter_mut().filter(|c| c.id == channel);
+            own.for_each(|c| c.level = level);
         }
 
         fn look_at(&self, _: &Path) -> Look {

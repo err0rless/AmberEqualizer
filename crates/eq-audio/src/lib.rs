@@ -128,9 +128,12 @@ pub struct Level {
 /// Stands for the sounds of Windows itself in [`Channel::program`].
 pub const SYSTEM_SOUNDS: &str = "";
 
-/// A program that can play something.
+/// A program that can play something on a device.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
+    /// Tells channels apart. The same program has one for each device, with a
+    /// volume of its own.
+    pub id: String,
     /// Name of its file, like `game.exe`.
     pub program: String,
     pub path: Option<std::path::PathBuf>,

@@ -1,9 +1,9 @@
 //! Volumes of single programs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{TextureHandle, TextureOptions};
-use eq_audio::{Level, MixerStatus, Pace};
+use eq_audio::{Channel, Level, MixerStatus, Pace};
 
 use super::*;
 use crate::mixer::{Volumes, is_caller, is_calling};
@@ -18,7 +18,10 @@ struct Face {
 #[derive(Default)]
 pub(super) struct Mixing {
     pub(super) status: MixerStatus,
+    /// Volumes that were set, by the id of the channel.
     applied: Volumes,
+    /// Channels of the last look.
+    known: BTreeSet<String>,
     /// Moved by the user, but Windows has not confirmed it yet.
     moved: Volumes,
     faces: BTreeMap<String, Face>,
@@ -57,56 +60,76 @@ impl App {
         let mixing = &mut self.mixing;
         mixing.status = status;
         let rest = 0.05f32.powf(ctx.input(|i| i.stable_dt).min(0.25));
+        mixing.peaks.values_mut().for_each(|peak| *peak *= rest);
         for channel in &mixing.status.channels {
             let shown = mixing.peaks.entry(channel.program.clone()).or_default();
-            *shown = channel.peak.max(*shown * rest);
+            *shown = channel.peak.max(*shown);
         }
-        mixing.moved.clear();
         let channels = &mixing.status.channels;
+        mixing
+            .peaks
+            .retain(|program, _| channels.iter().any(|c| c.program == *program));
+        mixing.moved.clear();
         // A program that starts again gets its volume again.
         mixing
             .applied
-            .retain(|program, _| channels.iter().any(|c| c.program == *program));
-        self.apply_volumes(None);
-    }
+            .retain(|id, _| channels.iter().any(|c| c.id == *id));
+        let ids: BTreeSet<String> = channels.iter().map(|c| c.id.clone()).collect();
+        if !ids.is_subset(&mixing.known) {
+            // It may be a game. Its volume would jump if that was noticed later.
+            self.games_at = 0.0;
+            self.follow_games(ctx);
+        }
+        self.mixing.known = ids;
 
-    /// Sets what has to change, for all programs or one.
-    fn apply_volumes(&mut self, only: Option<&str>) {
+        let held = self.model.session.mixer.held();
         let status = &self.mixing.status;
-        let mut channels = status.channels.clone();
-        channels.retain(|c| only.is_none_or(|program| c.program == program));
         let session = &mut self.model.session;
         let changes = session.mixer.follow(
             session.games.active().map(|g| &g.volumes),
             is_calling(&status.recording),
-            &channels,
+            &status.channels,
             &mut self.mixing.applied,
         );
-        for (program, level) in changes {
-            self.backend.set_volume(&program, level);
+        self.set_volumes(changes, held);
+    }
+
+    /// `held` is the number of volumes that had to be restored before.
+    fn set_volumes(&mut self, changes: Vec<(String, Level)>, held: usize) {
+        if self.model.session.mixer.held() > held {
+            // After a crash nobody would know the usual volumes any more. If it
+            // fails, the regular attempts will tell.
+            let _ = self.model.save_session();
+        }
+        for (channel, level) in changes {
+            self.backend.set_volume(&channel, level);
         }
     }
 
     fn choose_volume(&mut self, program: &str, level: Level) {
-        let channels = &self.mixing.status.channels;
-        let Some(channel) = channels.iter().find(|c| c.program == program) else {
-            return;
-        };
         let session = &mut self.model.session;
-        let volumes = session.games.active_mut().map(|g| &mut g.volumes);
-        if session.mixer.choose(volumes, channel, level) {
-            self.backend.set_volume(program, level);
+        let held = session.mixer.held();
+        let calling = is_calling(&self.mixing.status.recording);
+        let mut changes = Vec::new();
+        let channels = self.mixing.status.channels.iter();
+        for channel in channels.filter(|c| c.program == program) {
+            let volumes = session.games.active_mut().map(|g| &mut g.volumes);
+            let applied = &mut self.mixing.applied;
+            let level = session
+                .mixer
+                .choose(volumes, calling, channel, level, applied);
+            changes.push((channel.id.clone(), level));
         }
         self.mixing.moved.insert(program.into(), level);
-        self.apply_volumes(Some(program));
+        self.set_volumes(changes, held);
     }
 
     /// Without this app nobody would change them back.
     pub(super) fn restore_volumes(&mut self) {
         let mixer = &mut self.model.session.mixer;
         let channels = &self.mixing.status.channels;
-        for (program, level) in mixer.follow(None, false, channels, &mut Volumes::new()) {
-            self.backend.set_volume(&program, level);
+        for (channel, level) in mixer.follow(None, false, channels, &mut Volumes::new()) {
+            self.backend.set_volume(&channel, level);
         }
     }
 
@@ -141,9 +164,17 @@ impl App {
             let face = self.mixing.faces.get(program).map(|f| f.name.clone());
             game.or(face).unwrap_or_else(|| volume::plain_name(program))
         };
-        let mut rows: Vec<Row> = status
-            .channels
-            .iter()
+        // A program may have channels on several devices. The one that plays counts.
+        let mut channels: Vec<&Channel> = Vec::new();
+        for channel in &status.channels {
+            match channels.iter_mut().find(|c| c.program == channel.program) {
+                Some(known) if channel.is_active && !known.is_active => *known = channel,
+                Some(_) => {}
+                None => channels.push(channel),
+            }
+        }
+        let mut rows: Vec<Row> = channels
+            .into_iter()
             .map(|channel| {
                 let program = &*channel.program;
                 let moved = self.mixing.moved.get(program).copied();
@@ -151,7 +182,9 @@ impl App {
                     program,
                     name: name_of(program),
                     icon: self.mixing.faces.get(program).and_then(|f| f.icon.as_ref()),
-                    level: moved.unwrap_or_else(|| session.mixer.chosen(volumes, channel)),
+                    level: moved.unwrap_or_else(|| {
+                        session.mixer.chosen(calling, channel, &self.mixing.applied)
+                    }),
                     peak: self.mixing.peaks.get(program).copied().unwrap_or(0.0),
                     is_active: channel.is_active,
                     state: if session.mixer.is_lowered(program, calling) {

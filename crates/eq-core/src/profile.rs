@@ -68,7 +68,8 @@ impl Band {
     pub const DEFAULT_Q: f32 = 1.41;
     pub const SHELF_Q: f32 = 0.71;
     pub const DEFAULT_THRESHOLD: f32 = -30.0;
-    /// The full gain is reached this far above the threshold.
+    /// The gain changes over this many decibels above the threshold, or more for a
+    /// large gain.
     pub const DYNAMIC_RANGE: f32 = 12.0;
 
     pub fn new(kind: FilterKind, freq: f32, gain_db: f32, q: f32) -> Self {
@@ -110,7 +111,9 @@ impl Band {
         let Some(threshold) = self.threshold_db.filter(|_| self.kind.has_gain()) else {
             return 1.0;
         };
-        let loud = ((level_db - threshold) / Self::DYNAMIC_RANGE).clamp(0.0, 1.0);
+        // A louder sound must not come out quieter than a softer one.
+        let range = Self::DYNAMIC_RANGE.max(1.25 * self.gain_db.abs());
+        let loud = ((level_db - threshold) / range).clamp(0.0, 1.0);
         if self.gain_db < 0.0 { loud } else { 1.0 - loud }
     }
 
@@ -123,15 +126,11 @@ impl Band {
         }
     }
 
-    /// Whether full scale has to be avoided because of the band. A dynamic one does
-    /// not help either: until it works, the sound is as loud as without it.
+    /// Whether the band can make a loud sound louder. A dynamic cut does not help
+    /// the others: until it works, the sound is as loud as without it. A dynamic
+    /// boost still applies when a loud sound starts.
     fn needs_headroom(&self) -> bool {
-        match self.threshold_db {
-            Some(threshold) if self.is_dynamic() => {
-                self.gain_db > 0.0 && threshold + Self::DYNAMIC_RANGE + self.gain_db > 0.0
-            }
-            _ => true,
-        }
+        !self.is_dynamic() || self.gain_db > 0.0
     }
 
     /// Clamps every parameter into its range; non finite values become neutral.
@@ -311,10 +310,13 @@ mod tests {
             [1.0, 0.5, 0.0]
         );
         assert_eq!(Band::peak(100.0, 6.0, 1.0).share(-50.0), 1.0);
+        let deep = Band::peak(100.0, -15.0, 1.0).with_threshold(-30.0);
+        let output = |level: f32| level + deep.share(level) * deep.gain_db;
+        assert!((-40..0).all(|l| output(l as f32 + 1.0) > output(l as f32)));
     }
 
     #[test]
-    fn only_loud_sounds_need_headroom() {
+    fn dynamic_bands_get_enough_headroom() {
         let preamp = |band: Band| {
             Profile {
                 bands: vec![Band::peak(1000.0, 4.0, 1.0), band],
@@ -326,10 +328,6 @@ mod tests {
         assert!(near(preamp(Band::peak(1000.0, 5.0, 1.0)), -9.0));
         assert!(near(
             preamp(Band::peak(1000.0, 5.0, 1.0).with_threshold(-30.0)),
-            -4.0
-        ));
-        assert!(near(
-            preamp(Band::peak(1000.0, 5.0, 1.0).with_threshold(-5.0)),
             -9.0
         ));
         assert!(near(preamp(Band::peak(1000.0, -4.0, 1.0)), 0.0));
