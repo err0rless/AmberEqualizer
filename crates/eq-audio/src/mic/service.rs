@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -159,11 +160,11 @@ impl Shared {
 
     fn serve(&self, memory: &Memory) {
         // The count outlives the app.
-        let counted = AtomicU64::new(memory.gaps());
+        let counted = Cell::new(memory.gaps());
         let watch = || {
             self.checked.store(memory.last_check(), Relaxed);
             let gaps = memory.gaps();
-            let new = gaps - counted.swap(gaps, Relaxed);
+            let new = gaps - counted.replace(gaps);
             self.gaps.fetch_add(new, Relaxed);
         };
         while !self.quit.load(Relaxed) {

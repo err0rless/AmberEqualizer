@@ -159,10 +159,7 @@ impl Shared {
     }
 
     fn set_state(&self, state: State) {
-        let mut current = lock(&self.state);
-        if *current != state {
-            *current = state;
-        }
+        *lock(&self.state) = state;
     }
 
     /// Reports the audio that was just produced. Called on the audio thread, so
