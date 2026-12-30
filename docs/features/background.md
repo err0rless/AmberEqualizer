@@ -1,4 +1,4 @@
-# Tray, starting and quitting, language, logo
+# Tray, starting and quitting, shortcuts, language, logo
 
 ## Tray
 
@@ -31,6 +31,17 @@ The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../cr
 - 'Start with Windows' runs the app with `--minimized`. eframe shows the window after the first frame, so it is hidden after two frames (`hide_in`).
 - Only one instance runs (`SingleInstance` in [platform.rs](../../crates/eq-gui/src/platform.rs)), unless `RUST_EQ_DATA` is set.
 - Up to v2 the file was called `rust-eq.exe`. `adopt_autostart` in [platform.rs](../../crates/eq-gui/src/platform.rs) moves the entry for automatic start to the present file if the old one lies next to it or is gone, and [shortcut.rs](../../crates/eq-gui/src/shortcut.rs) does the same for an icon pinned to the taskbar next to it. Other shortcuts stay with the old file. The app never deletes it.
+
+## Shortcuts
+
+Four things have a key that works in all programs: muting, noise removal, the equalizer and the output device (`Shortcut`). They are set on the Settings page, the one for muting also on the Mic page.
+
+- The keys are registered with `RegisterHotKey`, the ordinary way of Windows ([keys.rs](../../crates/eq-audio/src/keys.rs)). There is no keyboard hook, and the app doesn't read other keys. Other programs don't get the key meanwhile. If another program has registered it first, the page says so.
+- Only muting has a key from the start. Any other key may already do something in a game, so the user chooses.
+- Each key does one thing. Choosing one that is in use moves it (`Session::set_key`) and tells the user.
+- `RegisterHotKey` only reacts to the exact combination, but players hold Shift to run. Keys that nobody combines are therefore also registered with Shift and Alt, and with Ctrl except for Pause: Ctrl+Pause is Break, which stops programs.
+- The thread hands all keys but the one for muting to the app and wakes it, so they work while the window is hidden (`App::use_shortcut`). A short sound confirms them.
+- The key for the output goes through the active devices in the order of Windows and skips those that are turned off below it (`Shortcuts::skipped`). When relaying, it changes the device that the user listens on instead of the Windows default.
 
 ## Language
 

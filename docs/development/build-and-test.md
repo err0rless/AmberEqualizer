@@ -43,7 +43,7 @@ The Linux and Windows builds have separate target folders (`target`, `target/win
 | `measures_gaps` | How often the microphone breaks up with the real networks. 10 seconds, or `RUST_EQ_SECONDS` |
 | `the_volume_of_a_program` | Changing the volume of a program |
 | `only_the_sound_of` | Recording the sound of a single program |
-| `the_microphone_is_muted` | Muting the default microphone for a moment |
+| `the_microphone_is_muted` | Muting the default microphone for a moment, also with the key |
 | `the_official_installer` | Downloading Equalizer APO and its checksum. Uses the internet, installs nothing |
 | `relay_applies_the_curve` | Relaying. Needs two output devices |
 

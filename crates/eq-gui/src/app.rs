@@ -6,6 +6,7 @@ mod check;
 mod dialogs;
 mod games;
 mod installation;
+mod keys;
 mod microphone;
 mod notices;
 mod presets;
@@ -27,7 +28,7 @@ use eframe::egui::{
     self, CentralPanel, Context, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Order,
     Popup, Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
-use eq_audio::{Device, MicStatus, MuteSettings, MuteStatus, State, Status};
+use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
@@ -125,6 +126,7 @@ pub struct App {
     /// When to ask again whether anything may move.
     animations_at: f64,
     mic: MicState,
+    keys: keys::Keys,
     autostart: bool,
 
     applied: Option<Applied>,
@@ -199,6 +201,7 @@ impl App {
             glass: Vec::new(),
             animations_at: 0.0,
             mic: MicState::default(),
+            keys: keys::Keys::load(dir),
             autostart: backend.autostart(),
             apo_error: None,
             installing: installation::Installing::default(),
@@ -257,7 +260,10 @@ impl App {
         }
         match left {
             // It would play the recording without a way to stop it.
-            Page::Microphone => self.mic.test.stop(),
+            Page::Microphone => {
+                self.mic.test.stop();
+                self.keys.stop();
+            }
             // What was found may no longer be true later.
             Page::Settings => {
                 self.check = Check::Idle;
@@ -371,7 +377,7 @@ impl App {
         self.follow_games(ctx);
         self.update_mixer(ctx);
         self.update_recordings(ctx);
-        self.update_mute();
+        self.update_keys(ctx);
         self.update_check();
         self.update_measuring(ctx);
         if !self.visible {

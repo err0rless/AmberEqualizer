@@ -15,6 +15,7 @@ mod outputs;
 mod platform;
 #[cfg(windows)]
 mod shortcut;
+mod sounds;
 mod theme;
 #[cfg(windows)]
 mod tray;

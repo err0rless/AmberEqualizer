@@ -19,12 +19,14 @@ mod engine;
 #[cfg(windows)]
 mod facts;
 #[cfg(windows)]
+pub mod file;
+#[cfg(windows)]
 mod installer;
+#[cfg(windows)]
+mod keys;
 mod mic;
 #[cfg(windows)]
 mod mixer;
-#[cfg(windows)]
-mod mute;
 #[cfg(windows)]
 mod player;
 #[cfg(windows)]
@@ -45,12 +47,12 @@ pub use facts::gather;
 #[cfg(windows)]
 pub use installer::Installation;
 #[cfg(windows)]
+pub use keys::HotKeys;
+#[cfg(windows)]
 pub use mic::{Factory, MicEngine};
 pub use mic::{MicStatus, VoiceFilter};
 #[cfg(windows)]
 pub use mixer::Mixer;
-#[cfg(windows)]
-pub use mute::MuteSwitch;
 #[cfg(windows)]
 pub use player::play;
 #[cfg(windows)]
@@ -184,29 +186,38 @@ pub struct MixerStatus {
     pub is_settled: bool,
 }
 
-/// A key that mutes the microphone in all programs.
+/// A key that works in all programs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MuteKey {
+pub enum HotKey {
     Pause,
     ScrollLock,
     F8,
     F9,
     F10,
-    /// Keyboards lack it, but a button of a mouse can stand for it.
+    /// Keyboards lack these four, but buttons of a mouse can stand for them.
     F13,
+    F14,
+    F15,
+    F16,
     CtrlAltM,
+    CtrlAltN,
+    CtrlAltE,
+    CtrlAltO,
 }
 
-impl MuteKey {
-    pub const ALL: [Self; 7] = [
+impl HotKey {
+    /// Keys that fit any shortcut.
+    pub const ALL: [Self; 9] = [
         Self::Pause,
         Self::ScrollLock,
         Self::F8,
         Self::F9,
         Self::F10,
         Self::F13,
-        Self::CtrlAltM,
+        Self::F14,
+        Self::F15,
+        Self::F16,
     ];
 
     /// As it is printed on keyboards.
@@ -218,26 +229,60 @@ impl MuteKey {
             Self::F9 => "F9",
             Self::F10 => "F10",
             Self::F13 => "F13",
+            Self::F14 => "F14",
+            Self::F15 => "F15",
+            Self::F16 => "F16",
             Self::CtrlAltM => "Ctrl + Alt + M",
+            Self::CtrlAltN => "Ctrl + Alt + N",
+            Self::CtrlAltE => "Ctrl + Alt + E",
+            Self::CtrlAltO => "Ctrl + Alt + O",
         }
     }
 }
 
+/// What a key can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Mutes the microphone in all programs.
+    Mute,
+    /// Turns noise removal on or off.
+    Noise,
+    Equalizer,
+    /// Goes on to the next output.
+    Output,
+}
+
+impl Shortcut {
+    pub const ALL: [Self; 4] = [Self::Mute, Self::Noise, Self::Equalizer, Self::Output];
+
+    /// A key that only this one offers, by its first letter in English.
+    pub fn letter(self) -> HotKey {
+        match self {
+            Self::Mute => HotKey::CtrlAltM,
+            Self::Noise => HotKey::CtrlAltN,
+            Self::Equalizer => HotKey::CtrlAltE,
+            Self::Output => HotKey::CtrlAltO,
+        }
+    }
+}
+
+/// What the key for muting plays when the microphone is off, and when it is on again.
+pub type MuteSounds = [std::sync::Arc<Vec<f32>>; 2];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MuteSettings {
-    /// [`Device::id`] of the microphone.
-    pub device: Option<String>,
-    pub key: Option<MuteKey>,
-    /// The key also plays a sound.
-    pub sound: bool,
+pub struct KeySettings {
+    /// [`Device::id`] of the microphone to mute.
+    pub microphone: Option<String>,
+    /// In the order of [`Shortcut::ALL`].
+    pub keys: [Option<HotKey>; 4],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MuteStatus {
-    /// By this app or by anyone else.
+pub struct KeyStatus {
+    /// The microphone is muted, by this app or by anyone else.
     pub is_muted: bool,
-    /// Another program uses the key.
-    pub key_is_taken: bool,
+    /// Other programs use the keys of these.
+    pub taken: Vec<Shortcut>,
 }
 
 /// What an installation of Equalizer APO is doing.

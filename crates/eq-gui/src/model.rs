@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eq_audio::Device;
+use eq_audio::{Device, HotKey, Shortcut};
 use eq_core::storage::{LoadError, read_json, set_aside, write_json};
 use eq_core::{
     Band, Category, FilterKind, Language, MAX_BANDS, Preset, PresetLibrary, Profile, tr,
@@ -41,6 +41,48 @@ pub enum OutputMethod {
     Relay,
 }
 
+/// Keys that work in all programs, apart from the one for muting.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcuts {
+    noise: Option<HotKey>,
+    equalizer: Option<HotKey>,
+    output: Option<HotKey>,
+    /// They also play a sound.
+    pub sound: bool,
+    /// Guids of the outputs that the key for the output passes over.
+    skipped: Vec<String>,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            // Any key may already do something in a game, so the user chooses.
+            noise: None,
+            equalizer: None,
+            output: None,
+            sound: true,
+            skipped: Vec::new(),
+        }
+    }
+}
+
+impl Shortcuts {
+    /// Whether the key for the output switches to this one.
+    pub fn has(&self, device: &Device) -> bool {
+        !self.skipped.iter().any(|guid| guid == device.guid())
+    }
+
+    pub fn set(&mut self, device: &Device, on: bool) {
+        if on != self.has(device) {
+            self.skipped.retain(|guid| guid != device.guid());
+            if !on {
+                self.skipped.push(device.guid().into());
+            }
+        }
+    }
+}
+
 /// Everything that is restored on the next start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +96,7 @@ pub struct Session {
     pub games: Games,
     pub mixer: Mixer,
     pub outputs: Outputs,
+    pub shortcuts: Shortcuts,
     /// Closing the window leaves the app running.
     pub close_to_tray: bool,
     /// The user has been told where the app is then.
@@ -75,6 +118,7 @@ impl Default for Session {
             games: Games::default(),
             mixer: Mixer::default(),
             outputs: Outputs::default(),
+            shortcuts: Shortcuts::default(),
             close_to_tray: true,
             tray_explained: false,
             logo: Logo::default(),
@@ -130,6 +174,33 @@ impl Session {
     pub fn game_of_sound(&self) -> Option<&Game> {
         self.games.before(self.preset_id.as_ref())?;
         self.games.active()
+    }
+
+    /// In the order of [`Shortcut::ALL`].
+    pub fn keys(&self) -> [Option<HotKey>; 4] {
+        let others = &self.shortcuts;
+        let mute = self.microphone.mute_key;
+        [mute, others.noise, others.equalizer, others.output]
+    }
+
+    fn key_mut(&mut self, shortcut: Shortcut) -> &mut Option<HotKey> {
+        match shortcut {
+            Shortcut::Mute => &mut self.microphone.mute_key,
+            Shortcut::Noise => &mut self.shortcuts.noise,
+            Shortcut::Equalizer => &mut self.shortcuts.equalizer,
+            Shortcut::Output => &mut self.shortcuts.output,
+        }
+    }
+
+    /// A key can only do one thing. Returns the shortcut that has lost it.
+    pub fn set_key(&mut self, shortcut: Shortcut, key: Option<HotKey>) -> Option<Shortcut> {
+        let mut others = Shortcut::ALL.into_iter().filter(|s| *s != shortcut);
+        let before = others.find(|s| key.is_some() && *self.key_mut(*s) == key);
+        if let Some(before) = before {
+            *self.key_mut(before) = None;
+        }
+        *self.key_mut(shortcut) = key;
+        before
     }
 }
 
@@ -200,6 +271,11 @@ impl Model {
         self.session.language = Some(language);
         speak(language);
         self.library.translate();
+    }
+
+    /// Where everything is saved.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     pub fn library(&self) -> &PresetLibrary {

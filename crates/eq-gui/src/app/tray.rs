@@ -82,7 +82,7 @@ impl App {
     pub(super) fn update_tray(&mut self, ctx: &Context) {
         self.backend.set_logo(self.model.session.logo);
         let mut title = format!("{} · {}", crate::logo::NAME, self.sound_name());
-        let is_muted = self.mic.mute.is_muted;
+        let is_muted = self.keys.status.is_muted;
         if is_muted {
             title += tr(" · 마이크 음소거됨", " · Microphone muted");
         }

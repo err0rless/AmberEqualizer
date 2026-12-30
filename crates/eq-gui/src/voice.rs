@@ -5,9 +5,11 @@ mod enrollment;
 mod live;
 mod test;
 
-use eq_audio::MuteKey;
+use eq_audio::HotKey;
 use eq_voice::{LockState, VoiceConfig};
 use serde::{Deserialize, Serialize};
+
+use crate::sounds::MuteSound;
 
 pub use enrollment::Enrollment;
 #[cfg(windows)]
@@ -22,9 +24,9 @@ pub struct Microphone {
     pub device: Option<String>,
     pub voice: VoiceConfig,
     /// Mutes the microphone in all programs.
-    pub mute_key: Option<MuteKey>,
-    /// The key also plays a sound.
-    pub mute_sound: bool,
+    pub mute_key: Option<HotKey>,
+    /// What the key plays.
+    pub mute_signal: MuteSound,
 }
 
 impl Default for Microphone {
@@ -34,8 +36,8 @@ impl Default for Microphone {
             device: None,
             voice: VoiceConfig::default(),
             // Nothing else needs it, neither games nor Windows.
-            mute_key: Some(MuteKey::Pause),
-            mute_sound: true,
+            mute_key: Some(HotKey::Pause),
+            mute_signal: MuteSound::default(),
         }
     }
 }

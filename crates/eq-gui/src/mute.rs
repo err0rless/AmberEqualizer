@@ -1,16 +1,4 @@
-//! Marks and sounds for a muted microphone.
-
-use crate::measuring::tones;
-
-/// Falling notes when it is muted, rising ones when it is on again. Quieter than those
-/// that announce something in a game.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn sounds() -> [Vec<f32>; 2] {
-    const LEVEL: f32 = 0.16;
-    const SPACING: f32 = 0.09;
-    let (low, high) = (523.3, 784.0);
-    [[high, low], [low, high]].map(|notes| tones(&notes, LEVEL, SPACING))
-}
+//! The mark for a muted microphone.
 
 /// Puts a red dot on a square icon of RGBA pixels.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -52,16 +40,6 @@ mod tests {
                 let far = at(size / 3, size / 3);
                 assert_eq!(marked[far..far + 4], plain[far..far + 4]);
             }
-        }
-    }
-
-    #[test]
-    fn the_sounds_are_short() {
-        let [off, on] = sounds();
-        assert_ne!(off, on);
-        for sound in [off, on] {
-            assert!(sound.len() < eq_audio::RATE as usize / 2);
-            assert!(sound.iter().all(|x| x.abs() < 0.3));
         }
     }
 }

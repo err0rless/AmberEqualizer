@@ -45,7 +45,7 @@ fn expect_english(ui: &Ui, place: &str) {
 
 #[test]
 fn the_language_changes_at_once_and_is_remembered() {
-    let mut ui = Ui::with("language", name_devices);
+    let mut ui = Ui::with("language", name_devices).tall();
     for page in PAGES {
         ui.app().page = page;
         ui.harness.run_steps(20);

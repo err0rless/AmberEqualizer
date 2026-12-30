@@ -5,12 +5,14 @@ use eframe::egui::{
     Align2, Color32, CornerRadius, Rect, Sense, Shape, TextureHandle, Ui, Vec2, WidgetInfo,
     WidgetType, pos2, vec2,
 };
+use eq_audio::{Device, HotKey, KeyStatus, Shortcut};
 use eq_core::{Language, language, tr};
 
 use super::motion::{self, Spring};
 use super::page::{
     caption, cell, column, findings, footnote, group, heading, separator, switch_row,
 };
+use super::shortcuts;
 use super::widgets::{
     Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, segmented, spinner,
     text,
@@ -27,6 +29,7 @@ pub enum Action {
     Check,
     Remedy(Remedy),
     Autostart(bool),
+    Key(Shortcut, Option<HotKey>),
     Language(Language),
     Credits,
 }
@@ -39,6 +42,9 @@ pub enum CheckView<'a> {
 
 pub struct View<'a> {
     pub autostart: bool,
+    pub keys: &'a KeyStatus,
+    /// To switch between.
+    pub devices: &'a [Device],
     pub check: CheckView<'a>,
     pub logos: &'a [(Logo, TextureHandle)],
 }
@@ -80,6 +86,20 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                     ),
                 );
             });
+            caption(ui, tr("단축키", "Shortcuts"));
+            group(ui, "shortcuts", |ui| {
+                let rows = shortcuts::rows(ui, session, view.keys, view.devices);
+                if let Some((shortcut, key)) = rows {
+                    action = Some(Action::Key(shortcut, key));
+                }
+            });
+            footnote(
+                ui,
+                tr(
+                    "게임을 포함한 모든 프로그램에서 동작합니다. 고른 키는 게임에 전달되지 않습니다.",
+                    "They work in all programs, games included. Games don't get the keys that you choose.",
+                ),
+            );
             caption(ui, tr("화면", "Appearance"));
             group(ui, "appearance", |ui| {
                 cell(ui, |ui| languages(ui, &mut action));

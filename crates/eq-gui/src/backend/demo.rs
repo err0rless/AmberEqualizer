@@ -35,8 +35,11 @@ pub struct Log {
     /// What the icon says.
     pub tray: String,
     pub tray_is_marked: bool,
-    pub mute: MuteSettings,
-    pub mute_status: MuteStatus,
+    pub keys: KeySettings,
+    pub key_status: KeyStatus,
+    /// Keys that the user presses.
+    pub pressed: Vec<Shortcut>,
+    pub mute_sounds: Option<MuteSounds>,
     pub logo: Logo,
     pub tray_explained: usize,
     /// To be picked from the menu.
@@ -67,6 +70,7 @@ pub struct DemoBackend {
     pub microphones: Vec<Device>,
     pub apo_installed: bool,
     pub import: Option<PathBuf>,
+    pub sound: Option<PathBuf>,
     phase: usize,
 }
 
@@ -168,6 +172,7 @@ impl DemoBackend {
             ],
             apo_installed: true,
             import: None,
+            sound: None,
             phase: 0,
         }
     }
@@ -328,16 +333,24 @@ impl Backend for DemoBackend {
         self.log.borrow_mut().voice = config.cloned();
     }
 
-    fn set_mute(&mut self, settings: MuteSettings) {
-        self.log.borrow_mut().mute = settings;
+    fn set_keys(&mut self, settings: KeySettings) {
+        self.log.borrow_mut().keys = settings;
     }
 
-    fn mute_status(&self) -> MuteStatus {
-        self.log.borrow().mute_status.clone()
+    fn key_status(&self) -> KeyStatus {
+        self.log.borrow().key_status.clone()
+    }
+
+    fn pressed_key(&mut self) -> Option<Shortcut> {
+        self.log.borrow_mut().pressed.pop()
+    }
+
+    fn set_mute_sounds(&mut self, sounds: Option<MuteSounds>) {
+        self.log.borrow_mut().mute_sounds = sounds;
     }
 
     fn toggle_mute(&mut self) {
-        self.log.borrow_mut().mute_status.is_muted ^= true;
+        self.log.borrow_mut().key_status.is_muted ^= true;
     }
 
     /// Synthetic speech, much faster than in reality.
@@ -382,6 +395,11 @@ impl Backend for DemoBackend {
             }
             Ok(())
         }))))
+    }
+
+    fn read_sound(&self, path: &Path) -> Result<Vec<f32>, String> {
+        let file = std::fs::read(path).map_err(|e| e.to_string())?;
+        crate::sounds::from_wav(&file).ok_or_else(|| "demo".into())
     }
 
     fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
@@ -479,6 +497,10 @@ impl Backend for DemoBackend {
 
     fn pick_program(&self) -> Option<PathBuf> {
         None
+    }
+
+    fn pick_sound(&self) -> Option<PathBuf> {
+        self.sound.clone()
     }
 
     fn pick_import(&self) -> Option<PathBuf> {

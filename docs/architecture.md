@@ -40,7 +40,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | `eq-tray` | [tray.rs](../crates/eq-gui/src/tray.rs) | The tray icon. Wakes the UI every 0.5 s while the window is hidden |
 | `eq-mic` | [mic/service.rs](../crates/eq-audio/src/mic/service.rs) | Waits for the plugin and wakes the four workers, one for each possible stream of the microphone, which run the filters |
 | `eq-mixer` | [mixer.rs](../crates/eq-audio/src/mixer.rs) | Reads and changes the volumes of programs |
-| `eq-mute` | [mute.rs](../crates/eq-audio/src/mute.rs) | Owns the mute key, mutes the microphone and looks every 0.5 s whether it is muted |
+| `eq-keys` | [keys.rs](../crates/eq-audio/src/keys.rs) | Owns the keys that work in all programs, mutes the microphone and looks every 0.5 s whether it is muted |
 | `eq-audio` | [engine.rs](../crates/eq-audio/src/engine.rs) | Captures the output for the spectrum, or relays it |
 | `eq-devices` | [engine.rs](../crates/eq-audio/src/engine.rs) | Looks for devices every second |
 | `eq-record`, `eq-program`, `eq-player` | [sync.rs](../crates/eq-audio/src/sync.rs) (`Task`) | Record the microphone or a program, and play sounds of the app. They only exist meanwhile |
@@ -76,6 +76,7 @@ While the window is hidden, everything except `draw` runs. Never put work into `
 | --- | --- |
 | `%APPDATA%\rust-eq\session.json` | `Session` |
 | `%APPDATA%\rust-eq\presets.json` | The user's presets |
+| `%APPDATA%\rust-eq\sounds` | `mute.wav` and `unmute.wav`, if the user has made sounds for the mute key |
 | `%ProgramData%\rust-eq\eq-bridge-<hash>.dll` | The plugin. A loaded DLL is locked, so new contents get a new name |
 | `%TEMP%\rust-eq-setup` | The installer of Equalizer APO while it is used |
 | `rust-eq.txt` in the config folder of Equalizer APO | The only APO file that the app owns |

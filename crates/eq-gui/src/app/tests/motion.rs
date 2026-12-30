@@ -171,7 +171,7 @@ fn the_wish_for_no_animations_is_followed_while_running() {
 
 #[test]
 fn a_page_can_be_used_before_it_has_arrived() {
-    let mut ui = Ui::new("early");
+    let mut ui = Ui::new("early").tall();
     ui.click("설정");
     let at = ui.center("오픈 소스 정보");
     ui.click("소리");
@@ -183,7 +183,7 @@ fn a_page_can_be_used_before_it_has_arrived() {
 
 #[test]
 fn what_fades_away_is_in_nobodys_way() {
-    let mut ui = Ui::new("ghost");
+    let mut ui = Ui::new("ghost").tall();
     ui.click("설정");
     let below = ui.center("오픈 소스 정보");
     tap(&mut ui, below);
@@ -249,8 +249,9 @@ fn a_menu_shrinks_back_however_it_is_closed() {
 
 #[test]
 fn a_dialog_turns_around_where_it_is() {
-    let mut ui = quiet("turn", |_| {});
+    let mut ui = quiet("turn", |_| {}).tall();
     ui.app().page = Page::Settings;
+    ui.harness.step();
     settle(&mut ui, "the page");
     let row = ui.center("오픈 소스 정보");
     let place = |ui: &Ui| {

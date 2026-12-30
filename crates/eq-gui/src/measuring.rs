@@ -87,7 +87,7 @@ fn falling_notes() -> Vec<f32> {
 }
 
 /// Notes that start `spacing` seconds apart.
-pub fn tones(notes: &[f32], level: f32, spacing: f32) -> Vec<f32> {
+fn tones(notes: &[f32], level: f32, spacing: f32) -> Vec<f32> {
     const LENGTH: f32 = 0.25;
     let rate = RATE as f32;
     let spacing = (spacing * rate) as usize;

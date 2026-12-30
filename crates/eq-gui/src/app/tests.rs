@@ -5,6 +5,7 @@ mod clicks;
 mod games;
 #[cfg(target_os = "linux")]
 mod glass;
+mod keys;
 mod language;
 mod meanwhile;
 mod microphone;
@@ -30,7 +31,7 @@ use eframe::egui::{
 };
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, HarnessBuilder};
-use eq_audio::{Facts, InstallStep, Mode, MuteKey, Use};
+use eq_audio::{Facts, HotKey, InstallStep, Mode, Shortcut, Use};
 
 use super::*;
 use crate::backend::TrayCommand;
@@ -85,6 +86,13 @@ impl Ui {
         let mut this = Self { harness, log, dir };
         this.run();
         this
+    }
+
+    /// Every page fits without scrolling.
+    fn tall(mut self) -> Self {
+        self.harness.set_size(vec2(1180.0, 1700.0));
+        self.run();
+        self
     }
 
     /// Lets about a third of a second pass. The app never stops repainting.
@@ -259,7 +267,7 @@ fn wait_until(ui: &mut Ui, what: &str, done: impl Fn(&mut App) -> bool) {
 
 #[test]
 fn authors_of_the_networks_are_named() {
-    let mut ui = Ui::new("credits");
+    let mut ui = Ui::new("credits").tall();
     ui.click("설정");
     ui.click("오픈 소스 정보");
     ui.harness.get_by_label("DPDFNet · 소음 제거");
@@ -311,7 +319,7 @@ fn volume_of(ui: &Ui, program: &str) -> eq_audio::Level {
 
 #[test]
 fn the_logo_can_be_chosen() {
-    let mut ui = Ui::new("logo");
+    let mut ui = Ui::new("logo").tall();
     ui.app().page = Page::Settings;
     ui.run();
     assert_eq!(ui.log.borrow().logo, Logo::Gem);

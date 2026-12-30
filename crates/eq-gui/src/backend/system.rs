@@ -6,8 +6,9 @@ use crate::platform::{self, MainWindow, MenuWindow, shell_open};
 use crate::shortcut;
 use crate::tray::Tray;
 use crate::voice::Live;
-use eq_audio::{Engine, MicEngine, Mixer, MuteSwitch, Task, apo::Apo};
+use eq_audio::{Engine, HotKeys, MicEngine, Mixer, Task, apo::Apo};
 use eq_core::{Band, tr};
+use std::sync::mpsc::{self, Receiver};
 
 /// Empty in builds without the plugin.
 static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
@@ -16,7 +17,8 @@ pub struct SystemBackend {
     engine: Engine,
     microphone: MicEngine,
     mixer: Mixer,
-    mute: MuteSwitch,
+    keys: HotKeys,
+    pressed: Receiver<Shortcut>,
     live: Arc<Live>,
     filtering: bool,
     apo: Option<Apo>,
@@ -33,6 +35,12 @@ pub struct SystemBackend {
 impl SystemBackend {
     pub fn new(window: MainWindow) -> io::Result<Self> {
         let apo = Apo::detect();
+        let (sender, pressed) = mpsc::channel();
+        let press = move |shortcut| {
+            let _ = sender.send(shortcut);
+            // It may be hidden behind a game.
+            window.pulse();
+        };
         Ok(Self {
             engine: Engine::start()?,
             microphone: MicEngine::start(if crate::is_separate() {
@@ -41,7 +49,8 @@ impl SystemBackend {
                 "Global"
             })?,
             mixer: Mixer::start()?,
-            mute: MuteSwitch::start(crate::mute::sounds().map(Arc::new))?,
+            keys: HotKeys::start(press)?,
+            pressed,
             live: Arc::default(),
             filtering: false,
             apo,
@@ -221,16 +230,24 @@ impl Backend for SystemBackend {
         }
     }
 
-    fn set_mute(&mut self, settings: MuteSettings) {
-        self.mute.set(settings);
+    fn set_keys(&mut self, settings: KeySettings) {
+        self.keys.set(settings);
     }
 
-    fn mute_status(&self) -> MuteStatus {
-        self.mute.status()
+    fn key_status(&self) -> KeyStatus {
+        self.keys.status()
+    }
+
+    fn pressed_key(&mut self) -> Option<Shortcut> {
+        self.pressed.try_recv().ok()
+    }
+
+    fn set_mute_sounds(&mut self, sounds: Option<MuteSounds>) {
+        self.keys.set_mute_sounds(sounds);
     }
 
     fn toggle_mute(&mut self) {
-        self.mute.toggle();
+        self.keys.toggle_mute();
     }
 
     fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
@@ -239,6 +256,11 @@ impl Backend for SystemBackend {
 
     fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
         Ok(Box::new(eq_audio::programs::record(name, sink)?))
+    }
+
+    fn read_sound(&self, path: &Path) -> Result<Vec<f32>, String> {
+        // Twice as much as is used, as it may start with silence.
+        eq_audio::file::read(path, 2.0 * crate::sounds::LONGEST)
     }
 
     fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
@@ -347,6 +369,14 @@ impl Backend for SystemBackend {
                 "Choose the program file of the game",
             ))
             .add_filter(tr("실행 파일", "Programs"), &["exe"])
+            .pick_file()
+    }
+
+    fn pick_sound(&self) -> Option<PathBuf> {
+        let kinds = ["wav", "mp3", "m4a", "aac", "flac", "wma"];
+        rfd::FileDialog::new()
+            .set_title(tr("소리 파일 선택", "Choose a sound file"))
+            .add_filter(tr("소리 파일", "Sound files"), &kinds)
             .pick_file()
     }
 

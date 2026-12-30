@@ -1,6 +1,7 @@
 //! The microphone: its filter, test recordings and the voice of the user.
 
 use eframe::egui::RectAlign;
+use eq_audio::Shortcut;
 use eq_core::tr;
 
 use super::*;
@@ -22,9 +23,6 @@ pub(super) struct MicState {
     reached: bool,
     /// Id of the microphone whose last one did not although the plugin is set up.
     pub(super) unreached: Option<String>,
-    pub(super) mute: MuteStatus,
-    /// What the backend knows.
-    mute_settings: Option<MuteSettings>,
     pub(super) input: LevelMeter,
     pub(super) output: LevelMeter,
 }
@@ -43,21 +41,6 @@ impl App {
     pub(super) fn needs_reboot(&self) -> bool {
         let device = self.microphone().map(|d| &d.id);
         device.is_some() && device == self.mic.unreached.as_ref()
-    }
-
-    /// Mutes the microphone in use, whether its sound is processed or not.
-    pub(super) fn update_mute(&mut self) {
-        let microphone = &self.model.session.microphone;
-        let settings = MuteSettings {
-            device: self.microphone().map(|d| d.id.clone()),
-            key: microphone.mute_key,
-            sound: microphone.mute_sound,
-        };
-        if self.mic.mute_settings.as_ref() != Some(&settings) {
-            self.backend.set_mute(settings.clone());
-            self.mic.mute_settings = Some(settings);
-        }
-        self.mic.mute = self.backend.mute_status();
     }
 
     /// Continues recordings that run in the background.
@@ -108,7 +91,7 @@ impl App {
                 d.name.clone()
             });
         let is_broken = self.microphone_notice().is_some();
-        let is_muted = self.mic.mute.is_muted;
+        let is_muted = self.keys.status.is_muted;
         let end = End {
             icon: if is_muted { Icon::MicMuted } else { Icon::Mic },
             name: &name,
@@ -162,7 +145,11 @@ impl App {
         let view = View {
             notice: notice.as_ref().map(|n| (&*n.text, n.remedy)),
             in_use: self.mic.status.streams > 0,
-            mute: &self.mic.mute,
+            key_status: &self.keys.status,
+            keys: self.model.session.keys(),
+            own_sounds: self.keys.has_own(),
+            recording: self.keys.recording(),
+            playing: self.keys.playing(),
             lock: self.mic.voice.lock,
             device: self.microphone().map(|d| d.name.clone()),
             input: self.mic.input.level(),
@@ -189,7 +176,18 @@ impl App {
                 backend.toggle_mute();
                 Ok(())
             }
+            Action::Key(key) => return self.set_key(ui.ctx(), Shortcut::Mute, key),
+            Action::TrySounds(sound) => self.try_mute_sounds(sound),
+            Action::PlaySound(which) => self.play_mute_sound(which),
+            Action::StopSound => {
+                self.keys.stop();
+                Ok(())
+            }
+            Action::RecordSound(which) => self.record_mute_sound(which),
+            Action::FinishSound => return self.finish_recording(ui.ctx()),
+            Action::PickSound(which) => return self.pick_mute_sound(ui.ctx(), which),
             Action::Record => {
+                self.keys.stop();
                 self.mic.reached = false;
                 self.mic.test.record(backend, &device)
             }
@@ -198,6 +196,7 @@ impl App {
                 Ok(())
             }
             Action::Play(heard) => {
+                self.keys.stop();
                 let config = &self.model.session.microphone.voice;
                 self.mic.test.play(backend, heard, config)
             }

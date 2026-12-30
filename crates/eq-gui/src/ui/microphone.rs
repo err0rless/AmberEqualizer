@@ -1,18 +1,19 @@
 //! The page for voice isolation.
 
 use eframe::egui::{Align, Layout, RichText, Ui, vec2};
-use eq_audio::{MuteKey, MuteStatus};
+use eq_audio::{HotKey, KeyStatus, Shortcut};
 use eq_core::tr;
 use eq_voice::{LockState, Tone};
 
-use super::menus::{noted_choice, picker, separator as menu_line};
 use super::page::{
     caption, cell, column, findings, group, heading, note, separator, state, switch_row,
 };
+use super::shortcuts::{self, key_picker};
 use super::widgets::{
     Emphasis, Icon, button, labelled_icon_button, progress, segmented, slider, spinner, switch,
 };
 use crate::finding::{Finding, Remedy};
+use crate::sounds::MuteSound;
 use crate::theme;
 use crate::voice::{Heard, Microphone, TEST_SECONDS, TestState};
 
@@ -23,6 +24,17 @@ pub enum Action {
     Record,
     Stop,
     Play(Heard),
+    /// For muting.
+    Key(Option<HotKey>),
+    /// Play the sounds of a choice, one after the other.
+    TrySounds(MuteSound),
+    /// Something with the sound for muting (0) or for the end of it (1).
+    PlaySound(usize),
+    RecordSound(usize),
+    PickSound(usize),
+    /// Use what has been recorded.
+    FinishSound,
+    StopSound,
     Autostart(bool),
     Remedy(Remedy),
 }
@@ -33,7 +45,15 @@ pub struct View<'a> {
     pub notice: Option<(&'a str, Remedy)>,
     /// Applications are using the microphone.
     pub in_use: bool,
-    pub mute: &'a MuteStatus,
+    pub key_status: &'a KeyStatus,
+    /// Of all shortcuts.
+    pub keys: [Option<HotKey>; 4],
+    /// Which of the two sounds for muting the user has made.
+    pub own_sounds: [bool; 2],
+    /// The one that is being recorded, with the finished part.
+    pub recording: Option<(usize, f32)>,
+    /// The one that is playing.
+    pub playing: Option<usize>,
     pub lock: LockState,
     /// Name of the microphone, if it is connected.
     pub device: Option<String>,
@@ -49,6 +69,10 @@ pub struct View<'a> {
 impl View<'_> {
     fn has_device(&self) -> bool {
         self.device.is_some()
+    }
+
+    fn is_key_taken(&self) -> bool {
+        self.key_status.taken.contains(&Shortcut::Mute)
     }
 }
 
@@ -110,7 +134,7 @@ fn mute(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Acti
             text,
             |ui| {
                 // While it is muted, the button is at the top.
-                if view.mute.is_muted {
+                if view.key_status.is_muted {
                     ui.label(RichText::new(tr("음소거됨", "Muted")).font(theme::semibold(15.0)));
                 } else if button(
                     ui,
@@ -128,11 +152,8 @@ fn mute(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Acti
     separator(ui, 0.0);
     cell(ui, |ui| {
         let title = tr("음소거 단축키", "Mute key");
-        let text = if view.mute.key_is_taken {
-            tr(
-                "다른 프로그램이 이 키를 쓰고 있어 동작하지 않습니다. 다른 키를 고르세요.",
-                "Another program uses this key, so it doesn't work. Choose another one.",
-            )
+        let text = if view.is_key_taken() {
+            shortcuts::taken()
         } else {
             tr(
                 "게임 중에도 한 번 누르면 꺼지고, 다시 누르면 켜집니다.",
@@ -140,43 +161,128 @@ fn mute(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Acti
             )
         };
         heading(ui, title, text, |ui| {
-            let off = tr("사용 안 함", "None");
-            let chosen = mic.mute_key.map_or(off, MuteKey::name);
-            picker(ui, title, chosen, 150.0, |ui| {
-                for key in MuteKey::ALL {
-                    let note = match key {
-                        MuteKey::F13 => tr("마우스 버튼에 지정", "For a mouse button"),
-                        _ => "",
-                    };
-                    if noted_choice(ui, key.name(), note, mic.mute_key == Some(key)).clicked() {
-                        mic.mute_key = Some(key);
-                    }
-                }
-                menu_line(ui);
-                if noted_choice(ui, off, "", mic.mute_key.is_none()).clicked() {
-                    mic.mute_key = None;
-                }
-            });
+            if let Some(key) = key_picker(ui, title, Shortcut::Mute, &view.keys) {
+                *action = Some(Action::Key(key));
+            }
         });
     });
     if mic.mute_key.is_some() {
         separator(ui, 0.0);
-        switch_row(
-            ui,
-            &mut mic.mute_sound,
-            tr("음소거 확인음", "Sound for the mute key"),
-            tr(
-                "단축키를 누르면 나만 들리는 짧은 소리로 알려 줍니다.",
-                "A short sound that only you hear tells you what the key did.",
-            ),
-        );
+        cell(ui, |ui| mute_sound(ui, mic, action));
+        match mic.mute_signal {
+            MuteSound::Off => {}
+            MuteSound::Own => {
+                for which in [0, 1] {
+                    separator(ui, 0.0);
+                    cell(ui, |ui| own_sound(ui, view, which, action));
+                }
+            }
+            _ => {
+                separator(ui, 0.0);
+                cell(ui, |ui| {
+                    let title = tr("들어 보기", "Listen");
+                    let text = tr("나만 들립니다.", "Only you hear them.");
+                    heading(ui, title, text, |ui| {
+                        // From right to left.
+                        for which in [1, 0] {
+                            play_button(ui, view, which, moment(which), action);
+                        }
+                    });
+                });
+            }
+        }
+    }
+}
+
+/// When a sound is heard.
+fn moment(which: usize) -> &'static str {
+    [tr("꺼질 때", "Muted"), tr("켜질 때", "Unmuted")][which]
+}
+
+fn mute_sound(ui: &mut Ui, mic: &mut Microphone, action: &mut Option<Action>) {
+    let text = tr(
+        "단축키를 누르면 나만 들리는 짧은 소리로 알려 줍니다.",
+        "A short sound that only you hear tells you what the key did.",
+    );
+    let title = tr("음소거 확인음", "Sound for the mute key");
+    heading(ui, title, text, |ui| {
+        let sounds = [
+            (MuteSound::Off, tr("끄기", "Off")),
+            (MuteSound::Bell, tr("종소리", "Bell")),
+            (MuteSound::Marimba, tr("마림바", "Marimba")),
+            (MuteSound::Beep, tr("신호음", "Beep")),
+            (MuteSound::Own, tr("내 소리", "My own")),
+        ];
+        let before = mic.mute_signal;
+        segmented(ui, &mut mic.mute_signal, &sounds);
+        if mic.mute_signal != before {
+            *action = Some(Action::TrySounds(mic.mute_signal));
+        }
+    });
+}
+
+fn play_button(ui: &mut Ui, view: &View, which: usize, name: &str, action: &mut Option<Action>) {
+    let is_playing = view.playing == Some(which);
+    let icon = if is_playing { Icon::Stop } else { Icon::Play };
+    if labelled_icon_button(ui, icon, name, Emphasis::Normal, true).clicked() {
+        *action = Some(if is_playing {
+            Action::StopSound
+        } else {
+            Action::PlaySound(which)
+        });
+    }
+}
+
+/// Lets the user record one of the two sounds or take it from a file.
+fn own_sound(ui: &mut Ui, view: &View, which: usize, action: &mut Option<Action>) {
+    let title = [
+        tr("꺼질 때 나는 소리", "Sound when muted"),
+        tr("켜질 때 나는 소리", "Sound when unmuted"),
+    ][which];
+    let recording = view.recording.filter(|(i, _)| *i == which);
+    let text = if recording.is_some() {
+        tr(
+            "소리를 내세요. 앞뒤의 조용한 부분은 잘라 냅니다.",
+            "Make your sound. Silence before and after it is cut off.",
+        )
+    } else if view.own_sounds[which] {
+        tr("직접 정한 소리가 납니다.", "Plays your own sound.")
+    } else {
+        tr(
+            "아직 정하지 않아 '종소리'가 납니다. 2.5초까지 쓸 수 있습니다.",
+            "Plays 'Bell' until you add one. Up to 2.5 seconds.",
+        )
+    };
+    heading(ui, title, text, |ui| {
+        if recording.is_some() {
+            if button(ui, tr("완료", "Done"), Emphasis::Primary, true).clicked() {
+                *action = Some(Action::FinishSound);
+            }
+            if button(ui, tr("취소", "Cancel"), Emphasis::Normal, true).clicked() {
+                *action = Some(Action::StopSound);
+            }
+            return;
+        }
+        let from_file = tr("파일", "File");
+        if labelled_icon_button(ui, Icon::Import, from_file, Emphasis::Normal, true).clicked() {
+            *action = Some(Action::PickSound(which));
+        }
+        let record = tr("녹음", "Record");
+        let can_record = view.has_device();
+        if labelled_icon_button(ui, Icon::Mic, record, Emphasis::Normal, can_record).clicked() {
+            *action = Some(Action::RecordSound(which));
+        }
+        play_button(ui, view, which, tr("듣기", "Play"), action);
+    });
+    if let Some((_, done)) = recording {
+        progress(ui, done, theme::ACCENT);
     }
 }
 
 /// Headline and explanation of what is going on, only promising what is true.
 fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
-    if view.mute.is_muted {
-        let text = match mic.mute_key.filter(|_| !view.mute.key_is_taken) {
+    if view.key_status.is_muted {
+        let text = match mic.mute_key.filter(|_| !view.is_key_taken()) {
             Some(key) => tr!(
                 "아무에게도 들리지 않습니다. {} 키를 눌러도 다시 켜집니다.",
                 "Nobody hears you. The {} key unmutes it too.",
@@ -293,7 +399,7 @@ fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Ac
     let (title, text) = summary(mic, view);
     cell(ui, |ui| {
         heading(ui, title, &text, |ui| {
-            if view.mute.is_muted {
+            if view.key_status.is_muted {
                 let name = tr("음소거 해제", "Unmute");
                 if button(ui, name, Emphasis::Primary, true).clicked() {
                     *action = Some(Action::Mute);

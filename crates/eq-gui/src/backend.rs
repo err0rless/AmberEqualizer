@@ -7,8 +7,8 @@ use std::sync::Arc;
 use eframe::egui::{ColorImage, Vec2};
 use eq_audio::apo::Setup;
 use eq_audio::{
-    Device, Facts, InstallStep, Level, MicStatus, MixerStatus, Mode, MuteSettings, MuteStatus,
-    Pace, Status,
+    Device, Facts, InstallStep, KeySettings, KeyStatus, Level, MicStatus, MixerStatus, Mode,
+    MuteSounds, Pace, Shortcut, Status,
 };
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
@@ -107,14 +107,22 @@ pub trait Backend {
     fn mic_status(&self) -> (MicStatus, VoiceStatus);
     /// Filters the microphone with these settings, `None` stops that.
     fn set_voice(&mut self, config: Option<&VoiceConfig>);
-    fn set_mute(&mut self, settings: MuteSettings);
-    fn mute_status(&self) -> MuteStatus;
+    /// Keys that work in all programs.
+    fn set_keys(&mut self, settings: KeySettings);
+    fn key_status(&self) -> KeyStatus;
+    /// A key that was pressed since the last call, except for the one that mutes the
+    /// microphone.
+    fn pressed_key(&mut self) -> Option<Shortcut>;
+    /// What that one plays.
+    fn set_mute_sounds(&mut self, sounds: Option<MuteSounds>);
     /// Mutes the microphone in all programs, or stops that.
     fn toggle_mute(&mut self);
     /// Records the unprocessed microphone with the given endpoint id.
     fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
     /// Records what a program plays as interleaved stereo at 48 kHz.
     fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
+    /// Reads the start of a sound file as mono 48 kHz audio.
+    fn read_sound(&self, path: &Path) -> Result<Vec<f32>, String>;
     /// Plays mono 48 kHz audio.
     fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>>;
 
@@ -159,6 +167,7 @@ pub trait Backend {
     fn open_programs(&self) -> Vec<OpenProgram>;
     fn pick_program(&self) -> Option<PathBuf>;
 
+    fn pick_sound(&self) -> Option<PathBuf>;
     fn pick_import(&self) -> Option<PathBuf>;
     fn pick_export(&self, file_name: &str) -> Option<PathBuf>;
 }

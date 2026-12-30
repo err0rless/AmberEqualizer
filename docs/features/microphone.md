@@ -75,10 +75,11 @@ No virtual audio cable is needed. Equalizer APO processes the sound inside the m
 
 ## Muting
 
-[mute.rs](../../crates/eq-audio/src/mute.rs) mutes the microphone in Windows, so it affects all apps, with or without noise removal. It is the microphone chosen on the page, or the Windows default.
+[keys.rs](../../crates/eq-audio/src/keys.rs) mutes the microphone in Windows, so it affects all apps, with or without noise removal. It is the microphone chosen on the page, or the Windows default.
 
-- **The key** (`MuteKey`, Pause by default) is registered with `RegisterHotKey`, the ordinary way of Windows. There is no keyboard hook, and the app doesn't read other keys. Other programs don't get the key meanwhile. If another program has registered it first, the page says so.
-- `RegisterHotKey` only reacts to the exact combination, but players hold Shift to run. Keys that nobody combines are therefore also registered with Shift and Alt, and with Ctrl except for Pause: Ctrl+Pause is Break, which stops programs.
-- The key works in its own thread. It doesn't wait for the UI, which only runs twice a second while the window is hidden. A short sound tells what the key did, because nobody sees the window in a game.
+- **The key** (Pause by default) is one of the [shortcuts](background.md#shortcuts). Unlike the others it works in the thread of the keys and doesn't wait for the UI, which only runs twice a second while the window is hidden.
+- **The sound** (`MuteSound` in [sounds.rs](../../crates/eq-gui/src/sounds.rs)) tells what the key did, because nobody sees the window in a game. There are three to choose from. Muting starts lower than its end, so one can tell them apart by the first note even if a shot covers the rest.
+- With 'My own', the user records each of the two sounds or takes it from a file ([app/keys.rs](../../crates/eq-gui/src/app/keys.rs)). `prepared` cuts off the silence, limits it to 2.5 seconds and gives it the loudness of the others. The result is kept as a WAV file in the settings folder. Until there is one, 'Bell' plays.
+- Files are read with Media Foundation ([file.rs](../../crates/eq-audio/src/file.rs)). It is loaded only then, because the N editions of Windows lack it and the app would not start there otherwise.
 - **It stays muted after the app has ended.** Nobody should be heard because an app was closed or crashed. The app shows a mute that something else has set, too.
 - A muted microphone delivers digital silence. If another program opens it meanwhile, its plugin instance can't be told from a new generation and joins the existing stream (`Tap::is_guess` in [stream.rs](../../crates/eq-bridge/src/stream.rs)). With the first sound it gets a stream of its own if the contents differ.

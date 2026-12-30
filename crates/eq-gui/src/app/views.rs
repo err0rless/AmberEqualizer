@@ -342,6 +342,8 @@ impl App {
         let view = settings::View {
             logos: &self.logos,
             autostart: self.autostart,
+            keys: &self.keys.status,
+            devices: &self.devices,
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
                 Check::Running(..) => settings::CheckView::Running,
@@ -365,6 +367,7 @@ impl App {
                 self.measuring
                     .take_if(|m| matches!(m.view(), crate::measuring::View::Failed(_)));
             }
+            Some(settings::Action::Key(shortcut, key)) => self.set_key(ui.ctx(), shortcut, key),
             Some(settings::Action::Credits) => self.open(Dialog::Credits),
         }
     }

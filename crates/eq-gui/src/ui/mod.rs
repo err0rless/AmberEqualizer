@@ -12,6 +12,7 @@ pub mod motion;
 pub mod page;
 pub mod presets;
 pub mod settings;
+pub mod shortcuts;
 pub mod tray;
 pub mod volume;
 pub mod widgets;
