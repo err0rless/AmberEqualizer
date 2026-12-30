@@ -8,6 +8,7 @@ use eq_audio::{Device, State, Status};
 use eq_core::Profile;
 use eq_voice::Enroller;
 
+use super::clicks;
 use super::glass::Look;
 use super::menus::noted_choice;
 use super::motion::{self, Spring};
@@ -114,38 +115,69 @@ pub fn show(
         _ => 340.0,
     };
     let id = Id::new("dialog");
+    if just_opened {
+        ctx.data_mut(|data| data.remove::<Heights>(id));
+        clicks::note_change(ctx);
+    }
+    let heights: Option<Heights> = ctx.data(|data| data.get_temp(id));
+    // Its top stays where it was at first, so that nothing slips away from the pointer.
+    let down = heights.map_or(0.0, |heights| heights.now - heights.at_first) / 2.0;
+    let is_late = clicks::is_late(ctx);
+    // Such a click has taken the focus away.
+    let take_focus = just_opened || is_late;
+    let area = Modal::default_area(id)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, down))
+        // The dialog before may have been larger.
+        .sizing_pass(just_opened)
+        .fade_in(false);
     let modal = Modal::new(id)
-        .area(Modal::default_area(id).fade_in(false))
+        .area(area)
         .backdrop_color(Color32::TRANSPARENT)
         .frame(Frame::NONE)
         .show(ctx, |ui| {
+            clicks::ignore_late(ui);
             motion::emerge(ui, id.with("sheet"), from, Look::SHEET, |ui| {
                 Frame::NONE
                     .inner_margin(Margin::same(24))
                     .show(ui, |ui| {
                         ui.set_width(width);
-                        content(ui, dialog, session, system, just_opened)
+                        content(ui, dialog, session, system, take_focus)
                     })
                     .inner
             })
         });
+    // The first time it is only measured, and not exactly.
+    if !just_opened {
+        let now = modal.response.rect.height();
+        clicks::watch_height(ctx, id, now);
+        let at_first = heights.map_or(now, |heights| heights.at_first);
+        ctx.data_mut(|data| data.insert_temp(id, Heights { at_first, now }));
+    }
     let mut outcome = modal.inner;
     // A click next to the dialog must not discard what the user has entered.
     let keeps_input = matches!(
         dialog,
         Dialog::Enroll | Dialog::SaveAs(..) | Dialog::Rename { .. }
     );
-    let missed = keeps_input && modal.backdrop_response.clicked();
+    let beside = modal.backdrop_response.clicked() && !is_late;
+    let missed = keeps_input && beside;
     let escaped = ctx.input(|i| i.key_pressed(Key::Escape)) && modal.is_top_modal;
-    let should_close = escaped || modal.backdrop_response.clicked();
+    let should_close = escaped || beside;
     if matches!(outcome, Outcome::Open) && !missed && should_close && !modal.any_popup_open {
         outcome = Outcome::Close;
     }
     if !outcome.keeps_open() {
         // It shrinks back from then on.
         ctx.request_repaint();
+        clicks::note_change(ctx);
     }
     outcome
+}
+
+#[derive(Clone, Copy)]
+struct Heights {
+    at_first: f32,
+    now: f32,
 }
 
 fn content(
@@ -153,18 +185,18 @@ fn content(
     dialog: &mut Dialog,
     session: &mut Session,
     system: &System,
-    just_opened: bool,
+    take_focus: bool,
 ) -> Outcome {
     match dialog {
         Dialog::Output => output(ui, session, system),
         Dialog::SaveAs(name, profile, owner) => {
-            match name_form(ui, "새 프리셋 저장", name, just_opened) {
+            match name_form(ui, "새 프리셋 저장", name, take_focus) {
                 Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone()),
                 Form::Cancel => Outcome::Close,
                 Form::Editing => Outcome::Open,
             }
         }
-        Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, just_opened) {
+        Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, take_focus) {
             Form::Submit => Outcome::Rename {
                 id: id.clone(),
                 name: name.trim().into(),
@@ -219,7 +251,7 @@ enum Form {
     Cancel,
 }
 
-fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -> Form {
+fn name_form(ui: &mut Ui, heading: &str, name: &mut String, take_focus: bool) -> Form {
     title(ui, heading);
     ui.add_space(8.0);
     let mut output = TextEdit::singleline(name)
@@ -229,7 +261,7 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
         .font(theme::regular(15.0))
         .desired_width(f32::INFINITY)
         .show(ui);
-    if just_opened {
+    if take_focus {
         output.response.request_focus();
         // Typing replaces the suggested name.
         let all = egui::text::CCursorRange::two(

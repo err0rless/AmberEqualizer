@@ -29,6 +29,7 @@ use crate::model::{Model, OutputMethod};
 use crate::outputs::Sounds;
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
+use crate::ui::clicks;
 use crate::ui::dialogs::{self, Dialog, Outcome, System};
 use crate::ui::glass::Glass;
 use crate::ui::graph::Graph;
@@ -591,6 +592,7 @@ impl App {
 
     fn draw(&mut self, ctx: &Context) {
         self.watch_animations(ctx);
+        clicks::begin(ctx);
         self.shortcuts(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {

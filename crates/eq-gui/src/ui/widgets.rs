@@ -43,34 +43,6 @@ impl Touch {
     }
 }
 
-/// Whether this was the second of two quick clicks at the same place. egui also counts
-/// two that hit different things.
-pub fn double_clicked(response: &Response) -> bool {
-    #[derive(Clone, Copy)]
-    struct Click {
-        at: Pos2,
-        time: f64,
-    }
-    const REACH: f32 = 10.0;
-    let (true, Some(at)) = (response.clicked(), response.interact_pointer_pos()) else {
-        return false;
-    };
-    let (ctx, id) = (&response.ctx, response.id.with("click"));
-    let time = ctx.input(|i| i.time);
-    let longest = ctx.options(|options| options.input_options.max_double_click_delay);
-    let last: Option<Click> = ctx.data(|data| data.get_temp(id));
-    let is_second =
-        last.is_some_and(|last| time - last.time < longest && at.distance(last.at) < REACH);
-    ctx.data_mut(|data| {
-        if is_second {
-            data.remove::<Click>(id);
-        } else {
-            data.insert_temp(id, Click { at, time });
-        }
-    });
-    is_second
-}
-
 /// Shows a list that scrolls. Its rows dissolve where it goes on.
 pub fn endless<R>(ui: &mut Ui, list: ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> R {
     const FADE: f32 = 34.0;

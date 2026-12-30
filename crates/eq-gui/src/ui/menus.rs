@@ -5,6 +5,7 @@ use eframe::egui::{
     Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
+use super::clicks;
 use super::glass::Look;
 use super::icons::{Icon, paint_sized_icon};
 use super::motion;
@@ -125,6 +126,10 @@ fn entry(ui: &mut Ui, name: &str, note: &str, mark: Option<bool>, color: Color32
     let at = Align2::RIGHT_CENTER.anchor_size(place, note.size()).min;
     painter.galley(at, note, theme::MUTED);
     focus_ring(ui, &response, rect.shrink(2.0), radius - 2.0);
+    if response.clicked() {
+        // The menu closes.
+        clicks::note_change(ui.ctx());
+    }
     whole_on_hover(response, is_cut, name)
 }
 

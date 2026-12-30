@@ -269,7 +269,6 @@ impl Morph {
     /// A list unfolds at its button. Anything else gets larger as a whole, so no letter is
     /// cut in two.
     fn content(&self) -> TSTransform {
-        let is_near = |gap: f32| (0.0..8.0).contains(&gap);
         let rect = self.rect();
         let share = rect.size() / self.to.size();
         let (scale, hinge) = if is_near(self.to.top() - self.from.bottom()) {
@@ -291,6 +290,11 @@ impl Morph {
         part.clip_rect = part.clip_rect.intersect(self.rect());
         thin(&mut part.shape, clarity(self.t));
     }
+}
+
+/// Whether a panel belongs to a button that is this far away.
+fn is_near(gap: f32) -> bool {
+    (0.0..8.0).contains(&gap)
 }
 
 /// How far a panel is before its contents can be seen.
@@ -355,11 +359,15 @@ pub fn emerge<R>(
         follow(&ctx, id.with("width"), to.width(), Spring::SNAPPY),
         follow(&ctx, id.with("height"), to.height(), Spring::SNAPPY),
     );
-    let morph = Morph {
-        from: from.unwrap_or_else(|| beginning(to)),
-        to: Rect::from_center_size(to.center(), size),
-        t,
+    let from = from.unwrap_or_else(|| beginning(to));
+    // The edge next to its button stays there. Otherwise it grows downwards.
+    let hinge = if is_near(from.top() - to.bottom()) {
+        Align2::CENTER_BOTTOM
+    } else {
+        Align2::CENTER_TOP
     };
+    let to = hinge.anchor_size(hinge.pos_in_rect(&to), size);
+    let morph = Morph { from, to, t };
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(cover(t));
     glass::fill(&painter, slot, morph.rect(), look);
@@ -370,7 +378,7 @@ pub fn emerge<R>(
         frame,
     };
     Ghosts::add(&ctx, ghost);
-    if t != 1.0 || size != to.size() {
+    if t != 1.0 || size != inner.response.rect.size() {
         ctx.graphics_mut(|graphics| {
             let list = graphics.entry(layer);
             for i in slot.0 + 1..list.next_idx().0 {

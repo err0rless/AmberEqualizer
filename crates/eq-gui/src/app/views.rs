@@ -34,6 +34,7 @@ const EDITOR: f32 = 448.0;
 impl App {
     /// The page and what floats above it.
     pub(super) fn show_page(&mut self, ui: &mut Ui) {
+        clicks::ignore_late(ui);
         let window = ui.max_rect();
         let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
         let shapes = || ctx.graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
@@ -437,6 +438,7 @@ impl App {
         }
         // It shrinks back from then on.
         ctx.request_repaint();
+        clicks::note_change(ctx);
         if is_done || !undo.is_some_and(|undo| undo.clicked()) {
             return;
         }

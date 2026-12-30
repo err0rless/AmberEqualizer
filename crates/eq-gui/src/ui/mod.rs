@@ -1,5 +1,6 @@
 pub mod bands;
 pub mod chrome;
+pub mod clicks;
 pub mod dialogs;
 pub mod games;
 pub mod glass;

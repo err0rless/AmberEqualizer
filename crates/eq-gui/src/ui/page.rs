@@ -3,11 +3,12 @@
 use std::hash::Hash;
 
 use eframe::egui::{
-    Align, CornerRadius, Frame, Label, Layout, Margin, Mesh, Painter, Rect, RichText, ScrollArea,
-    Sense, Shape, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
+    Align, CornerRadius, Frame, Id, Label, Layout, Margin, Mesh, Painter, Rect, RichText,
+    ScrollArea, Sense, Shape, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
 };
 
 use super::chrome;
+use super::clicks;
 use super::motion::{self, Spring};
 use super::widgets::{Emphasis, Icon, button, paint_icon, switch};
 use crate::finding::{Finding, Remedy, Verdict};
@@ -41,6 +42,7 @@ pub fn column(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui), add: imp
                     });
                 });
                 add(ui);
+                clicks::watch_height(ui.ctx(), Id::new("column"), ui.min_rect().height());
                 ui.add_space(chrome::COVERED - 8.0);
             });
         });

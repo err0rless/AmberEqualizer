@@ -1,5 +1,6 @@
 //! Drives the complete UI with simulated input.
 
+mod clicks;
 #[cfg(target_os = "linux")]
 mod glass;
 mod motion;

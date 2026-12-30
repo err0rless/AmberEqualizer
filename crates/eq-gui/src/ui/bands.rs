@@ -8,14 +8,14 @@ use eframe::egui::{
 };
 use eq_core::{Band, FilterKind, Follower, Profile, gain_to_db, ranges};
 
+use super::clicks::{self, double_clicked};
 use super::glass::{self, Look};
 use super::graph::tidy_gain;
 use super::menus::{choice, danger, heading, item, picker, separator};
 use super::motion::{self, Spring};
 use super::widgets::{
-    Emphasis, Icon, Touch, double_clicked, field, focus_ring, icon_button, is_held,
-    labelled_icon_button, level_bar, segmented, signed_db, switch, text, threshold_slider,
-    wheel_notches,
+    Emphasis, Icon, Touch, field, focus_ring, icon_button, is_held, labelled_icon_button,
+    level_bar, segmented, signed_db, switch, text, threshold_slider, wheel_notches,
 };
 use crate::model::Model;
 use crate::theme;
@@ -90,6 +90,7 @@ pub fn editor(ui: &mut Ui, rect: Rect, model: &mut Model, live: Option<&Follower
             && icon_button(ui, Icon::Trash, "조절점 삭제 (Delete)", true).clicked()
         {
             model.remove_band(index);
+            clicks::note_change(ui.ctx());
         }
         add.clicked()
     });
@@ -107,6 +108,8 @@ pub fn editor(ui: &mut Ui, rect: Rect, model: &mut Model, live: Option<&Follower
     }
     if add {
         model.add_band_in_gap();
+        // The other button is there now.
+        clicks::note_change(ui.ctx());
     }
 }
 
