@@ -13,7 +13,8 @@ use super::menus::choice;
 use super::motion::{self, Spring};
 use super::page;
 use super::widgets::{
-    Emphasis, Icon, button, close_button, paint_icon, progress, switch, text, wide_button,
+    Emphasis, Icon, button, close_button, focus_ring, paint_icon, progress, switch, text,
+    wide_button,
 };
 use crate::model::{OutputMethod, Session};
 use crate::theme;
@@ -241,6 +242,7 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
         output.state.cursor.set_char_range(Some(all));
         output.state.store(ui.ctx(), output.response.id);
     }
+    focus_ring(ui, &output.response, output.response.rect, theme::RADIUS);
     let entered = output.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let valid = !name.trim().is_empty();
     let buttons = [

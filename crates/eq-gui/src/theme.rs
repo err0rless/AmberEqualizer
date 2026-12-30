@@ -165,7 +165,9 @@ fn visuals() -> Visuals {
     v.extreme_bg_color = WELL;
     v.text_edit_bg_color = Some(WELL);
     v.selection.bg_fill = ACCENT.gamma_multiply(0.30);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    // For the selected letters only. What has the focus gets a `focus_ring`.
+    v.selection.stroke = Stroke::new(0.0, TEXT);
+    v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
     v.widgets.noninteractive = widget(CARD, TEXT);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     v.widgets.inactive = widget(FILL, TEXT);
