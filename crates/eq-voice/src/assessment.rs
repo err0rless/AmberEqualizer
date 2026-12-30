@@ -1,13 +1,16 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
-    FRAME, finisher::decibels, framing::Framing, lock::power, stft::Analyzer,
+    FRAME,
+    framing::Framing,
+    level::{decibels, is_clipped, power},
+    stft::Analyzer,
     suppressor::Suppressor,
 };
 
 /// How good the signal of a microphone is, before anything is done about it.
 ///
-/// All levels are in dB below full scale and only count what is in the range of
+/// All levels are in dB relative to full scale and only count what is in the range of
 /// the voice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Assessment {
@@ -32,8 +35,7 @@ impl Assessment {
         let mut frames = Vec::new();
         let mut clipped = 0;
         Framing::default().run(recording, |frame| {
-            let loud = frame.iter().filter(|x| x.abs() > 0.985).count();
-            clipped += (loud > 1) as usize;
+            clipped += is_clipped(frame) as usize;
             let noisy = analyzer.run(frame);
             suppressor.run(noisy, &mut clean);
             frames.push([power(noisy), hum(noisy), power(&clean)]);
@@ -58,7 +60,13 @@ impl Assessment {
         let threshold = (loudest * 1e-3).max(1e-7);
         let mut speech = Vec::new();
         let (mut noise, mut hums) = (Vec::new(), Vec::new());
+        // Without any pause, what is removed from the speech has to do.
+        let has_pause = after.clone().any(|after| after <= threshold);
         for ([before, hum, _], after) in frames.iter().zip(after) {
+            if after > threshold && !has_pause {
+                noise.push(before - after);
+                hums.push(*hum);
+            }
             if after > threshold {
                 speech.push(after);
             } else {
@@ -126,6 +134,13 @@ mod tests {
         // White noise at -39 dB of which a sixth is in the voice band.
         let noisy = mixed(1.0, 1.0, 0.0);
         assert!((noisy.noise + 48.0).abs() < 2.0, "{noisy:?}");
+    }
+
+    #[test]
+    fn noise_is_noticed_without_a_pause() {
+        let found = Assessment::from_frames(&[[0.02, 0.0, 0.01]; 100]);
+        assert!((found.voice.unwrap() + 20.0).abs() < 0.1, "{found:?}");
+        assert!((found.noise + 20.0).abs() < 0.1, "{found:?}");
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod framing;
 mod helper;
 mod highpass;
 mod judge;
+mod level;
 mod lock;
 mod models;
 mod nn;
@@ -38,8 +39,9 @@ pub use assessment::Assessment;
 pub use config::{Tone, VoiceConfig};
 pub use enroll::{EnrollError, Enroller, SignalProblem};
 pub use finisher::Learned;
+pub use lock::LockState;
 pub use print::VoicePrint;
-pub use processor::{LockState, VoiceProcessor, process_recording};
+pub use processor::{VoiceProcessor, process_recording};
 pub use signals::demo_speech;
 
 pub const SAMPLE_RATE: u32 = 48_000;

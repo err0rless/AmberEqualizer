@@ -4,7 +4,7 @@
 use eq_core::{Band, Coeffs, Delay, FilterKind};
 use realfft::num_complex::Complex32;
 
-use crate::{FRAME, SAMPLE_RATE, Tone, VoiceConfig, stft::Analyzer};
+use crate::{FRAME, SAMPLE_RATE, Tone, VoiceConfig, level::decibels, stft::Analyzer};
 
 /// Bands of the tone filters: one below the voice, then one per octave.
 const FILTERS: [(FilterKind, f32, f32); OCTAVES + 1] = [
@@ -65,8 +65,9 @@ pub(crate) struct Finisher {
 /// microphone.
 #[derive(Clone, Copy, Debug)]
 pub struct Learned {
-    /// Level of the background.
+    /// Level of the background with this much noise removal.
     floor_db: f32,
+    suppression: f32,
     /// Frames of speech in a row.
     speaking: u32,
     /// Frames of speech so far.
@@ -82,6 +83,7 @@ impl Default for Learned {
     fn default() -> Self {
         Self {
             floor_db: f32::INFINITY,
+            suppression: 1.0,
             speaking: 0,
             heard: 0,
             power: 0.0,
@@ -108,6 +110,7 @@ impl Finisher {
 
     pub(crate) fn set_config(&mut self, config: &VoiceConfig) {
         (self.tone, self.leveling) = (config.tone, config.leveling);
+        self.learned.expect(config.suppression);
     }
 
     pub(crate) fn learned(&self) -> Learned {
@@ -115,7 +118,9 @@ impl Finisher {
     }
 
     pub(crate) fn recall(&mut self, learned: Learned) {
+        let suppression = self.learned.suppression;
         self.learned = learned;
+        self.learned.expect(suppression);
         self.design();
     }
 
@@ -227,6 +232,15 @@ impl Finisher {
 }
 
 impl Learned {
+    /// Starts over with the background when the noise removal has changed. With the
+    /// old level louder noise would count as speech for a long time.
+    fn expect(&mut self, suppression: f32) {
+        if self.suppression != suppression {
+            self.suppression = suppression;
+            self.floor_db = f32::INFINITY;
+        }
+    }
+
     /// Takes the spectrum of a frame and returns whether it is speech.
     fn watch(&mut self, spectrum: &[Complex32]) -> bool {
         const SCALE: f32 = 1.0 / (FRAME * FRAME) as f32;
@@ -300,10 +314,6 @@ impl Learned {
         let up = if missing > 6.0 { 0.12 } else { 0.03 };
         missing.clamp(-0.12, up)
     }
-}
-
-pub(crate) fn decibels(power: f32) -> f32 {
-    10.0 * (power + 1e-12).log10()
 }
 
 #[cfg(test)]

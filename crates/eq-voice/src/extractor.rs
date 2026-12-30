@@ -45,7 +45,7 @@ pub(crate) struct Voice {
 }
 
 /// A few seconds of the enrolled voice.
-pub(crate) struct Phrase {
+pub(crate) struct EncodedPhrase {
     /// Spectra with unit length, one after the other.
     pub(crate) spectra: Vec<f32>,
     /// For every band the channels of one frame after the other.
@@ -54,7 +54,7 @@ pub(crate) struct Phrase {
 }
 
 impl Voice {
-    pub(crate) fn new<'a>(phrases: impl Iterator<Item = &'a Phrase> + Clone) -> Self {
+    pub(crate) fn new<'a>(phrases: impl Iterator<Item = &'a EncodedPhrase> + Clone) -> Self {
         let spectra: Vec<f32> = phrases.clone().flat_map(|p| &p.spectra).copied().collect();
         let frames = spectra.len() / Extractor::BINS;
         // Picks the channels of one head from every frame.
@@ -122,7 +122,8 @@ struct Layer {
 
 impl Extractor {
     /// Bins of a spectrum: 32 ms frames at 16 kHz.
-    pub(crate) const BINS: usize = 257;
+    pub(crate) const WINDOW: usize = 512;
+    pub(crate) const BINS: usize = Self::WINDOW / 2 + 1;
     const PADDED: usize = Self::BINS.next_multiple_of(16);
     const EPSILON: f32 = 1.192_092_9e-7;
 
@@ -317,7 +318,7 @@ mod tests {
 
     #[test]
     fn works_like_the_original() {
-        const WINDOW: usize = 512;
+        const WINDOW: usize = Extractor::WINDOW;
         with_each_isa(|| {
             let weights = Weights::new(models::EXTRACTOR);
             let phrase = Encoder::new(&weights).run(&signals::voice(3.0, 16_000.0));

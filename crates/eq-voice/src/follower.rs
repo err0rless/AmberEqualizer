@@ -14,7 +14,7 @@ use crate::{
 /// The window covers two frames.
 const WINDOW: usize = 2 * HOP;
 /// Frames of the extractor.
-const LONG: usize = 512;
+const LONG: usize = Extractor::WINDOW;
 const LONG_HOP: usize = LONG / 2;
 /// Frames between the newest input and the output, the window included.
 const BEHIND: usize = Suppressor::LOOKAHEAD + 2;

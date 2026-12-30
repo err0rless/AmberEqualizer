@@ -4,7 +4,7 @@ use realfft::num_complex::Complex32;
 
 use crate::{
     ecapa::Ecapa,
-    extractor::{Extractor, Phrase},
+    extractor::{EncodedPhrase, Extractor},
     nn::{Linear, Weights},
     stft::{Stft, hann},
 };
@@ -29,11 +29,11 @@ impl Encoder {
     }
 
     /// Takes a phrase of about `SAMPLES`.
-    pub(crate) fn run(&self, speech: &[f32]) -> Phrase {
+    pub(crate) fn run(&self, speech: &[f32]) -> EncodedPhrase {
         let x = self.ecapa.run(speech).pop().unwrap();
         let frames = x.len() / Ecapa::CHANNELS;
         let channels = self.keys_and_values.outputs();
-        let mut phrase = Phrase {
+        let mut phrase = EncodedPhrase {
             spectra: unit_spectra(speech),
             keys: Vec::new(),
             values: Vec::new(),
@@ -56,7 +56,7 @@ impl Encoder {
 
 /// Magnitude spectra as the `Extractor` sees them, each with unit length.
 fn unit_spectra(speech: &[f32]) -> Vec<f32> {
-    const WINDOW: usize = 512;
+    const WINDOW: usize = Extractor::WINDOW;
     const HALF: usize = WINDOW / 2;
     let n = speech.len();
     let mirrored = |i: isize| {

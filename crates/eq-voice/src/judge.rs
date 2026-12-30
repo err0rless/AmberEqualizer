@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use crate::{NARROW_FRAME as FRAME, encoder::Encoder, speaker::Fingerprint};
+use crate::{NARROW_FRAME as FRAME, encoder::Encoder, level::decibels, speaker::Fingerprint};
 
 /// The longest speech that is compared, in frames.
 const WINDOW: usize = 200;
@@ -311,21 +311,17 @@ impl Phrase {
 impl Power {
     /// Level of the speech compared to the noise that was removed.
     fn speech_db(&self) -> f32 {
-        db(self.speech) - db((self.noisy - self.speech).max(0.0))
+        decibels(self.speech) - decibels((self.noisy - self.speech).max(0.0))
     }
 
     /// Level of what the extractor keeps compared to all speech.
     fn kept_db(&self) -> f32 {
-        db(self.kept) - db(self.speech)
+        decibels(self.kept) - decibels(self.speech)
     }
 }
 
 fn level(speech: &[f32]) -> f32 {
-    db(speech.iter().map(|x| x * x).sum::<f32>() / speech.len() as f32)
-}
-
-fn db(power: f32) -> f32 {
-    10.0 * (power + 1e-12).log10()
+    decibels(speech.iter().map(|x| x * x).sum::<f32>() / speech.len() as f32)
 }
 
 #[cfg(test)]

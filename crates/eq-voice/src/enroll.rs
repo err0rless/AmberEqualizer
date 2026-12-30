@@ -3,20 +3,20 @@ use realfft::num_complex::Complex32;
 use crate::{
     FRAME, NARROW_FRAME as NARROW, VoicePrint,
     encoder::Encoder,
-    follower::Follower,
     framing::Framing,
-    lock::{narrow, power},
+    level::{is_clipped, power},
     models,
     nn::Weights,
     speaker::{Fingerprint, SpeakerNet},
-    stft::{Analyzer, Synthesizer},
+    stft::{Analyzer, Narrow},
     suppressor::Suppressor,
 };
 
 /// Speech that is kept, at 16 kHz.
 const PHRASES: usize = 4;
 const LENGTH: usize = PHRASES * Encoder::SAMPLES;
-/// Frames before and after speech that are kept, so that words stay complete.
+/// Frames after speech and before it goes on that are kept, so that words stay
+/// complete. After a long pause those before are lost.
 const MARGIN: usize = 10;
 /// Frames for which a problem is reported after it was last seen.
 const HOLD: usize = 100;
@@ -31,8 +31,7 @@ pub struct Enroller {
     analyzer: Analyzer,
     suppressor: Suppressor,
     clean: Vec<Complex32>,
-    scaled: Vec<Complex32>,
-    synthesizer: Synthesizer,
+    narrow: Narrow,
     /// Power of the newest frames, latest first.
     before: [f32; Suppressor::LOOKAHEAD + 1],
     signal: Signal,
@@ -53,7 +52,6 @@ pub enum SignalProblem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum EnrollError {
     /// [`Enroller::progress`] has not reached 1 yet.
     NotEnoughSpeech,
@@ -84,8 +82,7 @@ impl Enroller {
             analyzer: Analyzer::new(FRAME),
             suppressor: Suppressor::new(),
             clean: vec![Complex32::ZERO; Suppressor::BINS],
-            scaled: vec![Complex32::ZERO; Follower::BINS],
-            synthesizer: Synthesizer::new(NARROW),
+            narrow: Narrow::new(),
             before: Default::default(),
             signal: Signal {
                 silent: HOLD,
@@ -109,15 +106,14 @@ impl Enroller {
     fn frame(&mut self, input: &[f32]) {
         let noisy = self.analyzer.run(input);
         self.suppressor.run(noisy, &mut self.clean);
-        let clipped = input.iter().filter(|x| x.abs() > 0.985).count() > 1;
         self.before.rotate_right(1);
         self.before[0] = power(noisy);
         self.signal.watch(
-            clipped,
+            is_clipped(input),
             self.before[Suppressor::LOOKAHEAD],
             power(&self.clean),
         );
-        let clean = narrow(&mut self.synthesizer, &mut self.scaled, &self.clean);
+        let clean = self.narrow.run(&self.clean);
         if self.signal.problem().is_some() {
             self.pause.clear();
         } else if self.signal.silent <= MARGIN {

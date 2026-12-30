@@ -4,6 +4,8 @@ use std::{f32::consts::PI, sync::Arc};
 
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex32};
 
+use crate::{FRAME, NARROW_FRAME};
+
 /// Windowed Fourier transforms of one size.
 pub(crate) struct Stft {
     window: Vec<f32>,
@@ -111,6 +113,29 @@ impl Synthesizer {
         self.signal[hop..].fill(0.0);
         self.stft.synthesize(spectrum, &mut self.signal);
         &self.signal[..hop]
+    }
+}
+
+/// Turns full band spectra into the signal at 16 kHz.
+pub(crate) struct Narrow {
+    synthesizer: Synthesizer,
+    scaled: Vec<Complex32>,
+}
+
+impl Narrow {
+    pub(crate) fn new() -> Self {
+        Self {
+            synthesizer: Synthesizer::new(NARROW_FRAME),
+            scaled: vec![Complex32::ZERO; NARROW_FRAME + 1],
+        }
+    }
+
+    pub(crate) fn run(&mut self, spectrum: &[Complex32]) -> &[f32] {
+        const SCALE: f32 = NARROW_FRAME as f32 / FRAME as f32;
+        for (y, x) in self.scaled.iter_mut().zip(spectrum) {
+            *y = x * SCALE;
+        }
+        self.synthesizer.run(&self.scaled)
     }
 }
 

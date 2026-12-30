@@ -3,22 +3,34 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
-    NARROW_FRAME as NARROW,
     extractor::Voice,
     follower::Follower,
     judge::{Judge, Power, Question, Verdict},
-    processor::LockState,
+    level::{VOICE, power},
     speaker::Fingerprint,
-    stft::Synthesizer,
-    suppressor::Suppressor,
+    stft::Narrow,
 };
 
 /// Bins up to 7 kHz, for which the follower knows the voice. The gain above comes
 /// from the upper half of them.
 const KNOWN: usize = 140;
 const UPPER: usize = KNOWN / 2;
-/// Bins from 100 Hz to 4 kHz, where the voice is strong.
-const VOICE: std::ops::Range<usize> = 2..80;
+
+/// What the speaker lock is doing right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LockState {
+    /// Switched off, or there is no voice print.
+    #[default]
+    Off,
+    /// A new voice print is being prepared. Until then every voice passes.
+    Starting,
+    /// Nobody is speaking.
+    Idle,
+    /// The user is speaking.
+    Open,
+    /// Somebody else is speaking and is held back.
+    Closed,
+}
 
 pub(crate) struct Lock {
     follower: Follower,
@@ -26,9 +38,8 @@ pub(crate) struct Lock {
     /// Frames to let pass until the follower knows what belongs to the user.
     blind: usize,
     /// The denoised signal and the user's part of it, for the judge.
-    all: Synthesizer,
-    kept: Synthesizer,
-    scaled: Vec<Complex32>,
+    all: Narrow,
+    kept: Narrow,
     /// Sums of the power up to each bin, for all and for the kept part.
     sums: [Vec<f32>; 2],
     /// How well the follower recognises the user in the current sound, 0 to 1.
@@ -49,9 +60,8 @@ impl Lock {
             follower,
             judge: Judge::new(user),
             blind: Follower::INCOMPLETE,
-            all: Synthesizer::new(NARROW),
-            kept: Synthesizer::new(NARROW),
-            scaled: vec![Complex32::ZERO; Follower::BINS],
+            all: Narrow::new(),
+            kept: Narrow::new(),
             sums: std::array::from_fn(|_| vec![0.0; KNOWN + 1]),
             recognised: 0.0,
             margin: margin(0.5),
@@ -88,11 +98,8 @@ impl Lock {
             speech: power(clean),
             kept: power(voice),
         };
-        self.judge.hear(
-            power,
-            narrow(&mut self.all, &mut self.scaled, clean),
-            narrow(&mut self.kept, &mut self.scaled, voice),
-        );
+        self.judge
+            .hear(power, self.all.run(clean), self.kept.run(voice));
         let share = if power.speech > 1e-6 {
             power.kept / power.speech
         } else {
@@ -168,23 +175,4 @@ impl Lock {
 /// From 16 for the most tolerant lock to 4 for the strictest.
 fn margin(strictness: f32) -> f32 {
     (4.0 - 2.0 * strictness).exp2()
-}
-
-/// Power of the voice band, 1 for full scale.
-pub(crate) fn power(spectrum: &[Complex32]) -> f32 {
-    const SCALE: f32 = 1.0 / (480.0 * 480.0);
-    spectrum[VOICE].iter().map(|x| x.norm_sqr()).sum::<f32>() * SCALE
-}
-
-/// The signal of a full band spectrum up to 8 kHz.
-pub(crate) fn narrow<'a>(
-    synthesizer: &'a mut Synthesizer,
-    scaled: &mut [Complex32],
-    spectrum: &[Complex32],
-) -> &'a [f32] {
-    const SCALE: f32 = NARROW as f32 / (Suppressor::BINS - 1) as f32;
-    for (y, x) in scaled.iter_mut().zip(spectrum) {
-        *y = x * SCALE;
-    }
-    synthesizer.run(scaled)
 }

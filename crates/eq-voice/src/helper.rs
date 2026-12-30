@@ -10,7 +10,7 @@ use std::{
 use crate::{
     VoicePrint,
     encoder::Encoder,
-    extractor::{Extractor, Phrase, Voice},
+    extractor::{EncodedPhrase, Extractor, Voice},
     follower::Follower,
     highpass::HighPass,
     judge::Question,
@@ -28,25 +28,21 @@ pub(crate) enum Job {
     /// of the current session.
     Learn(Vec<f32>),
     /// Free memory that is no longer in use.
-    Discard(Waste),
+    Discard(Box<dyn Send>),
     /// Say when everything before this is done.
     Report,
-}
-
-pub(crate) enum Waste {
-    Lock(Box<Lock>),
-    Voice(Box<Voice>),
 }
 
 pub(crate) enum Outcome {
     Ready(Box<Lock>),
     Identified(Question, Box<Fingerprint>),
     /// What is known about the voice now, and whether that includes any lesson.
-    Learned(Box<Voice>, bool),
+    Taught(Box<Voice>, bool),
     Done,
 }
 
-/// The thread ends together with this handle.
+/// Without this handle the thread ends as soon as it has a result to deliver or no
+/// work left.
 pub(crate) struct Helper {
     jobs: Sender<Job>,
     outcomes: Receiver<Outcome>,
@@ -110,10 +106,7 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
                 learned.then(|| user.learned())
             }),
             Job::Discard(waste) => {
-                match waste {
-                    Waste::Lock(lock) => drop(lock),
-                    Waste::Voice(voice) => drop(voice),
-                }
+                drop(waste);
                 None
             }
             Job::Report => Some(Outcome::Done),
@@ -128,13 +121,13 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
 struct User {
     encoder: Encoder,
     fingerprint: Fingerprint,
-    enrolled: Vec<Phrase>,
+    enrolled: Vec<EncodedPhrase>,
     /// Learned in this session, the latest last.
     lessons: VecDeque<Lesson>,
 }
 
 struct Lesson {
-    phrase: Phrase,
+    phrase: EncodedPhrase,
     fingerprint: Fingerprint,
 }
 
@@ -162,7 +155,7 @@ impl User {
     }
 
     fn learned(&self) -> Outcome {
-        Outcome::Learned(self.voice(), !self.lessons.is_empty())
+        Outcome::Taught(self.voice(), !self.lessons.is_empty())
     }
 
     /// Adds a lesson, but only if it certainly comes from the user: with a wrong

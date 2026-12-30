@@ -4,8 +4,8 @@ use crate::{
     Error, FRAME, Learned, Tone, VoiceConfig,
     finisher::Finisher,
     framing::Framing,
-    helper::{Helper, Job, Outcome, Waste},
-    lock::Lock,
+    helper::{Helper, Job, Outcome},
+    lock::{Lock, LockState},
     stft::{Analyzer, Synthesizer},
     suppressor::Suppressor,
 };
@@ -38,22 +38,6 @@ pub struct VoiceProcessor {
     /// Whether nothing was changed in the last frame.
     untouched: bool,
     state: LockState,
-}
-
-/// What the speaker lock is doing right now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LockState {
-    /// Switched off, or there is no voice print.
-    #[default]
-    Off,
-    /// A new voice print is being prepared. Until then every voice passes.
-    Starting,
-    /// Nobody is speaking.
-    Idle,
-    /// The user is speaking.
-    Open,
-    /// Somebody else is speaking and is held back.
-    Closed,
 }
 
 impl VoiceProcessor {
@@ -102,7 +86,7 @@ impl VoiceProcessor {
                 self.helper.give(Job::Prepare(print.clone()));
             }
             if let Some(lock) = self.lock.take() {
-                self.helper.give(Job::Discard(Waste::Lock(lock)));
+                self.helper.give(Job::Discard(lock));
             }
         }
         if let Some(lock) = &mut self.lock {
@@ -161,7 +145,7 @@ impl VoiceProcessor {
                     self.state = LockState::Idle;
                     self.lock = Some(lock);
                 } else {
-                    self.helper.give(Job::Discard(Waste::Lock(lock)));
+                    self.helper.give(Job::Discard(lock));
                 }
             }
             Outcome::Identified(question, voice) => {
@@ -169,11 +153,11 @@ impl VoiceProcessor {
                     lock.answer(question, &voice);
                 }
             }
-            Outcome::Learned(mut voice, lessons) => {
+            Outcome::Taught(mut voice, lessons) => {
                 if let Some(lock) = &mut self.lock {
                     voice = lock.learned(voice, lessons);
                 }
-                self.helper.give(Job::Discard(Waste::Voice(voice)));
+                self.helper.give(Job::Discard(voice));
             }
             Outcome::Done => {}
         }
@@ -230,9 +214,9 @@ impl VoiceProcessor {
 /// Cleans a whole recording and removes the delay.
 ///
 /// The result is what somebody would have heard live once tone correction and
-/// leveling knew the voice. A [`VoiceProcessor`] that is
-/// fed faster than in real time would decide differently, because the speaker lock
-/// gets its answers from another thread.
+/// leveling knew the voice. A [`VoiceProcessor`] that is fed faster than in real
+/// time would decide differently, because the speaker lock gets its answers from
+/// another thread.
 pub fn process_recording(config: &VoiceConfig, input: &[f32]) -> Result<Vec<f32>, Error> {
     /// Frames until the answers would have arrived.
     const PATIENCE: usize = 4;
@@ -345,6 +329,40 @@ mod tests {
         let input = noise(3 * 48_000);
         let out = run(&mut p, &input);
         assert!((level(&out[96_000..]) - level(&input) + 12.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn leveling_does_not_take_louder_noise_for_speech() {
+        let mut config = VoiceConfig {
+            leveling: true,
+            ..VoiceConfig::default()
+        };
+        let mut p = VoiceProcessor::new(&config).unwrap();
+        let noise = noise(6 * 48_000);
+        let talk: Vec<f32> = speech(MAN, 6.0, 48_000.0)
+            .iter()
+            .zip(&noise)
+            .map(|(x, noise)| x * 0.3 + noise)
+            .collect();
+        run(&mut p, &talk);
+        config.suppression = 0.0;
+        p.set_config(&config);
+        let out = run(&mut p, &noise);
+        let [start, end] = [&out[48_000..96_000], &out[240_000..]].map(level);
+        assert!((end - start).abs() < 1.0, "{start} {end}");
+
+        // The same for the next stream, which may have other settings.
+        let mut p = VoiceProcessor::new(&VoiceConfig {
+            leveling: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        run(&mut p, &talk);
+        let mut next = VoiceProcessor::new(&config).unwrap();
+        next.recall(p.learned());
+        let out = run(&mut next, &noise);
+        let [start, end] = [&out[48_000..96_000], &out[240_000..]].map(level);
+        assert!((end - start).abs() < 1.0, "{start} {end}");
     }
 
     #[test]
