@@ -32,7 +32,7 @@ impl Game {
     pub fn advice(&self) -> Option<&'static str> {
         if self.is("Overwatch.exe") {
             Some(
-                "게임의 사운드 설정에서 오디오 믹스는 '스튜디오 레퍼런스'를 권합니다. 야간 모드를 쓴다면 이 프리셋의 '작은 소리 키우기'를 끄세요. 둘 다 켜면 소리가 두 번 눌립니다.",
+                "게임의 사운드 설정에서 오디오 믹스는 '스튜디오 레퍼런스'를 권합니다. 야간 모드와 이 앱의 '작은 소리 키우기'는 하나만 켜세요. 둘 다 켜면 소리가 두 번 눌립니다.",
             )
         } else if self.is("TslGame.exe") {
             Some(
