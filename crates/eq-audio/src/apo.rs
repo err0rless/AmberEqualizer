@@ -154,34 +154,6 @@ impl Apo {
 
 impl Setup<'_> {
     fn render(&self) -> String {
-        let load = |parameters: &str| match self.plugin {
-            Some(path) => format!("VSTPlugin: Library \"{}\" {parameters}\n", path.display()),
-            None => String::new(),
-        };
-        let plugin = |parameter: &str, value: f32| load(&format!("{parameter} {value:.3}"));
-        let equalizer = |profile: &Profile| {
-            let mut text = String::new();
-            // The thresholds are meant for the sound before all other filters.
-            let dynamic = eq_bridge::dynamics::parameters(&profile.bands);
-            if self.plugin.is_none() {
-                // Then they can only be constant.
-                let mut constant = profile.clone();
-                constant
-                    .bands
-                    .iter_mut()
-                    .for_each(|b| b.threshold_db = None);
-                text += &render_filters(&constant);
-            } else {
-                if !dynamic.is_empty() {
-                    text += &load(&dynamic);
-                }
-                text += &render_filters(profile);
-            }
-            if profile.leveling > 0.0 {
-                text += &plugin(eq_bridge::LEVELING, profile.leveling);
-            }
-            text
-        };
         let mut text = String::new();
         if let Some(profile) = self.profile {
             // Without the condition, microphones would be equalized, too.
@@ -191,27 +163,62 @@ impl Setup<'_> {
                 let start = if i == 0 { "If" } else { "ElseIf" };
                 let guid = guid.to_lowercase();
                 text += &format!("{start}: tolower(deviceGuid) == \"{guid}\"\n");
-                text += &equalizer(own);
+                text += &self.equalizer(own);
             }
             if self.own.is_empty() {
-                text += &equalizer(profile);
+                text += &self.equalizer(profile);
             } else {
                 text += "Else:\n";
-                text += &equalizer(profile);
+                text += &self.equalizer(profile);
                 text += "EndIf:\n";
             }
             text += "EndIf:\n";
         }
+        // Equalizer APO resets the device selection at the end of the file.
         if let Some(guid) = self.microphone {
-            // Equalizer APO resets the device selection at the end of the file.
             text += &format!("Device: {guid}\n");
-            text += &plugin(eq_bridge::MICROPHONE, 1.0);
+            text += &self.load_with(eq_bridge::MICROPHONE, 1.0);
         }
         if let Some(guid) = self.check {
             text += &format!("Device: {guid}\n");
-            text += &plugin(eq_bridge::CHECK, 1.0);
+            text += &self.load_with(eq_bridge::CHECK, 1.0);
         }
         text
+    }
+
+    fn equalizer(&self, profile: &Profile) -> String {
+        let mut text = String::new();
+        if self.plugin.is_some() {
+            // The thresholds are meant for the sound before all other filters.
+            let dynamic = eq_bridge::dynamics::parameters(&profile.bands);
+            if !dynamic.is_empty() {
+                text += &self.load(&dynamic);
+            }
+            text += &render_filters(profile);
+        } else {
+            // Then dynamic bands can only be constant.
+            let mut constant = profile.clone();
+            constant
+                .bands
+                .iter_mut()
+                .for_each(|b| b.threshold_db = None);
+            text += &render_filters(&constant);
+        }
+        if profile.leveling > 0.0 {
+            text += &self.load_with(eq_bridge::LEVELING, profile.leveling);
+        }
+        text
+    }
+
+    /// Loads the plugin, if there is one.
+    fn load(&self, parameters: &str) -> String {
+        self.plugin.map_or_else(String::new, |path| {
+            format!("VSTPlugin: Library \"{}\" {parameters}\n", path.display())
+        })
+    }
+
+    fn load_with(&self, parameter: &str, value: f32) -> String {
+        self.load(&format!("{parameter} {value:.3}"))
     }
 }
 
