@@ -6,7 +6,7 @@ use crate::{
     extractor::Voice,
     follower::Follower,
     judge::{Judge, Power, Question, Verdict},
-    level::{VOICE, power},
+    level::{PowerSums, VOICE, power},
     speaker::Fingerprint,
     stft::Narrow,
 };
@@ -40,8 +40,8 @@ pub(crate) struct Lock {
     /// The denoised signal and the user's part of it, for the judge.
     all: Narrow,
     kept: Narrow,
-    /// Sums of the power up to each bin, for all and for the kept part.
-    sums: [Vec<f32>; 2],
+    /// Of all and of the kept part.
+    sums: [PowerSums; 2],
     /// How well the follower recognises the user in the current sound, 0 to 1.
     recognised: f32,
     /// Gain for a sound of which the follower keeps everything. More than 1, because
@@ -62,7 +62,7 @@ impl Lock {
             blind: Follower::INCOMPLETE,
             all: Narrow::new(),
             kept: Narrow::new(),
-            sums: std::array::from_fn(|_| vec![0.0; KNOWN + 1]),
+            sums: std::array::from_fn(|_| PowerSums::new(KNOWN)),
             recognised: 0.0,
             margin: margin(0.5),
             least: 0.0,
@@ -121,12 +121,10 @@ impl Lock {
         self.most += 0.3 * (most - self.most);
 
         for (sums, x) in self.sums.iter_mut().zip([clean, voice]) {
-            for (f, x) in x[..KNOWN].iter().enumerate() {
-                sums[f + 1] = sums[f] + x.norm_sqr();
-            }
+            sums.fill(&x[..KNOWN]);
         }
         let gain = |from: usize, to: usize| {
-            let [all, kept] = [0, 1].map(|i| (self.sums[i][to] - self.sums[i][from]).max(0.0));
+            let [all, kept] = self.sums.each_ref().map(|sums| sums.between(from, to));
             let gain = margin * (kept + 1e-9) / (all + 1e-9);
             gain.max(self.least).min(self.most)
         };

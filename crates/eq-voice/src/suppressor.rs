@@ -7,14 +7,14 @@
 
 use realfft::num_complex::Complex32;
 
-use crate::{denoiser::Denoiser, models};
+use crate::{denoiser::Denoiser, level::PowerSums, models};
 
 pub(crate) struct Suppressor {
     small: Denoiser,
     large: Denoiser,
     fallback: Vec<Complex32>,
-    /// Sums of the power up to each bin, for the large and the small network.
-    sums: [Vec<f32>; 2],
+    /// Of the large and of the small network.
+    sums: [PowerSums; 2],
 }
 
 impl Suppressor {
@@ -27,7 +27,7 @@ impl Suppressor {
             small: Denoiser::new(models::DENOISER_SMALL),
             large: Denoiser::new(models::DENOISER_LARGE),
             fallback: vec![Complex32::ZERO; Self::BINS],
-            sums: std::array::from_fn(|_| vec![0.0; Self::BINS + 1]),
+            sums: std::array::from_fn(|_| PowerSums::new(Self::BINS)),
         }
     }
 
@@ -43,9 +43,7 @@ impl Suppressor {
         self.large.run(spectrum, clean);
         self.small.run(spectrum, &mut self.fallback);
         for (sums, x) in self.sums.iter_mut().zip([&*clean, &self.fallback]) {
-            for (f, x) in x.iter().enumerate() {
-                sums[f + 1] = sums[f] + x.norm_sqr();
-            }
+            sums.fill(x);
         }
         for (f, (y, x)) in clean.iter_mut().zip(&self.fallback).enumerate() {
             let share = share(&self.sums, f);
@@ -55,7 +53,7 @@ impl Suppressor {
 }
 
 /// How far to trust the large network around bin `f`.
-fn share(sums: &[Vec<f32>; 2], f: usize) -> f32 {
+fn share(sums: &[PowerSums; 2], f: usize) -> f32 {
     // 3 and 9 dB below the small network.
     const FULL: f32 = 0.7;
     const NONE: f32 = 0.35;
@@ -64,7 +62,7 @@ fn share(sums: &[Vec<f32>; 2], f: usize) -> f32 {
         f.saturating_sub(width),
         (f + width + 1).min(Suppressor::BINS),
     );
-    let [large, small] = [&sums[0], &sums[1]].map(|s| (s[to] - s[from]).max(0.0) + 1e-9);
+    let [large, small] = sums.each_ref().map(|sums| sums.between(from, to) + 1e-9);
     (((large / small).sqrt() - NONE) / (FULL - NONE)).clamp(0.0, 1.0)
 }
 
@@ -74,7 +72,11 @@ mod tests {
 
     #[test]
     fn falls_back_only_where_the_large_network_drops_the_voice() {
-        let sums = |level: f32| (0..=Suppressor::BINS).map(|f| f as f32 * level).collect();
+        let sums = |level: f32| {
+            let mut sums = PowerSums::new(Suppressor::BINS);
+            sums.fill(&[Complex32::new(level.sqrt(), 0.0); Suppressor::BINS]);
+            sums
+        };
         assert_eq!(share(&[sums(1.0), sums(1.0)], 100), 1.0);
         assert_eq!(share(&[sums(4.0), sums(1.0)], 100), 1.0);
         assert_eq!(share(&[sums(0.01), sums(1.0)], 100), 0.0);
