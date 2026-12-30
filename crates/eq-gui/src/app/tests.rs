@@ -830,12 +830,12 @@ fn closing_the_window_leaves_the_app_running() {
     let rock = rock.profile.clone();
     assert_eq!(ui.log.borrow().apo, Some(Some(rock)));
     let tray = ui.log.borrow().tray.clone();
-    assert_eq!(tray.title, "rust-eq · 록");
+    assert_eq!(tray.title, "AmberEQ · 록");
     assert_eq!(tray.preset.as_deref(), Some("factory.rock"));
     assert_eq!(tray.presets[0][0].0, "factory.flat");
     command(&mut ui, TrayCommand::Equalizer);
     assert_eq!(ui.log.borrow().apo, Some(None));
-    assert_eq!(ui.log.borrow().tray.title, "rust-eq · 이퀄라이저 꺼짐");
+    assert_eq!(ui.log.borrow().tray.title, "AmberEQ · 이퀄라이저 꺼짐");
 
     ui.log.borrow_mut().hidden = false;
     ui.run();

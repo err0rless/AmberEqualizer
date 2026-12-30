@@ -34,7 +34,7 @@ fn main() -> eframe::Result {
     let _instance = if is_separate() {
         None
     } else {
-        match platform::SingleInstance::acquire(ID) {
+        match platform::SingleInstance::acquire(logo::NAME) {
             None => return Ok(()),
             instance => instance,
         }
