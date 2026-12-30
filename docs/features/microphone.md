@@ -72,3 +72,13 @@ Tested on the same recordings on 2026-12-31, to see whether a change is worth it
 Recordings stay in memory and are never written to a file. The session stores the `VoicePrint` of the enrolled voice.
 
 No virtual audio cable is needed. Equalizer APO processes the sound inside the microphone device, so Discord and games keep using the usual microphone.
+
+## Muting
+
+[mute.rs](../../crates/eq-audio/src/mute.rs) mutes the microphone in Windows, so it affects all apps, with or without noise removal. It is the microphone chosen on the page, or the Windows default.
+
+- **The key** (`MuteKey`, Pause by default) is registered with `RegisterHotKey`, the ordinary way of Windows. There is no keyboard hook, and the app doesn't read other keys. Other programs don't get the key meanwhile. If another program has registered it first, the page says so.
+- `RegisterHotKey` only reacts to the exact combination, but players hold Shift to run. Keys that nobody combines are therefore also registered with Shift and Alt, and with Ctrl except for Pause: Ctrl+Pause is Break, which stops programs.
+- The key works in its own thread. It doesn't wait for the UI, which only runs twice a second while the window is hidden. A short sound tells what the key did, because nobody sees the window in a game.
+- **It stays muted after the app has ended.** Nobody should be heard because an app was closed or crashed. The app shows a mute that something else has set, too.
+- A muted microphone delivers digital silence. If another program opens it meanwhile, its plugin instance can't be told from a new generation and joins the existing stream (`Tap::is_guess` in [stream.rs](../../crates/eq-bridge/src/stream.rs)). With the first sound it gets a stream of its own if the contents differ.

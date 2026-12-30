@@ -27,7 +27,7 @@ use eframe::egui::{
     self, CentralPanel, Context, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Order,
     Popup, Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
-use eq_audio::{Device, MicStatus, State, Status};
+use eq_audio::{Device, MicStatus, MuteSettings, MuteStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
@@ -371,6 +371,7 @@ impl App {
         self.follow_games(ctx);
         self.update_mixer(ctx);
         self.update_recordings(ctx);
+        self.update_mute();
         self.update_check();
         self.update_measuring(ctx);
         if !self.visible {

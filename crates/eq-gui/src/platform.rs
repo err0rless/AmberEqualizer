@@ -32,6 +32,7 @@ use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
 use crate::logo::Logo;
+use crate::mute;
 use crate::theme;
 
 pub use menu::MenuWindow;
@@ -200,7 +201,7 @@ impl MainWindow {
             // SAFETY: plain calls. The window belongs to this thread and only has icons
             // from here, so nobody else uses the one that it returns.
             unsafe {
-                let Ok(new) = icon(logo, GetSystemMetrics(size)) else {
+                let Ok(new) = icon(logo, GetSystemMetrics(size), false) else {
                     continue;
                 };
                 let (kind, new) = (WPARAM(kind as usize), LPARAM(new.0 as isize));
@@ -264,10 +265,14 @@ impl MainWindow {
     }
 }
 
-/// A logo as an icon, to be destroyed by the caller.
-pub fn icon(logo: Logo, size: i32) -> windows::core::Result<HICON> {
+/// A logo as an icon, to be destroyed by the caller. It can show that the microphone is
+/// muted.
+pub fn icon(logo: Logo, size: i32, is_muted: bool) -> windows::core::Result<HICON> {
     let size = size.max(16) as usize;
     let mut pixels = logo.paint(size);
+    if is_muted {
+        mute::mark(&mut pixels, size);
+    }
     for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }

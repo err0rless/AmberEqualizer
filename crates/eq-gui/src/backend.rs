@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui::{ColorImage, Vec2};
 use eq_audio::apo::Setup;
-use eq_audio::{Device, Facts, InstallStep, Level, MicStatus, MixerStatus, Mode, Pace, Status};
+use eq_audio::{
+    Device, Facts, InstallStep, Level, MicStatus, MixerStatus, Mode, MuteSettings, MuteStatus,
+    Pace, Status,
+};
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
@@ -104,6 +107,10 @@ pub trait Backend {
     fn mic_status(&self) -> (MicStatus, VoiceStatus);
     /// Filters the microphone with these settings, `None` stops that.
     fn set_voice(&mut self, config: Option<&VoiceConfig>);
+    fn set_mute(&mut self, settings: MuteSettings);
+    fn mute_status(&self) -> MuteStatus;
+    /// Mutes the microphone in all programs, or stops that.
+    fn toggle_mute(&mut self);
     /// Records the unprocessed microphone with the given endpoint id.
     fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
     /// Records what a program plays as interleaved stereo at 48 kHz.
@@ -134,8 +141,8 @@ pub trait Backend {
     fn reveal(&mut self);
     /// The logo in the title bar, the taskbar and the notification area.
     fn set_logo(&mut self, logo: Logo);
-    /// What the icon says about itself.
-    fn set_tray(&mut self, title: &str);
+    /// What the icon says about itself, and whether it shows that the microphone is muted.
+    fn set_tray(&mut self, title: &str, is_muted: bool);
     /// Points at the icon.
     fn explain_tray(&mut self);
     fn tray_command(&mut self) -> Option<TrayCommand>;

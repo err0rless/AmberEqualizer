@@ -31,6 +31,7 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     let devices = b.devices.iter_mut().chain(&mut b.microphones);
                     devices.for_each(|d| d.has_apo = true);
                 }
+                "muted" => b.log.borrow_mut().mute_status.is_muted = true,
                 "missing" => b.apo_installed = false,
                 // These show once 'Install' was clicked.
                 "downloading" => {

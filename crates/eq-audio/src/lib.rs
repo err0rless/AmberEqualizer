@@ -24,6 +24,8 @@ mod mic;
 #[cfg(windows)]
 mod mixer;
 #[cfg(windows)]
+mod mute;
+#[cfg(windows)]
 mod player;
 #[cfg(windows)]
 pub mod programs;
@@ -47,6 +49,8 @@ pub use mic::{Factory, MicEngine};
 pub use mic::{MicStatus, VoiceFilter};
 #[cfg(windows)]
 pub use mixer::Mixer;
+#[cfg(windows)]
+pub use mute::MuteSwitch;
 #[cfg(windows)]
 pub use player::play;
 #[cfg(windows)]
@@ -178,6 +182,62 @@ pub struct MixerStatus {
     pub recording: Vec<String>,
     /// Everything here is new enough to contain all changes.
     pub is_settled: bool,
+}
+
+/// A key that mutes the microphone in all programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MuteKey {
+    Pause,
+    ScrollLock,
+    F8,
+    F9,
+    F10,
+    /// Keyboards lack it, but a button of a mouse can stand for it.
+    F13,
+    CtrlAltM,
+}
+
+impl MuteKey {
+    pub const ALL: [Self; 7] = [
+        Self::Pause,
+        Self::ScrollLock,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F13,
+        Self::CtrlAltM,
+    ];
+
+    /// As it is printed on keyboards.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pause => "Pause",
+            Self::ScrollLock => "Scroll Lock",
+            Self::F8 => "F8",
+            Self::F9 => "F9",
+            Self::F10 => "F10",
+            Self::F13 => "F13",
+            Self::CtrlAltM => "Ctrl + Alt + M",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MuteSettings {
+    /// [`Device::id`] of the microphone.
+    pub device: Option<String>,
+    pub key: Option<MuteKey>,
+    /// The key also plays a sound.
+    pub sound: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MuteStatus {
+    /// By this app or by anyone else.
+    pub is_muted: bool,
+    /// Another program uses the key.
+    pub key_is_taken: bool,
 }
 
 /// What an installation of Equalizer APO is doing.

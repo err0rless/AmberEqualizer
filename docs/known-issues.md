@@ -8,6 +8,7 @@ These were only covered by automatic tests and the separate instance.
 
 - Switching, volumes and the results of measuring inside real games (Overwatch, PUBG)
 - The microphone during real Discord calls, and 'Lower during calls'
+- The mute key inside real games, and two programs in different audio modes on a microphone that was muted when the second one started
 - Installing Equalizer APO from the app. The download and its checksum were tested on Windows, but not running the installer with `/S` from the app, nor what follows on a PC without Equalizer APO.
 - Dynamic points inside the real Equalizer APO
 - A sound for each device inside the real Equalizer APO. The conditions were evaluated with the same math library (muparserx).
@@ -22,5 +23,4 @@ These were only covered by automatic tests and the separate instance.
 | Quitting from the tray while typing the name of a new preset loses the name | Little harm |
 | If an imported file only has numbers with a comma like `8,000`, 8000 and 8.000 can't be told apart | The format doesn't say |
 | With more than two channels, boosting quiet sounds links the channels one block late | Each pair of channels has its own plugin instance |
-| If two programs open the same muted microphone in different audio modes, they may share one stream and garble each other once it is unmuted | Never seen. Silent streams can't be told apart, and a new plugin instance has to find its stream |
 | `config.txt` saved as UTF-16 | Reported as an error and left unchanged |

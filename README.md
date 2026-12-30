@@ -32,6 +32,7 @@ Average of 188 noisy English recordings. Higher is better.
 - **Every app gets the clean voice.** Keep your usual microphone selected in Discord and games. There is no extra device to choose.
 - **Blocks other voices.** Enroll your voice once, and people near you are blocked while you are quiet. It can't separate voices that speak at the same time.
 - **Evens out your voice.** Corrects a muffled or thin tone and keeps your volume steady.
+- **One key to mute.** The Pause key mutes your microphone in all apps, even while you play. You can choose another key.
 - **Light or best quality.** The light mode uses about a third of the CPU for noise removal and sounds nearly the same.
 - **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
 - **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file. It only goes online to download Equalizer APO, when you press **Install**. If you enroll your voice, a voice print is stored on your PC until you delete it.

@@ -1,9 +1,11 @@
 //! The page for voice isolation.
 
 use eframe::egui::{Align, Layout, RichText, Ui, vec2};
+use eq_audio::{MuteKey, MuteStatus};
 use eq_core::tr;
 use eq_voice::{LockState, Tone};
 
+use super::menus::{noted_choice, picker, separator as menu_line};
 use super::page::{
     caption, cell, column, findings, group, heading, note, separator, state, switch_row,
 };
@@ -16,6 +18,8 @@ use crate::voice::{Heard, Microphone, TEST_SECONDS, TestState};
 
 pub enum Action {
     Enroll,
+    /// Mute the microphone or stop that.
+    Mute,
     Record,
     Stop,
     Play(Heard),
@@ -29,6 +33,7 @@ pub struct View<'a> {
     pub notice: Option<(&'a str, Remedy)>,
     /// Applications are using the microphone.
     pub in_use: bool,
+    pub mute: &'a MuteStatus,
     pub lock: LockState,
     /// Name of the microphone, if it is connected.
     pub device: Option<String>,
@@ -86,13 +91,101 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
                     ),
                 );
             });
+            caption(ui, tr("음소거", "Mute"));
+            group(ui, "mute", |ui| mute(ui, mic, view, &mut action));
         },
     );
     action
 }
 
+fn mute(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Action>) {
+    cell(ui, |ui| {
+        let text = tr(
+            "모든 앱에서 마이크를 끕니다. 이 앱을 종료해도 그대로 유지됩니다.",
+            "Turns your microphone off in all apps. It stays off after you quit this app.",
+        );
+        heading(
+            ui,
+            tr("마이크 음소거", "Mute the microphone"),
+            text,
+            |ui| {
+                // While it is muted, the button is at the top.
+                if view.mute.is_muted {
+                    ui.label(RichText::new(tr("음소거됨", "Muted")).font(theme::semibold(15.0)));
+                } else if button(
+                    ui,
+                    tr("음소거", "Mute"),
+                    Emphasis::Normal,
+                    view.has_device(),
+                )
+                .clicked()
+                {
+                    *action = Some(Action::Mute);
+                }
+            },
+        );
+    });
+    separator(ui, 0.0);
+    cell(ui, |ui| {
+        let title = tr("음소거 단축키", "Mute key");
+        let text = if view.mute.key_is_taken {
+            tr(
+                "다른 프로그램이 이 키를 쓰고 있어 동작하지 않습니다. 다른 키를 고르세요.",
+                "Another program uses this key, so it doesn't work. Choose another one.",
+            )
+        } else {
+            tr(
+                "게임 중에도 한 번 누르면 꺼지고, 다시 누르면 켜집니다.",
+                "Press it once to mute and again to unmute, even in a game.",
+            )
+        };
+        heading(ui, title, text, |ui| {
+            let off = tr("사용 안 함", "None");
+            let chosen = mic.mute_key.map_or(off, MuteKey::name);
+            picker(ui, title, chosen, 150.0, |ui| {
+                for key in MuteKey::ALL {
+                    let note = match key {
+                        MuteKey::F13 => tr("마우스 버튼에 지정", "For a mouse button"),
+                        _ => "",
+                    };
+                    if noted_choice(ui, key.name(), note, mic.mute_key == Some(key)).clicked() {
+                        mic.mute_key = Some(key);
+                    }
+                }
+                menu_line(ui);
+                if noted_choice(ui, off, "", mic.mute_key.is_none()).clicked() {
+                    mic.mute_key = None;
+                }
+            });
+        });
+    });
+    if mic.mute_key.is_some() {
+        separator(ui, 0.0);
+        switch_row(
+            ui,
+            &mut mic.mute_sound,
+            tr("음소거 확인음", "Sound for the mute key"),
+            tr(
+                "단축키를 누르면 나만 들리는 짧은 소리로 알려 줍니다.",
+                "A short sound that only you hear tells you what the key did.",
+            ),
+        );
+    }
+}
+
 /// Headline and explanation of what is going on, only promising what is true.
 fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
+    if view.mute.is_muted {
+        let text = match mic.mute_key.filter(|_| !view.mute.key_is_taken) {
+            Some(key) => tr!(
+                "아무에게도 들리지 않습니다. {} 키를 눌러도 다시 켜집니다.",
+                "Nobody hears you. The {} key unmutes it too.",
+                key.name()
+            ),
+            None => tr("아무에게도 들리지 않습니다.", "Nobody hears you.").into(),
+        };
+        return (tr("음소거되어 있습니다", "Your microphone is muted"), text);
+    }
     let only_me = mic.voice.lock && mic.voice.print.is_some();
     let Some(device) = view.device.as_ref().filter(|_| mic.enabled) else {
         return if mic.enabled {
@@ -200,7 +293,13 @@ fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Ac
     let (title, text) = summary(mic, view);
     cell(ui, |ui| {
         heading(ui, title, &text, |ui| {
-            if !mic.enabled && button(ui, tr("켜기", "Turn on"), Emphasis::Primary, true).clicked()
+            if view.mute.is_muted {
+                let name = tr("음소거 해제", "Unmute");
+                if button(ui, name, Emphasis::Primary, true).clicked() {
+                    *action = Some(Action::Mute);
+                }
+            } else if !mic.enabled
+                && button(ui, tr("켜기", "Turn on"), Emphasis::Primary, true).clicked()
             {
                 mic.enabled = true;
             }

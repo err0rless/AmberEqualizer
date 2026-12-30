@@ -21,6 +21,7 @@ pub enum Icon {
     Check,
     Close,
     Mic,
+    MicMuted,
     Play,
     Stop,
     /// Goes on somewhere else.
@@ -172,8 +173,21 @@ pub fn paint_sized_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon, 
             pen.line(&[(3.8, 3.8), (12.2, 12.2)]);
             pen.line(&[(12.2, 3.8), (3.8, 12.2)]);
         }
-        Icon::Mic => {
-            pen.block([5.3, 1.4, 10.7, 9.8], 2.7);
+        Icon::Mic | Icon::MicMuted => {
+            if icon == Icon::Mic {
+                pen.block([5.3, 1.4, 10.7, 9.8], 2.7);
+            } else {
+                // The upper right and the lower left half, with a free strip for the line.
+                pen.filled(&[
+                    (6.9, 1.9),
+                    (8.0, 1.4),
+                    (10.0, 2.2),
+                    (10.7, 4.1),
+                    (10.7, 6.9),
+                ]);
+                pen.filled(&[(5.3, 5.1), (9.3, 9.4), (8.0, 9.8), (6.0, 9.0), (5.3, 7.1)]);
+                pen.line(&[(2.6, 1.6), (13.6, 13.4)]);
+            }
             pen.arc((8.0, 7.1), 4.9, 0.0, 180.0);
             pen.line(&[(8.0, 12.0), (8.0, 14.5)]);
             pen.line(&[(5.6, 14.5), (10.4, 14.5)]);

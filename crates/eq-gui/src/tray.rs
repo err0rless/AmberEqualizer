@@ -29,7 +29,7 @@ const WM_ICON: u32 = WM_APP;
 /// The tooltip has changed.
 const WM_UPDATE: u32 = WM_APP + 1;
 const WM_EXPLAIN: u32 = WM_APP + 2;
-/// With the position in `Logo::ALL`.
+/// With the position in `Logo::ALL` and whether the microphone is muted.
 const WM_LOGO: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
 /// Time between two updates of the app while its window is hidden.
@@ -88,17 +88,18 @@ impl Tray {
         self.post(WM_EXPLAIN);
     }
 
-    pub fn set_logo(&self, logo: Logo) {
-        self.post_with(WM_LOGO, logo as usize);
+    pub fn set_logo(&self, logo: Logo, is_muted: bool) {
+        self.post_with(WM_LOGO, logo as usize, is_muted);
     }
 
     fn post(&self, message: u32) {
-        self.post_with(message, 0);
+        self.post_with(message, 0, false);
     }
 
-    fn post_with(&self, message: u32, value: usize) {
+    fn post_with(&self, message: u32, value: usize, flag: bool) {
+        let (value, flag) = (WPARAM(value), LPARAM(flag.into()));
         // SAFETY: plain call, a window that is gone is an error.
-        let _ = unsafe { PostMessageW(Some(self.window.0), message, WPARAM(value), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(self.window.0), message, value, flag) };
     }
 }
 
@@ -134,7 +135,7 @@ fn run(
             app,
             title,
             commands,
-            icon: Cell::new(tray_icon(Logo::default())),
+            icon: Cell::new(tray_icon(Logo::default(), false)),
             is_added: Cell::new(false),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
@@ -156,9 +157,9 @@ fn run(
     }
 }
 
-fn tray_icon(logo: Logo) -> HICON {
+fn tray_icon(logo: Logo, is_muted: bool) -> HICON {
     // SAFETY: plain call.
-    icon(logo, unsafe { GetSystemMetrics(SM_CXSMICON) }).unwrap_or_default()
+    icon(logo, unsafe { GetSystemMetrics(SM_CXSMICON) }, is_muted).unwrap_or_default()
 }
 
 /// # Safety
@@ -228,7 +229,7 @@ impl State {
                 let Some(logo) = Logo::ALL.get(wparam.0) else {
                     return true;
                 };
-                let old = self.icon.replace(tray_icon(*logo));
+                let old = self.icon.replace(tray_icon(*logo, lparam.0 != 0));
                 self.notify(NIM_MODIFY, &self.data(window));
                 // SAFETY: made by `tray_icon`, and nobody shows it any more.
                 let _ = unsafe { DestroyIcon(old) };

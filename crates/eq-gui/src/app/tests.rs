@@ -30,7 +30,7 @@ use eframe::egui::{
 };
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, HarnessBuilder};
-use eq_audio::{Facts, InstallStep, Mode, Use};
+use eq_audio::{Facts, InstallStep, Mode, MuteKey, Use};
 
 use super::*;
 use crate::backend::TrayCommand;

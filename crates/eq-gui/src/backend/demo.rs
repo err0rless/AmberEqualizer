@@ -34,6 +34,9 @@ pub struct Log {
     pub still: bool,
     /// What the icon says.
     pub tray: String,
+    pub tray_is_marked: bool,
+    pub mute: MuteSettings,
+    pub mute_status: MuteStatus,
     pub logo: Logo,
     pub tray_explained: usize,
     /// To be picked from the menu.
@@ -325,6 +328,18 @@ impl Backend for DemoBackend {
         self.log.borrow_mut().voice = config.cloned();
     }
 
+    fn set_mute(&mut self, settings: MuteSettings) {
+        self.log.borrow_mut().mute = settings;
+    }
+
+    fn mute_status(&self) -> MuteStatus {
+        self.log.borrow().mute_status.clone()
+    }
+
+    fn toggle_mute(&mut self) {
+        self.log.borrow_mut().mute_status.is_muted ^= true;
+    }
+
     /// Synthetic speech, much faster than in reality.
     fn record(&mut self, _: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
         let speech = eq_voice::demo_speech(20.0);
@@ -427,8 +442,10 @@ impl Backend for DemoBackend {
         self.log.borrow_mut().logo = logo;
     }
 
-    fn set_tray(&mut self, title: &str) {
-        self.log.borrow_mut().tray = title.into();
+    fn set_tray(&mut self, title: &str, is_muted: bool) {
+        let mut log = self.log.borrow_mut();
+        log.tray = title.into();
+        log.tray_is_marked = is_muted;
     }
 
     fn waker(&self) -> Waker {

@@ -6,7 +6,7 @@ use crate::platform::{self, MainWindow, MenuWindow, shell_open};
 use crate::shortcut;
 use crate::tray::Tray;
 use crate::voice::Live;
-use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
+use eq_audio::{Engine, MicEngine, Mixer, MuteSwitch, Task, apo::Apo};
 use eq_core::{Band, tr};
 
 /// Empty in builds without the plugin.
@@ -16,6 +16,7 @@ pub struct SystemBackend {
     engine: Engine,
     microphone: MicEngine,
     mixer: Mixer,
+    mute: MuteSwitch,
     live: Arc<Live>,
     filtering: bool,
     apo: Option<Apo>,
@@ -25,6 +26,8 @@ pub struct SystemBackend {
     logo: Option<Logo>,
     /// What the icon says.
     title: String,
+    /// Whether it shows that the microphone is muted.
+    is_marked: bool,
 }
 
 impl SystemBackend {
@@ -38,6 +41,7 @@ impl SystemBackend {
                 "Global"
             })?,
             mixer: Mixer::start()?,
+            mute: MuteSwitch::start(crate::mute::sounds().map(Arc::new))?,
             live: Arc::default(),
             filtering: false,
             apo,
@@ -46,6 +50,7 @@ impl SystemBackend {
             tray: Tray::start(window)?,
             logo: None,
             title: String::new(),
+            is_marked: false,
         })
     }
 }
@@ -216,6 +221,18 @@ impl Backend for SystemBackend {
         }
     }
 
+    fn set_mute(&mut self, settings: MuteSettings) {
+        self.mute.set(settings);
+    }
+
+    fn mute_status(&self) -> MuteStatus {
+        self.mute.status()
+    }
+
+    fn toggle_mute(&mut self) {
+        self.mute.toggle();
+    }
+
     fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
         Ok(Box::new(self.microphone.record(device.into(), sink)?))
     }
@@ -275,12 +292,16 @@ impl Backend for SystemBackend {
     fn set_logo(&mut self, logo: Logo) {
         if self.logo.replace(logo) != Some(logo) {
             self.window.set_logo(logo);
-            self.tray.set_logo(logo);
+            self.tray.set_logo(logo, self.is_marked);
             shortcut::show(logo);
         }
     }
 
-    fn set_tray(&mut self, title: &str) {
+    fn set_tray(&mut self, title: &str, is_muted: bool) {
+        if self.is_marked != is_muted {
+            self.is_marked = is_muted;
+            self.tray.set_logo(self.logo.unwrap_or_default(), is_muted);
+        }
         if self.title != title {
             self.title = title.into();
             self.tray.set_title(title);

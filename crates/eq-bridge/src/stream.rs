@@ -185,11 +185,18 @@ impl Registry {
 pub struct Tap {
     id: usize,
     stream: Option<Shared>,
+    /// It has joined while the microphone was silent. Then another program that opens it
+    /// looks like a new generation.
+    is_guess: bool,
 }
 
 impl Tap {
     pub fn new(id: usize) -> Self {
-        Self { id, stream: None }
+        Self {
+            id,
+            stream: None,
+            is_guess: false,
+        }
     }
 
     /// Replaces a block of mono audio with the processed signal.
@@ -204,8 +211,17 @@ impl Tap {
         if audio.is_empty() {
             return;
         }
+        if self.is_guess && !is_silent(audio) {
+            self.is_guess = false;
+            // The registry has one, too. Without anybody else there is nothing to mix up.
+            let is_wrong = |s: &Shared| Arc::strong_count(s) > 2 && !lock(s).repeats(audio, now);
+            if self.stream.as_ref().is_some_and(is_wrong) {
+                self.close(registry, section);
+            }
+        }
         if self.stream.is_none() {
             self.stream = registry.join(audio, sample_rate, now);
+            self.is_guess = is_silent(audio);
         }
         if let Some(stream) = &self.stream {
             lock(stream).process(self.id, section, now, audio);
@@ -539,6 +555,35 @@ mod tests {
             }
         }
         assert_eq!(lock(&rig.registry.0).len(), 1);
+    }
+
+    #[test]
+    fn a_program_that_comes_while_muted_gets_its_own_stream_afterwards() {
+        // The new one can be the first or the second in each period.
+        for first in [0, 1] {
+            let registry = Registry::new();
+            let section = Section::boxed();
+            let mut taps = [Tap::new(1), Tap::new(2)];
+            let mut period = |now: u64, levels: [f32; 2], count: usize| {
+                let order = [first, 1 - first];
+                for i in order.into_iter().filter(|i| *i < count) {
+                    let mut audio = [levels[i]; BLOCK];
+                    taps[i].process(&registry, &section, 48_000, now, &mut audio);
+                }
+            };
+            period(1000, [0.5, 0.0], 1);
+            period(1010, [0.0, 0.0], 1);
+            period(1020, [0.0, 0.0], 2);
+            assert_eq!(lock(&registry.0).len(), 1);
+            // The programs use different modes of the microphone.
+            period(1030, [0.5, 0.4], 2);
+            period(1040, [0.6, 0.3], 2);
+            assert_eq!(lock(&registry.0).len(), 2);
+            let [old, new] = taps.map(|tap| tap.stream.unwrap());
+            assert!(!Arc::ptr_eq(&old, &new));
+            assert_eq!(lock(&old).last_input, [0.6; BLOCK]);
+            assert_eq!(lock(&new).last_input, [0.3; BLOCK]);
+        }
     }
 
     #[test]

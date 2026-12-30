@@ -22,6 +22,9 @@ pub(super) struct MicState {
     reached: bool,
     /// Id of the microphone whose last one did not although the plugin is set up.
     pub(super) unreached: Option<String>,
+    pub(super) mute: MuteStatus,
+    /// What the backend knows.
+    mute_settings: Option<MuteSettings>,
     pub(super) input: LevelMeter,
     pub(super) output: LevelMeter,
 }
@@ -40,6 +43,21 @@ impl App {
     pub(super) fn needs_reboot(&self) -> bool {
         let device = self.microphone().map(|d| &d.id);
         device.is_some() && device == self.mic.unreached.as_ref()
+    }
+
+    /// Mutes the microphone in use, whether its sound is processed or not.
+    pub(super) fn update_mute(&mut self) {
+        let microphone = &self.model.session.microphone;
+        let settings = MuteSettings {
+            device: self.microphone().map(|d| d.id.clone()),
+            key: microphone.mute_key,
+            sound: microphone.mute_sound,
+        };
+        if self.mic.mute_settings.as_ref() != Some(&settings) {
+            self.backend.set_mute(settings.clone());
+            self.mic.mute_settings = Some(settings);
+        }
+        self.mic.mute = self.backend.mute_status();
     }
 
     /// Continues recordings that run in the background.
@@ -90,17 +108,19 @@ impl App {
                 d.name.clone()
             });
         let is_broken = self.microphone_notice().is_some();
+        let is_muted = self.mic.mute.is_muted;
         let end = End {
-            icon: Icon::Mic,
+            icon: if is_muted { Icon::MicMuted } else { Icon::Mic },
             name: &name,
             label: &name,
             state: match (self.model.session.microphone.enabled, is_broken) {
+                _ if is_muted => tr("음소거됨", "Muted"),
                 (false, _) => tr("소음 제거 꺼짐", "Noise removal off"),
                 (true, true) => tr("적용되지 않음", "Not working yet"),
                 (true, false) => tr("소음 제거 켜짐", "Noise removal on"),
             },
             hint: tr("마이크 선택", "Choose a microphone"),
-            is_broken,
+            is_broken: is_broken || is_muted,
             switch: tr("마이크 소음 제거", "Microphone noise removal"),
             switch_hint: if self.page == Page::Microphone {
                 tr(
@@ -142,6 +162,7 @@ impl App {
         let view = View {
             notice: notice.as_ref().map(|n| (&*n.text, n.remedy)),
             in_use: self.mic.status.streams > 0,
+            mute: &self.mic.mute,
             lock: self.mic.voice.lock,
             device: self.microphone().map(|d| d.name.clone()),
             input: self.mic.input.level(),
@@ -164,6 +185,10 @@ impl App {
             }
             Action::Remedy(remedy) => return self.remedy(ui.ctx(), remedy),
             Action::Autostart(on) => return self.set_autostart(ui.ctx(), on),
+            Action::Mute => {
+                backend.toggle_mute();
+                Ok(())
+            }
             Action::Record => {
                 self.mic.reached = false;
                 self.mic.test.record(backend, &device)
