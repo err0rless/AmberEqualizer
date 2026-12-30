@@ -4,68 +4,62 @@
 
 # AmberEQ
 
-**A Windows equalizer for games and music**
+**Removes noise from your microphone. Shapes the sound of your games and music.**
 
-Start a game and your sound switches to its preset. Close it and your sound is back.<br>
-Per-app volume and microphone noise removal come in the same app.
+A free Windows app that cleans up your voice for Discord and in-game chat.<br>
+It runs on your PC, without a virtual audio cable or an account.
 
-[Features](#features) · [Getting started](#getting-started) · [How it works](#how-it-works) · [Building](#building) · [Development](#development)
+[Noise removal](#noise-removal) · [Equalizer and volume](#equalizer-and-volume) · [Getting started](#getting-started) · [How it works](#how-it-works) · [Building](#building)
 
-<img src="docs/images/sound.png" alt="The Sound page with the curve and points of the Footsteps preset">
+<img src="docs/images/microphone.png" alt="The Microphone page while it removes noise">
 
 </div>
 
-## Features
+## Noise removal
 
-| Page | What it does |
-| --- | --- |
-| **Sound** | Up to 20 points, points that react to loudness, 17 built-in presets |
-| **Games** | Automatic presets for each game, presets suggested from the game's own sound |
-| **Volume** | Windows volume and devices, volume for each app, lowering apps during calls |
-| **Microphone** | Noise removal, blocking other voices, tone and volume correction |
+Keyboard, mouse clicks, fans, room echo: others hear you, not your room.
 
-The app speaks English and Korean. It follows Windows until you choose a language in the settings.
+| | Close to the clean voice<br>(PESQ) | Overall quality<br>(DNSMOS) | With keyboard noise<br>(PESQ) |
+| --- | :---: | :---: | :---: |
+| No processing | 1.33 | 1.87 | 1.17 |
+| RNNoise | 1.44 | 2.89 | 1.63 |
+| Krisp VIVA Pro v1 | 1.56 | 2.75 | 1.73 |
+| **AmberEQ** | **1.66** | **3.06** | **1.94** |
 
-### Equalizer
+Average of 188 noisy English recordings. Higher is better.
 
-Drag the points on the curve to shape the sound.
+- **Every app gets the clean voice.** Keep your usual microphone selected in Discord and games. There is no extra device to choose.
+- **Blocks other voices.** Enroll your voice once, and people near you are blocked while you are quiet. It can't separate voices that speak at the same time.
+- **Evens out your voice.** Corrects a muffled or thin tone and keeps your volume steady.
+- **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
+- **Stays on your PC.** The app has no code that sends data over the network, and recordings are never written to a file. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
-- **Points that react to loudness:** Lower the bass only while something explodes and leave it alone otherwise. It works the other way around too, boosting only what is quiet.
-- **Boost quiet sounds:** Makes footsteps and other quiet sounds louder and leaves loud ones as they are.
-- **Presets:** 5 for games and 12 for music, with values taken from openly licensed projects and from Winamp. None of them is tuned by the makers of a game.
+Processing adds about 40 ms on a 48 kHz microphone.
+
+<details>
+<summary><b>How this was measured</b></summary>
+
+- The recordings are speech from FLEURS mixed with noise from MS-SNSD, rebuilt from the file list of the [Hamsa Safi benchmark](https://github.com/hamsa-ai/hamsa-safi-v1-fast). Its published scores (CC BY 4.0) are used for RNNoise and Krisp. The scores without processing and with AmberEQ were measured for this project in December 2026.
+- Krisp was tested by Hamsa with the models of its developer kit, of which the better one is shown. The noise suppression inside Discord may differ.
+- AmberEQ isn't best at everything. Hamsa's own model scored higher (1.74 and 3.11), and Krisp was slightly better with a neighbor talking (1.50 against 1.44).
+- These are computed scores. Nobody rated the recordings by ear.
+
+The networks are [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, run by an inference engine written in Rust for this app. See [Credits and licenses](#credits-and-licenses).
+
+</details>
+
+## Equalizer and volume
+
+- **Equalizer:** Drag points on a curve to shape the sound. Points can react to loudness, such as lowering the bass only while something explodes. 17 presets are built in, 5 for games and 12 for music.
+- **Automatic switching:** Start a game and your sound switches to its preset. Close it and your sound is back. Overwatch and PUBG are listed from the start, and you can add others.
+- **Measuring a game:** Records the game while you run and shoot, and suggests a preset that brings out footsteps.
+- **Volume for each app:** Remembers volumes for each game, and lowers the apps you choose during calls.
 - **A sound for each device:** Headphones and speakers can have different settings.
 - **Import and export:** Reads and writes the text format of Equalizer APO, including `ParametricEQ.txt` from AutoEq.
 
-### Games
-
-<img src="docs/images/games.png" alt="The Games page with a preset for each game">
-
-- **Automatic switching:** Games are recognized by the file name of the running program. Overwatch and PUBG are listed from the start, and you can add others.
-- **Measuring:** Follow the beeps to stand still, run and shoot. After about 30 seconds, the app suggests a preset that brings out footsteps. If it can't tell footsteps from gunshots, it says why and suggests nothing.
+The app speaks English and Korean.
 
 AmberEQ doesn't open game processes or read their memory. Whether a game's publisher allows tools like this is something you have to check yourself.
-
-### Volume
-
-<img src="docs/images/volume.png" alt="The Volume page with the Windows volume, devices and programs">
-
-- **Windows volume and devices:** Change the main volume, the output device and the input device. Click a percentage to type a number.
-- **Remembered for each game:** Volumes you change during a game are kept for that game. Your usual volumes return when it closes.
-- **Lower during calls:** Lowers the apps you choose to 40% while Discord or KakaoTalk uses the microphone.
-
-### Microphone
-
-<img src="docs/images/microphone.png" alt="The Microphone page with noise removal and tone">
-
-- **Noise removal:** Neural networks remove keyboard, mouse and fan noise, and echo.
-- **Block other voices:** Enroll your voice once to block people near you.
-- **Tone and volume:** Fixes a muffled or thin sound and keeps your voice at a similar volume.
-- **Microphone test:** Records for 5 seconds, checks volume and noise, and plays what others hear.
-
-You don't need a virtual audio cable. Keep your usual microphone selected in Discord and games. Processing adds about 40 ms on a 48 kHz microphone.
-
-> [!NOTE]
-> All audio is processed on your PC. The app has no code that sends data over the network, and recordings from your microphone are never written to a file. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
 ## Getting started
 
@@ -79,9 +73,10 @@ You don't need a virtual audio cable. Keep your usual microphone selected in Dis
 1. [Build](#building) `rust-eq.exe`. There are no prebuilt downloads yet.
 2. Run `rust-eq.exe`. It is a single file with no installer.
 3. Follow the app to install Equalizer APO, and check your output device and microphone in its list. Restart your PC if you are asked to.
-4. Pick a preset. If nothing changes, go to **Settings** and press **Check**.
+4. Turn on noise removal on the **Mic** page, and turn off noise suppression in Discord. Using both can blur your voice.
+5. Pick a preset on the **Sound** page. If nothing changes, go to **Settings** and press **Check**.
 
-You can also try it without Equalizer APO by relaying the sound. This needs two output devices and adds a slight delay.
+You can also try the equalizer without Equalizer APO by relaying the sound. This needs two output devices and adds a slight delay.
 
 > [!IMPORTANT]
 > The equalizer keeps working with its last settings after you quit the app. To get your original sound back, turn the equalizer off before quitting. Microphone processing only works while the app is running.
@@ -141,7 +136,7 @@ scripts/windows-dev-run.sh --fresh    # runs the app apart from your own setting
 
 ## Development
 
-The developer documentation is in Korean. [AGENTS.md](AGENTS.md) is its map, [docs/architecture.md](docs/architecture.md) explains the structure, and [docs/known-issues.md](docs/known-issues.md) lists limits and what hasn't been verified yet.
+[AGENTS.md](AGENTS.md) is the map of the developer documentation, [docs/architecture.md](docs/architecture.md) explains the structure, and [docs/known-issues.md](docs/known-issues.md) lists limits and what hasn't been verified yet.
 
 ## Credits and licenses
 
@@ -156,6 +151,6 @@ AmberEQ is released under the [MIT License](LICENSE). It includes work by others
 | Game presets | [Fone FPS](https://github.com/unkdevv/fone-fps), [Sound Deck](https://github.com/Pnipper/sound-deck) | MIT |
 | Font | [Pretendard](https://github.com/orioncactus/pretendard) | SIL OFL 1.1 |
 
-[crates/eq-voice/models/README.md](crates/eq-voice/models/README.md) describes how the networks were converted. The source of each preset is listed in [docs/features/equalizer.md](docs/features/equalizer.md#기본-프리셋의-출처).
+[crates/eq-voice/models/README.md](crates/eq-voice/models/README.md) describes how the networks were converted. The source of each preset is listed in [docs/features/equalizer.md](docs/features/equalizer.md#sources-of-the-built-in-presets).
 
 AmberEQ is a personal project and is not affiliated with Equalizer APO, Blizzard Entertainment, KRAFTON or Discord.

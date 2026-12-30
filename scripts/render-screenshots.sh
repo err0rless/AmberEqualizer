@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Draws the pages for the README without a window, puts a frame around them and
-# writes them to docs/images. Needs libEGL. What they show is made up.
+# Draws the page for the README without a window, puts a frame around it and
+# writes it to docs/images. Needs libEGL. What it shows is made up.
 # Usage: CHROME=/path/to/chrome scripts/render-screenshots.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,12 +13,8 @@ shots() {
     RUST_EQ_SHOTS="$work" RUST_EQ_SIZE="$1" RUST_EQ_SYSTEM="$2" RUST_EQ_SCRIPT="$3" \
         cargo test -q -p eq-gui pictures::pictures -- --ignored > /dev/null
 }
-on="page 마이크; click Turn on; run 60"
-shots 1180x780 apo,english "$on; page 소리; preset Footsteps; gone; run 80; shot sound"
-shots 1180x780 apo,english "$on; click Auto; gone; run 60; shot microphone"
-# The message about the switch goes away after a while.
-shots 1180x780 apo,game,english "$on; page 음량; gone; run 900; shot volume"
-shots 1180x500 apo,english "$on; page 게임; gone; run 80; shot games"
+shots 1180x780 apo,english \
+    "page 마이크; click Turn on; run 60; click Auto; gone; run 60; shot microphone"
 
 for picture in "$work"/*.png; do
     name=$(basename "$picture" .png)
