@@ -2,28 +2,40 @@
 
 use std::io;
 use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
 use std::slice;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, ERROR_TIMEOUT, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient,
-    IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE,
+    EDataFlow, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eCapture, eConsole, eRender,
 };
+use windows::Win32::System::Com::StructuredStorage::{
+    PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+};
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize, STGM_READ,
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
     WaitForSingleObject,
 };
+use windows::Win32::System::Variant::VT_BLOB;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Result, w};
+use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, w};
 
 use crate::Device;
 
@@ -201,7 +213,68 @@ fn stereo(sample_rate: u32) -> WAVEFORMATEX {
     }
 }
 
-/// Records from a microphone or from what is being played on an output.
+/// Tells that an audio client is ready.
+#[windows_core::implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(mpsc::Sender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+        // Nobody waits any more after a timeout.
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+/// Client for what a program and those it has started are playing.
+fn program_client(_com: &Com, id: u32) -> Result<IAudioClient> {
+    let (send, activated) = mpsc::channel();
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: id,
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    // Dropping it would free `params`, which it only borrows.
+    let variant = ManuallyDrop::new(PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                vt: VT_BLOB,
+                Anonymous: PROPVARIANT_0_0_0 {
+                    blob: BLOB {
+                        cbSize: size_of_val(&params) as u32,
+                        pBlobData: (&raw mut params).cast(),
+                    },
+                },
+                ..Default::default()
+            }),
+        },
+    });
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(send).into();
+    // SAFETY: Windows copies the parameters before the call returns, and the
+    // results are valid once the operation is complete.
+    unsafe {
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&*variant),
+            &handler,
+        )?;
+        if activated.recv_timeout(Duration::from_secs(5)).is_err() {
+            return Err(ERROR_TIMEOUT.into());
+        }
+        let mut result = HRESULT(0);
+        let mut client: Option<IUnknown> = None;
+        operation.GetActivateResult(&mut result, &mut client)?;
+        result.ok()?;
+        client.ok_or_else(windows::core::Error::empty)?.cast()
+    }
+}
+
+/// Records from a microphone, from what is being played on an output or by a
+/// program.
 pub struct Recorder {
     client: IAudioClient,
     capture: IAudioCaptureClient,
@@ -217,6 +290,12 @@ impl Recorder {
         Self::open(enumerator, id, 0, Some(sample_rate))
     }
 
+    /// Records what the program with this process id plays.
+    pub fn program(com: &Com, id: u32, sample_rate: u32) -> Result<Self> {
+        let client = program_client(com, id)?;
+        Self::start(client, AUDCLNT_STREAMFLAGS_LOOPBACK, sample_rate)
+    }
+
     /// Uses the rate of the device unless one is given.
     fn open(
         enumerator: &Enumerator,
@@ -225,12 +304,22 @@ impl Recorder {
         sample_rate: Option<u32>,
     ) -> Result<Self> {
         let client = enumerator.client(id)?;
-        // SAFETY: the mix format is freed after its last use, and the format
-        // passed to `Initialize` lives until the call returns.
+        let sample_rate = match sample_rate {
+            Some(rate) => rate,
+            // SAFETY: the format is freed after its last use.
+            None => unsafe {
+                let mix = client.GetMixFormat()?;
+                let rate = (*mix).nSamplesPerSec;
+                CoTaskMemFree(Some(mix as _));
+                rate
+            },
+        };
+        Self::start(client, flags, sample_rate)
+    }
+
+    fn start(client: IAudioClient, flags: u32, sample_rate: u32) -> Result<Self> {
+        // SAFETY: the format lives until `Initialize` returns.
         unsafe {
-            let mix = client.GetMixFormat()?;
-            let sample_rate = sample_rate.unwrap_or((*mix).nSamplesPerSec);
-            CoTaskMemFree(Some(mix as _));
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 flags
