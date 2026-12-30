@@ -289,7 +289,9 @@ fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
 
 /// Counts the lines that change the sound apart from ours.
 fn foreign_commands(config: &str) -> usize {
-    const HARMLESS: [&str; 6] = ["device", "channel", "stage", "if", "elseif", "endif"];
+    const HARMLESS: [&str; 7] = [
+        "device", "channel", "stage", "if", "elseif", "else", "endif",
+    ];
     let commands = config.lines().filter_map(|line| line.split_once(':'));
     commands
         .filter(|(name, value)| {
@@ -522,7 +524,7 @@ mod tests {
         let config = fs::read_to_string(dir.join(MAIN_FILE)).unwrap();
         assert!(config.starts_with(INCLUDE));
         assert_eq!(
-            foreign_commands("# Preamp: -9 dB\nInclude: rust-eq.txt\nIf: 1\n"),
+            foreign_commands("# Preamp: -9 dB\nInclude: rust-eq.txt\nIf: 1\nElse:\nEndIf:\n"),
             0
         );
         // The end of our name is not our name.
