@@ -14,6 +14,9 @@ pub struct VoiceConfig {
     /// How much noise is removed, from 0 (none, the signal is only delayed) to 1
     /// (all of it).
     pub suppression: f32,
+    /// Remove noise with the small network alone. That takes about a third of the
+    /// time and damages the voice slightly more.
+    pub light: bool,
     /// Hold back voices other than the one in `print`. Without a print this has
     /// no effect.
     pub lock: bool,
@@ -46,6 +49,7 @@ impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
             suppression: 1.0,
+            light: true,
             lock: false,
             strictness: 0.5,
             print: None,
@@ -113,6 +117,7 @@ mod tests {
     fn survives_a_round_trip() {
         let config = VoiceConfig {
             suppression: 0.7,
+            light: false,
             lock: true,
             strictness: 0.2,
             print: Some(VoicePrint::new(&[0.1, -0.5].repeat(24_000))),

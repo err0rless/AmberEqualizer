@@ -4,7 +4,7 @@ The settings are `VoiceConfig` in [config.rs](../../crates/eq-voice/src/config.r
 
 ## Steps
 
-1. **Noise removal** ([suppressor.rs](../../crates/eq-voice/src/suppressor.rs)): uses the large and the small DPDFNet together. Where the large one removes a distant voice, it follows the small one. A lower strength mixes in as much of the original sound.
+1. **Noise removal** ([suppressor.rs](../../crates/eq-voice/src/suppressor.rs)): by default the small DPDFNet works alone (`light`). For the best quality the large one joins in, and where it removes a distant voice, the result follows the small one. Both ways have the same delay. The large network rests while it isn't needed, and gets a second to listen before it counts in full again. Judging a test recording and enrolling a voice always use both. A lower strength mixes in as much of the original sound.
 2. **Block other voices** ([lock.rs](../../crates/eq-voice/src/lock.rs)): keeps only the enrolled voice. `extractor` decides at once, and `judge` checks about a second of speech with the speaker network and corrects the decision.
 3. **Tone and volume** ([finisher.rs](../../crates/eq-voice/src/finisher.rs)): evens out both without a delay. What it learned (`Learned`) goes on to the next stream of the same microphone. If the strength of the noise removal changes, it learns the level of the background again.
 
@@ -31,7 +31,7 @@ Don't shorten the look-ahead (20 ms); it costs a lot of quality. With 10 ms less
 
 ## Measured quality
 
-Measured on 2026-12-30 with noise removal only, at full strength. The numbers in the README come from here.
+Measured on 2026-12-30 and 2026-12-31 with noise removal only, at full strength. The numbers in the README come from here.
 
 | | PESQ | DNSMOS (OVRL) | PESQ, typing | PESQ, neighbor talking |
 | --- | :---: | :---: | :---: | :---: |
@@ -39,13 +39,28 @@ Measured on 2026-12-30 with noise removal only, at full strength. The numbers in
 | RNNoise | 1.44 | 2.89 | 1.63 | 1.30 |
 | Krisp VIVA Tel v2 | 1.54 | 2.68 | 1.76 | 1.34 |
 | Krisp VIVA Pro v1 | 1.56 | 2.75 | 1.73 | 1.50 |
-| AmberEQ | 1.66 | 3.06 | 1.94 | 1.44 |
+| AmberEQ, light (default) | 1.61 | 3.03 | 1.85 | 1.43 |
+| AmberEQ, best quality | 1.67 | 3.06 | 1.95 | 1.47 |
 | Hamsa Safi v1 | 1.74 | 3.11 | 2.04 | 1.47 |
 
 - The 188 English recordings were rebuilt from the file list of the [Hamsa Safi benchmark](https://github.com/hamsa-ai/hamsa-safi-v1-fast): speech from FLEURS, noise from MS-SNSD, the same levels. The scores of the others are the ones it publishes for each recording (CC BY 4.0). The noise was cut at other positions, but the scores without processing nearly match (1.33 and 1.87 here, 1.35 and 1.90 there).
+- The recordings were rebuilt on 2026-12-31. Before that, the best quality got 1.66, 3.06, 1.94 and 1.44.
+- Compared with light, the best quality is closer to the clean voice in 89 % of the recordings, but by little, and leaves as much noise.
+- Time for a block of 10 ms on a Ryzen 7 9700X (Linux, `speed` with `paced`): light 0.5 ms, best quality 1.6 ms.
 - Krisp was tested by Hamsa with its developer kit. Whether Discord uses the same models is unknown.
 - In [another test](https://github.com/naga-pavan12/sotto/tree/HEAD/bench) with the Krisp app for Mac, Krisp did about as well as DeepFilterNet3, so the real difference may be smaller.
 - Nobody rated the recordings by ear, and there is no test with Korean speech or during a real call.
+
+### Other networks
+
+Tested on the same recordings on 2026-12-31, to see whether a change is worth it.
+
+| | PESQ | DNSMOS (OVRL) | Why not |
+| --- | :---: | :---: | --- |
+| [Inworld Voice Isolator](https://huggingface.co/inworld/voice-isolator), realtime, 63 ms | 1.82 | 3.11 | 58 million parameters. 10 ms of sound took 50 ms on the CPU and 22 ms on an RTX 4060 Ti, with its own PyTorch code |
+| The same with 43 ms | 1.78 | 3.08 | As above |
+| [FastEnhancer](https://github.com/aask1357/fastenhancer) L, 16 kHz, DNS | 1.56 | 3.01 | Lower scores. Its weights come without a clear license for commercial use |
+| FastEnhancer M, 48 kHz | 1.51 | 2.92 | As above |
 
 ## In the app (eq-gui)
 

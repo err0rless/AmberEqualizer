@@ -54,7 +54,7 @@ impl VoiceProcessor {
             past: [[0.0; FRAME]; LATENCY / FRAME + 1],
             analyzer: Analyzer::new(FRAME),
             recent: std::array::from_fn(|_| silence()),
-            suppressor: Suppressor::new(),
+            suppressor: Suppressor::new(config.light),
             clean: silence(),
             dry: 0.0,
             lock: None,
@@ -95,6 +95,7 @@ impl VoiceProcessor {
         if let Some(lock) = &mut self.lock {
             lock.set_strictness(self.config.strictness);
         }
+        self.suppressor.set_light(self.config.light);
         self.finisher.set_config(&self.config);
     }
 
@@ -396,6 +397,12 @@ mod tests {
         let mut out = run(&mut p, &hum);
         for suppression in [0.0, 1.0, 0.3, 0.0] {
             config.suppression = suppression;
+            p.set_config(&config);
+            out.extend(run(&mut p, &hum[..24_000]));
+        }
+        config.suppression = 0.7;
+        for light in [false, true, false] {
+            config.light = light;
             p.set_config(&config);
             out.extend(run(&mut p, &hum[..24_000]));
         }

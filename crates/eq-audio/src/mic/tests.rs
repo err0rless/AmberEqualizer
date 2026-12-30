@@ -113,7 +113,11 @@ fn measures_gaps_in_real_time() {
     let times = Arc::new(Mutex::new(Vec::new()));
     let kept = times.clone();
     engine.set_filter(Some(Arc::new(move || {
-        let config = eq_voice::VoiceConfig::default();
+        let config = eq_voice::VoiceConfig {
+            // The case that takes longest.
+            light: false,
+            ..Default::default()
+        };
         let processor = eq_voice::VoiceProcessor::new(&config).unwrap();
         Box::new(Voice(processor, kept.clone()))
     })));

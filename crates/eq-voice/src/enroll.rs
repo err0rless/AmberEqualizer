@@ -82,7 +82,7 @@ impl Enroller {
         Self {
             framing: Framing::default(),
             analyzer: Analyzer::new(FRAME),
-            suppressor: Suppressor::new(),
+            suppressor: Suppressor::new(false),
             clean: vec![Complex32::ZERO; Suppressor::BINS],
             narrow: Narrow::new(),
             before: Default::default(),

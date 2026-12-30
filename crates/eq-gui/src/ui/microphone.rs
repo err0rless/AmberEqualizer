@@ -68,6 +68,8 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
             group(ui, "noise", |ui| {
                 cell(ui, |ui| suppression(ui, mic));
                 separator(ui, 0.0);
+                cell(ui, |ui| quality(ui, mic));
+                separator(ui, 0.0);
                 cell(ui, |ui| only_me(ui, mic, view, &mut action));
             });
             caption(ui, tr("내 목소리", "My voice"));
@@ -288,6 +290,27 @@ fn suppression(ui: &mut Ui, mic: &mut Microphone) {
         ],
         mic.enabled,
     );
+}
+
+fn quality(ui: &mut Ui, mic: &mut Microphone) {
+    let text = if mic.voice.light {
+        tr(
+            "CPU를 적게 씁니다. 대부분은 차이를 느끼기 어렵습니다.",
+            "Uses little CPU. The difference is hard to hear in most cases.",
+        )
+    } else {
+        tr(
+            "목소리를 조금 더 온전하게 남깁니다. 소음 제거에 CPU를 약 3배 씁니다.",
+            "Keeps slightly more of your voice. Noise removal takes about three times the CPU.",
+        )
+    };
+    heading(ui, tr("처리 방식", "Processing"), text, |ui| {
+        let ways = [
+            (true, tr("가볍게", "Light")),
+            (false, tr("품질 우선", "Best quality")),
+        ];
+        segmented(ui, &mut mic.voice.light, &ways);
+    });
 }
 
 fn only_me(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Action>) {

@@ -32,7 +32,7 @@ impl Assessment {
     /// Judges a recording of some seconds. This takes about a tenth of its length.
     pub fn new(recording: &[f32]) -> Self {
         let mut analyzer = Analyzer::new(FRAME);
-        let mut suppressor = Suppressor::new();
+        let mut suppressor = Suppressor::new(false);
         let mut clean = vec![Complex32::ZERO; Suppressor::BINS];
         let mut frames = Vec::new();
         let mut clipped = 0;

@@ -64,6 +64,11 @@ impl Denoiser {
         self.masked.iter_mut().for_each(|x| x.fill(Complex32::ZERO));
     }
 
+    /// The last two spectra, oldest first, as [`resume`](Self::resume) needs them.
+    pub(crate) fn before(&self) -> [&[Complex32]; Self::LOOKAHEAD] {
+        [&self.noisy[1], &self.noisy[2]]
+    }
+
     /// Takes the newest spectrum and writes the cleaned one from `LOOKAHEAD`
     /// frames ago.
     pub(crate) fn run(&mut self, spectrum: &[Complex32], clean: &mut [Complex32]) {

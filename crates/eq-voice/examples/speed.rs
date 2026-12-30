@@ -1,11 +1,11 @@
 //! Measures how long blocks of 10 ms take.
 //!
 //!     cargo run --release -p eq-voice --example speed -- MIC.wav ENROLMENT.wav \
-//!         [paced] [bypass] [suppression] [lock]
+//!         [paced] [bypass] [light] [suppression] [lock]
 //!
 //! With `paced` the blocks come in real time as they do from a microphone. The
 //! memory is then colder and the processor may run slower, which is closer to the
-//! truth than one block right after the other. Without a choice all three cases are
+//! truth than one block right after the other. Without a choice all four cases are
 //! measured.
 
 use std::time::{Duration, Instant};
@@ -39,6 +39,7 @@ fn main() -> common::Result<()> {
 
     let cases = [
         ("bypass", 0.0, false),
+        ("light", 1.0, false),
         ("suppression", 1.0, false),
         ("lock", 1.0, true),
     ];
@@ -50,6 +51,7 @@ fn main() -> common::Result<()> {
         }
         let config = VoiceConfig {
             suppression,
+            light: name == "light",
             lock,
             print: Some(print.clone()),
             ..VoiceConfig::default()

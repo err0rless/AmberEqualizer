@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release -p eq-voice --example enhance -- \
 //!         SCENES OUT [threads=4] [only=fan,turns] [lock=1] [strictness=0.5]
-//!         [suppression=1] [enroll=DIR]
+//!         [suppression=1] [light=1] [enroll=DIR]
 //!
 //! With the lock every scene is processed for the voice in
 //! `enroll/<speaker>.wav`, which goes through the `Enroller` first.
@@ -37,6 +37,7 @@ fn main() -> Result<()> {
     let number = |name: &str, default: f32| options.get(name).map_or(Ok(default), |v| v.parse());
     let config = VoiceConfig {
         suppression: number("suppression", 1.0)?,
+        light: number("light", 1.0)? != 0.0,
         lock: number("lock", 1.0)? != 0.0,
         strictness: number("strictness", 0.5)?,
         print: None,

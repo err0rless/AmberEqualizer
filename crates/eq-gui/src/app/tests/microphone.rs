@@ -87,6 +87,18 @@ fn tone_and_volume_are_sent_to_the_microphone() {
 }
 
 #[test]
+fn noise_removal_is_light_until_the_best_quality_is_chosen() {
+    let mut ui = microphone_page("light");
+    ui.click("마이크 소음 제거");
+    let light = |ui: &Ui| ui.log.borrow().voice.as_ref().map(|voice| voice.light);
+    assert_eq!(light(&ui), Some(true));
+    ui.click("품질 우선");
+    assert_eq!(light(&ui), Some(false));
+    ui.click("가볍게");
+    assert_eq!(light(&ui), Some(true));
+}
+
+#[test]
 fn microphone_setup_opens_the_tool() {
     let mut ui = Ui::new("mic-setup");
     ui.click("마이크");

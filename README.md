@@ -24,13 +24,15 @@ Keyboard, mouse clicks, fans, room echo: others hear you, not your room.
 | No processing | 1.33 | 1.87 | 1.17 |
 | RNNoise | 1.44 | 2.89 | 1.63 |
 | Krisp VIVA Pro v1 | 1.56 | 2.75 | 1.73 |
-| **AmberEQ** | **1.66** | **3.06** | **1.94** |
+| **AmberEQ, light (default)** | **1.61** | **3.03** | **1.85** |
+| **AmberEQ, best quality** | **1.67** | **3.06** | **1.95** |
 
 Average of 188 noisy English recordings. Higher is better.
 
 - **Every app gets the clean voice.** Keep your usual microphone selected in Discord and games. There is no extra device to choose.
 - **Blocks other voices.** Enroll your voice once, and people near you are blocked while you are quiet. It can't separate voices that speak at the same time.
 - **Evens out your voice.** Corrects a muffled or thin tone and keeps your volume steady.
+- **Light or best quality.** The light mode uses about a third of the CPU for noise removal and sounds nearly the same.
 - **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
 - **Stays on your PC.** The app has no code that sends data over the network, and recordings are never written to a file. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
@@ -41,7 +43,7 @@ Processing adds about 40 ms on a 48 kHz microphone.
 
 - The recordings are speech from FLEURS mixed with noise from MS-SNSD, rebuilt from the file list of the [Hamsa Safi benchmark](https://github.com/hamsa-ai/hamsa-safi-v1-fast). Its published scores (CC BY 4.0) are used for RNNoise and Krisp. The scores without processing and with AmberEQ were measured for this project in December 2026.
 - Krisp was tested by Hamsa with the models of its developer kit, of which the better one is shown. The noise suppression inside Discord may differ.
-- AmberEQ isn't best at everything. Hamsa's own model scored higher (1.74 and 3.11), and Krisp was slightly better with a neighbor talking (1.50 against 1.44).
+- AmberEQ isn't best at everything. Hamsa's own model scored higher (1.74 and 3.11), and Krisp was slightly better with a neighbor talking (1.50 against 1.43 and 1.47).
 - These are computed scores. Nobody rated the recordings by ear.
 
 The networks are [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, run by an inference engine written in Rust for this app. See [Credits and licenses](#credits-and-licenses).

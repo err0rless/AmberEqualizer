@@ -28,10 +28,11 @@ fn main() {
             voice * 0.4 + noise
         })
         .collect();
-    for lock in [false, true] {
+    for (light, lock) in [(false, false), (false, true), (true, false), (true, true)] {
         for suppression in [1.0, 0.5, 0.0] {
             for tone in [Tone::Off, Tone::Auto] {
                 let config = VoiceConfig {
+                    light,
                     lock,
                     suppression,
                     tone,
@@ -43,7 +44,7 @@ fn main() {
                 let mut hasher = DefaultHasher::new();
                 output.iter().for_each(|x| hasher.write_u32(x.to_bits()));
                 println!(
-                    "lock {lock:5} suppression {suppression:.1} tone {tone:?}: {:016x}",
+                    "light {light:5} lock {lock:5} suppression {suppression:.1} tone {tone:?}: {:016x}",
                     hasher.finish()
                 );
             }

@@ -91,6 +91,9 @@ fn nothing_is_recorded_by_accident() {
     wait_until(&mut ui, "enrolment", |app| {
         app.model.session.microphone.voice.print.is_some()
     });
+    // To where the dialog has its button.
+    let middle = ui.center("다시 등록");
+    ui.wheel(middle, -2.0);
     ui.harness.run_steps(60);
     let at = ui.rect("다시 등록").left_center() + vec2(8.0, 0.0);
     click_twice(&mut ui, at);
