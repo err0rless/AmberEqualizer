@@ -22,6 +22,7 @@ Visual Studio C++ 도구와 Windows SDK가 Windows에 설치되어 있어야 합
 rustup target add x86_64-pc-windows-msvc
 scripts/build-windows.sh              # dist/rust-eq.exe
 cargo test                            # 플랫폼과 무관한 테스트
+cargo test --release -p eq-voice      # 신경망을 실제로 돌리는 테스트 포함
 scripts/windows-hardware-test.sh plugin_exchanges   # 실제 DLL 시험
 scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 ```
@@ -31,3 +32,7 @@ scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 - 설정과 프리셋: `%APPDATA%\rust-eq`
 - 플러그인: `%ProgramData%\rust-eq`
 - Equalizer APO 설정 폴더의 `rust-eq.txt`, 그리고 `config.txt` 첫 줄의 `Include: rust-eq.txt`. 처음 수정하기 전에 `config.txt.rust-eq.bak`으로 백업합니다.
+
+## 오픈 소스
+
+음성 처리에는 다른 사람들이 공개한 신경망(DPDFNet, VoxLock Attunz, ECAPA-TDNN)을 변환해 씁니다. 출처와 라이선스는 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md)와 앱의 '오픈 소스 정보'에 있습니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다.
