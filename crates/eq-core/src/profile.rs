@@ -70,7 +70,7 @@ impl Band {
     pub const DEFAULT_THRESHOLD: f32 = -30.0;
     /// The gain changes over this many decibels above the threshold, or more for a
     /// large gain.
-    pub const DYNAMIC_RANGE: f32 = 12.0;
+    pub(crate) const DYNAMIC_RANGE: f32 = 12.0;
 
     pub fn new(kind: FilterKind, freq: f32, gain_db: f32, q: f32) -> Self {
         Self {
@@ -91,6 +91,11 @@ impl Band {
     /// Whether the band changes the signal at all.
     pub fn is_active(&self) -> bool {
         self.enabled && (!self.kind.has_gain() || self.gain_db != 0.0)
+    }
+
+    /// The lowest sample rate that has room for the band.
+    pub fn lowest_rate(&self) -> f32 {
+        self.freq * 2.05
     }
 
     pub fn with_threshold(self, threshold_db: f32) -> Self {

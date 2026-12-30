@@ -10,10 +10,21 @@ pub struct Import {
     pub profile: Profile,
     /// Active lines that could not be represented.
     pub skipped: usize,
-    /// Bands with a gain beyond our range, which is cut off there.
+    /// Bands with values beyond our range, which are cut off there, and the preamp
+    /// if that is one.
     pub limited: usize,
 }
 
+/// Commands that change the sound in a way that a profile cannot.
+const UNSUPPORTED: [&str; 7] = [
+    "graphiceq:",
+    "include:",
+    "convolution:",
+    "channel:",
+    "copy:",
+    "delay:",
+    "vstplugin:",
+];
 /// Starts a comment with what the format has no command for.
 const LEVELING: &str = "# Leveling:";
 /// Belongs to the filter in the line above.
@@ -86,8 +97,8 @@ pub fn parse(text: &str) -> Option<Import> {
             }
         } else if let Some(body) = filter_body(line) {
             match parse_filter(body, comma_decimals) {
-                Parsed::Band(band, gain) if bands.len() < MAX_BANDS => {
-                    limited += (band.kind.has_gain() && band.gain_db != gain) as usize;
+                Parsed::Band(band, is_limited) if bands.len() < MAX_BANDS => {
+                    limited += is_limited as usize;
                     bands.push(band);
                     after_band = true;
                 }
@@ -97,7 +108,7 @@ pub fn parse(text: &str) -> Option<Import> {
         } else if let Some(value) = strip_prefix_ignore_case(line, LEVELING) {
             let percent = value.split_whitespace().next();
             leveling = percent.and_then(|v| number(v, false)).unwrap_or(0.0) / 100.0;
-        } else if ["graphiceq:", "include:", "convolution:", "channel:"]
+        } else if UNSUPPORTED
             .iter()
             .any(|p| strip_prefix_ignore_case(line, p).is_some())
         {
@@ -107,22 +118,24 @@ pub fn parse(text: &str) -> Option<Import> {
     if bands.is_empty() {
         return None;
     }
+    let profile = Profile {
+        preamp_db: preamp.unwrap_or(0.0),
+        auto_preamp: preamp.is_none(),
+        leveling,
+        bands,
+    }
+    .sanitized();
+    limited += preamp.is_some_and(|db| db != profile.preamp_db) as usize;
     Some(Import {
-        profile: Profile {
-            preamp_db: preamp.unwrap_or(0.0),
-            auto_preamp: preamp.is_none(),
-            leveling,
-            bands,
-        }
-        .sanitized(),
+        profile,
         skipped,
         limited,
     })
 }
 
 enum Parsed {
-    /// The gain is the one in the file.
-    Band(Band, f32),
+    /// With whether values had to be changed to fit.
+    Band(Band, bool),
     Empty,
     Unsupported,
 }
@@ -159,12 +172,18 @@ fn join_digits(text: &str) -> String {
     out
 }
 
+/// The number in "100Hz" or "-3dB".
+fn without_unit(text: &str) -> &str {
+    text.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+}
+
 /// Room EQ Wizard writes "8.000,5" or "8,000.5", depending on the locale.
 fn uses_comma_decimals(text: &str) -> bool {
     let numbers = || {
         text.lines()
             .filter_map(filter_body)
             .flat_map(str::split_whitespace)
+            .map(without_unit)
             .filter(|t| t.contains(|c: char| c.is_ascii_digit()))
     };
     // The last separator of a number with both is the decimal one.
@@ -194,14 +213,18 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
     if kind.eq_ignore_ascii_case("none") {
         return Parsed::Empty;
     }
-    let value = |key: &str| {
+    let after = |key: &str| {
         let at = rest.iter().position(|t| t.eq_ignore_ascii_case(key))?;
-        number(rest.get(at + 1)?, comma_decimals)
+        rest.get(at + 1)
     };
+    let value = |key: &str| number(without_unit(after(key)?), comma_decimals);
     let Some(mut freq) = value("Fc") else {
         return Parsed::Unsupported;
     };
-    let gain = value("Gain").unwrap_or(0.0);
+    let gain = match (after("Gain"), value("Gain")) {
+        (Some(_), None) => return Parsed::Unsupported,
+        (_, gain) => gain.unwrap_or(0.0),
+    };
     // "BW Oct 0.5"
     let bandwidth = rest
         .windows(3)
@@ -249,7 +272,8 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
     }
     let mut band = Band::new(kind, freq, gain, q);
     band.enabled = state.eq_ignore_ascii_case("on");
-    Parsed::Band(band, gain)
+    let is_limited = (kind.has_gain() && band.gain_db != gain) || band.q != q || band.freq != freq;
+    Parsed::Band(band, is_limited)
 }
 
 fn is_shelf(kind: FilterKind) -> bool {
@@ -396,5 +420,25 @@ mod tests {
         assert_eq!(first(text).freq, 1234.0);
         let text = "\u{feff}Preamp: -4 dB\nFilter 1: ON PK Fc 100 Hz Gain 4 dB Q 1";
         assert_eq!(parse(text).unwrap().profile.preamp_db, -4.0);
+    }
+
+    #[test]
+    fn units_may_follow_without_a_space() {
+        let import = parse(
+            "Filter 1: ON PK Fc 1,000Hz Gain -5.5dB Q 2\nFilter 2: ON PK Fc 90Hz Gain x dB Q 1\n",
+        )
+        .unwrap();
+        assert_eq!(import.profile.bands, [Band::peak(1000.0, -5.5, 2.0)]);
+        assert_eq!((import.skipped, import.limited), (1, 0));
+    }
+
+    #[test]
+    fn everything_that_is_cut_off_or_left_out_is_counted() {
+        let import = parse(
+            "Preamp: -40 dB\nCopy: L=R\nDelay: 5 ms\nFilter: ON PK Fc 100 Hz Gain 3 dB Q 20\n\
+             Filter: ON NO Fc 50 Hz\nFilter: ON PK Fc 100 Hz Gain 3 dB Q 2\n",
+        )
+        .unwrap();
+        assert_eq!((import.skipped, import.limited), (2, 3));
     }
 }

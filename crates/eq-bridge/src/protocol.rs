@@ -90,9 +90,7 @@ impl Section {
     pub fn retire_app(&self) {
         self.app_beat.store(0, Release);
     }
-}
 
-impl Section {
     pub fn mark_checked(&self, now: u64) {
         self.checked.store(now, Relaxed);
     }

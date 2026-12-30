@@ -342,7 +342,7 @@ impl App {
             }
             if import.limited > 0 {
                 text += &format!(
-                    ". {}개는 범위(±15 dB)를 넘어 원래와 소리가 다를 수 있습니다",
+                    ". 값 {}개는 조절 범위를 넘어 원래와 소리가 다를 수 있습니다",
                     import.limited
                 );
             }

@@ -167,7 +167,7 @@ unsafe extern "C" fn process(
     outputs: *const *mut f32,
     frames: i32,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let result = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the host passes the pointer from `VSTPluginMain`, `CHANNELS`
         // valid buffers of `frames` samples each and never calls concurrently.
         // Input and output buffers may be the same, so inputs are read fully
@@ -193,28 +193,44 @@ unsafe extern "C" fn process(
             }
         }
     }));
+    if result.is_err() {
+        // It would probably fail again with every block.
+        // SAFETY: as above.
+        contain(|| unsafe { (*effect.cast::<Plugin>()).role = Role::Idle });
+    }
+}
+
+/// A panic must not end the process, which plays all sound of the computer.
+fn contain(action: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(action));
 }
 
 unsafe extern "C" fn set_parameter(effect: *mut Effect, index: i32, value: f32) {
     // SAFETY: the host passes the pointer from `VSTPluginMain` and sets
     // parameters only before it starts processing.
     let plugin = unsafe { &mut *effect.cast::<Plugin>() };
-    plugin.role = match PARAMETERS.get(index as usize) {
-        Some(&crate::MICROPHONE) if value > 0.0 => Role::Microphone(Microphone::new(plugin.id)),
-        Some(&crate::CHECK) if value > 0.0 => Role::Check(None),
-        Some(&crate::LEVELING) if value > 0.0 => Role::Leveling(Leveling::new(value)),
-        Some(_) => return,
-        None => {
-            if !matches!(plugin.role, Role::Dynamic(_)) {
-                plugin.role = Role::Dynamic(Dynamic::default());
+    contain(|| plugin.set(index, value));
+}
+
+impl Plugin {
+    fn set(&mut self, index: i32, value: f32) {
+        self.role = match PARAMETERS.get(index as usize) {
+            Some(&crate::MICROPHONE) if value > 0.0 => Role::Microphone(Microphone::new(self.id)),
+            Some(&crate::CHECK) if value > 0.0 => Role::Check(None),
+            Some(&crate::LEVELING) if value > 0.0 => Role::Leveling(Leveling::new(value)),
+            Some(_) => return,
+            None => {
+                if !matches!(self.role, Role::Dynamic(_)) {
+                    self.role = Role::Dynamic(Dynamic::default());
+                }
+                if let Role::Dynamic(dynamic) = &mut self.role {
+                    let index = (index as usize).wrapping_sub(PARAMETERS.len());
+                    dynamics::set(&mut dynamic.bands, index, value);
+                }
+                return;
             }
-            if let Role::Dynamic(dynamic) = &mut plugin.role {
-                let index = (index as usize).wrapping_sub(PARAMETERS.len());
-                dynamics::set(&mut dynamic.bands, index, value);
-            }
-            return;
-        }
-    };
+        };
+    }
 }
 
 unsafe extern "C" fn get_parameter(_: *mut Effect, _: i32) -> f32 {

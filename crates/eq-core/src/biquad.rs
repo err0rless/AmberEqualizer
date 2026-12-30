@@ -117,7 +117,7 @@ impl Delay {
     /// Ends the decay in silence before the numbers get too small to be fast.
     pub fn settle(&mut self) {
         for z in [&mut self.z1, &mut self.z2] {
-            if z.abs() < 1e-30 {
+            if !(1e-30..=f64::MAX).contains(&z.abs()) {
                 *z = 0.0;
             }
         }

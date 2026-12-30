@@ -9,6 +9,7 @@
 pub mod apo;
 mod biquad;
 mod detector;
+mod envelope;
 mod leveler;
 mod limiter;
 pub mod measurement;
@@ -35,4 +36,19 @@ pub fn db_to_gain(db: f32) -> f32 {
 
 pub fn gain_to_db(gain: f32) -> f32 {
     20.0 * gain.max(1e-9).log10()
+}
+
+/// How far a one pole filter moves with each step if it needs this many of them.
+fn weight(steps: f32) -> f32 {
+    1.0 - (-1.0 / steps).exp()
+}
+
+/// Mutes samples that are no numbers or absurdly large. Even one of them would stay
+/// in a filter for good.
+pub fn remove_invalid(samples: &mut [f32]) {
+    const LARGEST: f32 = 1e6;
+    let is_valid = |x: &f32| (-LARGEST..=LARGEST).contains(x);
+    for x in samples.iter_mut().filter(|x| !is_valid(x)) {
+        *x = 0.0;
+    }
 }

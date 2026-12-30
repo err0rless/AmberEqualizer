@@ -112,7 +112,7 @@ impl Model {
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
         let mut unread = Vec::new();
-        let (library, error) = PresetLibrary::load(&dir.join(PRESETS));
+        let (mut library, error) = PresetLibrary::load(&dir.join(PRESETS));
         if let Some(e) = error {
             if matches!(e, LoadError::Io(_)) {
                 unread.push(PRESETS);
@@ -129,6 +129,9 @@ impl Model {
                 Session::default()
             }
         };
+        for id in session.games.presets().chain(session.preset_id.as_deref()) {
+            library.reserve(id);
+        }
         session.profile = session.profile.sanitized();
         session.microphone.voice = session.microphone.voice.sanitized();
         let mut this = Self {
@@ -148,7 +151,8 @@ impl Model {
             revision: 0,
             game_seen: f64::NEG_INFINITY,
         };
-        if this.preset().is_none() {
+        // One that cannot be read right now is there again after the next start.
+        if this.preset().is_none() && !this.unread.contains(&PRESETS) {
             this.session.preset_id = None;
         }
         this.committed = this.snapshot();

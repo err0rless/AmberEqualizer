@@ -207,7 +207,7 @@ fn render_filters(profile: &Profile) -> String {
         if band.freq < ALWAYS {
             text += &line;
         } else {
-            let rate = (band.freq * 2.05).ceil();
+            let rate = band.lowest_rate().ceil();
             text += &format!("If: sampleRate > {rate}\n{line}EndIf:\n");
         }
     }

@@ -1,6 +1,9 @@
 use crate::biquad::Delay;
 use crate::detector::{Detector, level_db};
-use crate::{Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, Profile, db_to_gain};
+use crate::{
+    Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, Profile, db_to_gain, remove_invalid,
+    weight,
+};
 
 /// Parameters are updated once per block of this many frames.
 const BLOCK: usize = 32;
@@ -28,7 +31,7 @@ impl Processor {
     pub fn new(sample_rate: f32, profile: &Profile, enabled: bool) -> Self {
         let block = BLOCK as f32 / sample_rate;
         let mut this = Self {
-            smoothing: 1.0 - (-block / SMOOTHING_SECONDS).exp(),
+            smoothing: weight(SMOOTHING_SECONDS / block),
             fade_step: block / FADE_SECONDS,
             filters: Filters::new(sample_rate),
             preamp: 1.0,
@@ -37,7 +40,7 @@ impl Processor {
             wet_target: 0.0,
             leveler: Leveler::new(sample_rate, 0.0),
             leveling: 0.0,
-            limiter: Limiter::new(sample_rate, Limiter::CEILING_DB),
+            limiter: Limiter::new(sample_rate),
         };
         this.set_profile(profile);
         this.set_enabled(enabled);
@@ -78,10 +81,7 @@ impl Processor {
     }
 
     fn process_block(&mut self, block: &mut [f32]) {
-        // One invalid sample would stay in the filters for good.
-        for x in block.iter_mut().filter(|x| !x.is_finite()) {
-            *x = 0.0;
-        }
+        remove_invalid(block);
         let frames = (block.len() / 2) as f32;
         let mut dry = [0f32; BLOCK * 2];
         let dry = &mut dry[..block.len()];
@@ -126,13 +126,12 @@ struct Filters {
 
 impl Filters {
     fn new(sample_rate: f32) -> Self {
-        let block = BLOCK as f64 / sample_rate as f64;
-        let weight = |seconds: f32| 1.0 - (-block / seconds as f64).exp();
+        let blocks = |seconds: f32| seconds * sample_rate / BLOCK as f32;
         Self {
             sample_rate,
-            smoothing: weight(SMOOTHING_SECONDS),
-            dynamic_smoothing: weight(DYNAMIC_SECONDS),
-            fade_step: block / FADE_SECONDS as f64,
+            smoothing: weight(blocks(SMOOTHING_SECONDS)) as f64,
+            dynamic_smoothing: weight(blocks(DYNAMIC_SECONDS)) as f64,
+            fade_step: 1.0 / blocks(FADE_SECONDS) as f64,
             sections: vec![Section::idle(sample_rate); MAX_BANDS],
         }
     }
@@ -179,7 +178,7 @@ impl Dynamics {
         // Headsets run at low rates while their microphone is in use.
         let bands: Vec<Band> = bands
             .iter()
-            .filter(|b| b.is_dynamic() && b.freq * 2.05 < sample_rate)
+            .filter(|b| b.is_dynamic() && b.lowest_rate() < sample_rate)
             .copied()
             .collect();
         filters.set_bands(&bands);
@@ -198,9 +197,7 @@ impl Dynamics {
         }
         let mut original = [0f32; BLOCK * 2];
         for block in samples.chunks_mut(BLOCK * 2) {
-            for x in block.iter_mut().filter(|x| !x.is_finite()) {
-                *x = 0.0;
-            }
+            remove_invalid(block);
             let original = &mut original[..block.len()];
             original.copy_from_slice(block);
             self.filters.process_block(block, original, &others);
@@ -253,9 +250,17 @@ impl Section {
         }
     }
 
+    /// Whether the filter that is running now is still wanted.
+    fn stays(&self) -> bool {
+        self.target.enabled && self.target.kind == self.kind
+    }
+
     /// Makes the gain fit to the sound.
     fn follow(&mut self, original: &[f32], others: f32, rate: f32, smoothing: f64) {
-        let goal = if self.target.is_dynamic() {
+        let goal = if !self.stays() {
+            // Nobody wants to hear the full gain while the band fades out.
+            self.share
+        } else if self.target.is_dynamic() {
             self.detector.aim(&self.target, rate);
             self.detector.listen(original);
             let level = level_db(self.detector.power().max(others));
@@ -311,8 +316,7 @@ impl Section {
             self.settled = true;
         }
 
-        let audible = self.target.enabled && self.target.kind == self.kind;
-        let mix_goal = if audible { 1.0 } else { 0.0 };
+        let mix_goal = if self.stays() { 1.0 } else { 0.0 };
         let end = self.mix + (mix_goal - self.mix).clamp(-fade_step, fade_step);
         self.mix_step = (end - self.mix) / BLOCK as f64;
     }
@@ -329,6 +333,7 @@ impl Section {
                 *x = (input + (wet - input) * self.mix) as f32;
             }
         }
+        self.delay.iter_mut().for_each(Delay::settle);
         // Snap accumulated rounding so that the end points are exact.
         if self.mix < 1e-6 {
             self.mix = 0.0;
@@ -341,16 +346,8 @@ impl Section {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gain_to_db;
 
-    #[test]
-    fn recovers_from_invalid_samples() {
-        let mut processor = Processor::new(48_000.0, &Profile::octaves([3.0; 10]), true);
-        processor.process(&mut [f32::NAN, f32::INFINITY, 0.5, 0.5]);
-        let mut audio = vec![0.1; 9600];
-        processor.process(&mut audio);
-        assert!(audio.iter().all(|x| x.is_finite()));
-        assert!(audio[9000..].iter().any(|x| *x != 0.0));
-    }
     use std::f32::consts::TAU;
 
     const RATE: f32 = 48_000.0;
@@ -433,6 +430,48 @@ mod tests {
         // It works 10 ms after the start and is over half a second after the end.
         assert!(change(24_960, 33_600) < -9.0);
         assert!(change(81_600, 96_000).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_dynamic_band_leaves_without_a_jump() {
+        for (gain, amp) in [(-12.0, 0.005), (12.0, 0.2)] {
+            let band = Band::peak(1000.0, gain, 0.7).with_threshold(-30.0);
+            let mut off = band;
+            off.enabled = false;
+            let other = Band::new(FilterKind::HighShelf, 15_000.0, -0.1, 0.7);
+            for next in [vec![], vec![off], vec![other]] {
+                let mut p = Processor::new(RATE, &manual(vec![band]), true);
+                let mut audio = sine(1000.0, amp, 48_000);
+                p.process(&mut audio[..48_000]);
+                p.set_profile(&manual(next));
+                p.process(&mut audio[48_000..]);
+                for part in audio[24_000..72_000].chunks_exact(480) {
+                    let change = rms_db(part) - gain_to_db(amp);
+                    assert!(change.abs() < 0.3, "{gain}: {change}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recovers_from_invalid_samples() {
+        let bands: Vec<_> = Profile::octaves([3.0; 10]).bands;
+        let dynamic: Vec<_> = bands.iter().map(|b| b.with_threshold(-30.0)).collect();
+        for bad in [f32::NAN, f32::INFINITY, f32::MIN, f32::MAX] {
+            let mut processor = Processor::new(RATE, &manual(bands.clone()), true);
+            let mut dynamics = Dynamics::new(RATE, &dynamic);
+            let mut start = [bad, 0.5, bad, bad];
+            dynamics.process(&mut start.clone(), |_| 0.0);
+            processor.process(&mut start);
+            let mut whole = sine(1000.0, 0.1, 4800);
+            let mut alone = whole.clone();
+            processor.process(&mut whole);
+            dynamics.process(&mut alone, |_| 0.0);
+            for audio in [whole, alone] {
+                assert!(audio.iter().all(|x| x.is_finite()));
+                assert!((rms_db(&audio[4800..]) + 20.0).abs() < 6.0, "{bad}");
+            }
+        }
     }
 
     #[test]

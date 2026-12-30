@@ -20,14 +20,14 @@ pub struct Limiter {
 
 impl Limiter {
     /// Leaves room for what happens between the samples.
-    pub const CEILING_DB: f32 = -0.3;
+    const CEILING_DB: f32 = -0.3;
     const LOOKAHEAD_SECONDS: f32 = 0.0015;
     const RELEASE_SECONDS: f64 = 0.08;
 
-    pub fn new(sample_rate: f32, ceiling_db: f32) -> Self {
+    pub fn new(sample_rate: f32) -> Self {
         let len = ((sample_rate * Self::LOOKAHEAD_SECONDS) as usize).max(1);
         Self {
-            ceiling: crate::db_to_gain(ceiling_db),
+            ceiling: crate::db_to_gain(Self::CEILING_DB),
             release: 1.0 - (-1.0 / (Self::RELEASE_SECONDS * sample_rate as f64)).exp(),
             len,
             pos: 0,
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn quiet_audio_is_only_delayed() {
-        let mut l = Limiter::new(48_000.0, -0.3);
+        let mut l = Limiter::new(48_000.0);
         let input: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
         let mut out = input.clone();
         assert!(l.process(&mut out) > 0.999_999);
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn loud_audio_stays_below_the_ceiling_without_hard_clipping() {
-        let mut l = Limiter::new(48_000.0, -0.3);
+        let mut l = Limiter::new(48_000.0);
         let input: Vec<f32> = (0..48_000)
             .flat_map(|i| {
                 let amp = if i % 9000 > 6000 { 4.0 } else { 0.3 };

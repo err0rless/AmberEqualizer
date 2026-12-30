@@ -148,8 +148,7 @@ impl Games {
         if !self.enabled {
             return None;
         }
-        let mut games = self.list.iter().filter(is_running);
-        let game = games.find(|g| exists(&g.preset))?;
+        let game = self.list.iter().find(is_running)?;
         *seen = now;
         self.active = Some(Active {
             program: game.program.clone(),
@@ -157,7 +156,18 @@ impl Games {
             before: current.clone(),
             was_preset: !is_modified,
         });
-        Some(Switch::Preset(game.preset.clone()))
+        // The volumes of a game count even if its preset was deleted.
+        exists(&game.preset).then(|| Switch::Preset(game.preset.clone()))
+    }
+
+    /// Ids of all presets that are mentioned here, whether they still exist or not.
+    pub fn presets(&self) -> impl Iterator<Item = &str> {
+        let before = self
+            .active
+            .iter()
+            .filter_map(|a| a.before.preset_id.as_ref());
+        let listed = self.list.iter().map(|g| &g.preset);
+        listed.chain(before).map(String::as_str)
     }
 }
 
@@ -222,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_preset_is_not_selected() {
+    fn a_game_without_its_preset_still_counts() {
         let mut games = Games::default();
         let current = Snapshot {
             profile: Profile::flat(),
@@ -231,6 +241,6 @@ mod tests {
         let programs = running(&["Overwatch.exe"]);
         let switch = games.follow(&programs, (&current, false), |_| false, &mut 0.0, 1.0);
         assert_eq!(switch, None);
-        assert!(games.active().is_none());
+        assert_eq!(games.active().unwrap().program, "Overwatch.exe");
     }
 }

@@ -1,6 +1,7 @@
 //! Measures how loud the sound around a band is.
 
 use crate::biquad::Delay;
+use crate::envelope::Envelope;
 use crate::{Band, Coeffs, FilterKind, Leveler, Profile, gain_to_db};
 
 /// Level of the part of the sound that a band works on.
@@ -10,10 +11,8 @@ pub(crate) struct Detector {
     band: Band,
     filter: Coeffs,
     delay: [Delay; 2],
-    attack: f32,
-    release: f32,
-    /// Mean square of the louder channel.
-    power: f32,
+    /// Of the louder channel.
+    envelope: Envelope,
 }
 
 impl Detector {
@@ -21,14 +20,11 @@ impl Detector {
     const RELEASE_SECONDS: f32 = 0.07;
 
     pub(crate) fn new(sample_rate: f32) -> Self {
-        let weight = |seconds: f32| 1.0 - (-1.0 / (seconds * sample_rate)).exp();
         Self {
             band: Band::peak(0.0, 0.0, 0.0),
             filter: Coeffs::IDENTITY,
             delay: [Delay::default(); 2],
-            attack: weight(Self::ATTACK_SECONDS),
-            release: weight(Self::RELEASE_SECONDS),
-            power: 0.0,
+            envelope: Envelope::new(sample_rate, Self::ATTACK_SECONDS, Self::RELEASE_SECONDS),
         }
     }
 
@@ -63,21 +59,13 @@ impl Detector {
                 let part = if is_rest { x - y } else { y } as f32;
                 power = power.max(part * part);
             }
-            let weight = if power > self.power {
-                self.attack
-            } else {
-                self.release
-            };
-            self.power += (power - self.power) * weight;
+            self.envelope.push(power);
         }
         self.delay.iter_mut().for_each(Delay::settle);
-        if !self.power.is_finite() || self.power < 1e-20 {
-            self.power = 0.0;
-        }
     }
 
     pub(crate) fn power(&self) -> f32 {
-        self.power
+        self.envelope.power()
     }
 
     /// Share of the power at a frequency that is measured for a band.

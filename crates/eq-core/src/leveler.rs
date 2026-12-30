@@ -1,3 +1,4 @@
+use crate::envelope::Envelope;
 use crate::gain_to_db;
 
 /// Raises quiet sounds while loud ones stay as they are.
@@ -8,10 +9,7 @@ pub struct Leveler {
     amount: f32,
     target: f32,
     smoothing: f32,
-    attack: f32,
-    release: f32,
-    /// Mean square level.
-    power: f32,
+    envelope: Envelope,
 }
 
 impl Leveler {
@@ -26,15 +24,12 @@ impl Leveler {
     const LOUD_DB: f32 = -12.0;
 
     pub fn new(sample_rate: f32, amount: f32) -> Self {
-        let weight = |seconds: f32| 1.0 - (-1.0 / (seconds * sample_rate)).exp();
         let amount = amount.clamp(0.0, 1.0);
         Self {
             amount,
             target: amount,
-            smoothing: weight(0.02),
-            attack: weight(0.004),
-            release: weight(0.18),
-            power: 0.0,
+            smoothing: crate::weight(0.02 * sample_rate),
+            envelope: Envelope::new(sample_rate, 0.004, 0.18),
         }
     }
 
@@ -72,7 +67,7 @@ impl Leveler {
 
     /// Mean square level after the last block.
     pub fn power(&self) -> f32 {
-        self.power
+        self.envelope.power()
     }
 
     /// Like `process` for a part of the channels. `others` is the highest
@@ -86,18 +81,9 @@ impl Leveler {
             if (self.amount - self.target).abs() < 1e-4 {
                 self.amount = self.target;
             }
-            let power = (frame[0] * frame[0]).max(frame[1] * frame[1]);
-            let weight = if power > self.power {
-                self.attack
-            } else {
-                self.release
-            };
-            self.power += (power - self.power) * weight;
-            if !self.power.is_finite() {
-                // One invalid sample must not switch the effect off for good.
-                self.power = 0.0;
-            }
-            let level = gain_to_db(self.power.max(others).sqrt());
+            self.envelope
+                .push((frame[0] * frame[0]).max(frame[1] * frame[1]));
+            let level = gain_to_db(self.power().max(others).sqrt());
             let gain = crate::db_to_gain(Self::gain_db(self.amount, level));
             frame[0] *= gain;
             frame[1] *= gain;

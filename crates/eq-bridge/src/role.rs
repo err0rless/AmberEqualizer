@@ -4,7 +4,7 @@ use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use eq_core::{Band, Dynamics, Leveler, Limiter, MAX_BANDS};
+use eq_core::{Band, Dynamics, Leveler, Limiter, MAX_BANDS, remove_invalid};
 
 use crate::shared::{Memory, now};
 use crate::stream::{Registry, Tap};
@@ -55,7 +55,7 @@ impl Role {
             Role::Idle => {}
             Role::Check(connection) => *connection = memory(),
             Role::Microphone(microphone) => {
-                microphone.memory();
+                microphone.memory.get_or_init(memory);
             }
             Role::Leveling(leveling) => {
                 leveling.processors(sample_rate);
@@ -97,28 +97,36 @@ impl Microphone {
         }
     }
 
-    fn memory(&self) -> Option<&Memory> {
-        self.memory.get_or_init(memory).as_deref()
-    }
-
     fn process(&mut self, sample_rate: u32, audio: &mut [f32]) {
         let Some(memory) = self.memory.get_or_init(memory).as_deref() else {
             return;
         };
-        let frames = audio.len() / CHANNELS;
-        // Mono microphones arrive with an empty second channel.
-        let mono = audio.chunks_exact(CHANNELS).all(|f| f[1] == 0.0);
-        for i in 0..frames {
-            let (left, right) = (audio[i * 2], audio[i * 2 + 1]);
-            audio[i] = if mono { left } else { (left + right) * 0.5 };
-        }
+        remove_invalid(audio);
+        let frames = to_mono(audio);
         self.tap
             .process(&REGISTRY, memory, sample_rate, now(), &mut audio[..frames]);
         memory.wake();
-        for i in (0..frames).rev() {
-            let sample = audio[i];
-            audio[i * 2..i * 2 + 2].fill(sample);
-        }
+        to_stereo(audio);
+    }
+}
+
+/// Mixes the channels into the first half and returns its length.
+fn to_mono(audio: &mut [f32]) -> usize {
+    let frames = audio.len() / CHANNELS;
+    // Mono microphones arrive with an empty second channel.
+    let mono = audio.chunks_exact(CHANNELS).all(|f| f[1] == 0.0);
+    for i in 0..frames {
+        let (left, right) = (audio[i * 2], audio[i * 2 + 1]);
+        audio[i] = if mono { left } else { (left + right) * 0.5 };
+    }
+    frames
+}
+
+/// Copies the first half to both channels.
+fn to_stereo(audio: &mut [f32]) {
+    for i in (0..audio.len() / CHANNELS).rev() {
+        let sample = audio[i];
+        audio[i * 2..i * 2 + 2].fill(sample);
     }
 }
 
@@ -147,17 +155,14 @@ impl Leveling {
 
     fn processors(&mut self, sample_rate: u32) -> &mut (Leveler, Limiter) {
         let rate = sample_rate as f32;
-        self.processors.get_or_insert_with(|| {
-            (
-                Leveler::new(rate, self.amount),
-                Limiter::new(rate, Limiter::CEILING_DB),
-            )
-        })
+        self.processors
+            .get_or_insert_with(|| (Leveler::new(rate, self.amount), Limiter::new(rate)))
     }
 
     fn process(&mut self, sample_rate: u32, member: &Member, audio: &mut [f32]) {
         let (leveler, limiter) = self.processors(sample_rate);
-        // All channels get the same gain, or sounds would move.
+        // Channels with gains of their own would move sounds. When one becomes loud,
+        // the others follow a block later.
         leveler.process_linked(audio, member.others());
         member.publish(leveler.power());
         limiter.process(audio);
@@ -180,7 +185,7 @@ impl Dynamic {
 
     fn process(&mut self, sample_rate: u32, member: &Member, audio: &mut [f32]) {
         let processor = self.processor(sample_rate);
-        // All channels get the same gain, or sounds would move.
+        // As with the leveling.
         processor.process(audio, |band| member.others_around(band));
         for (band, power) in processor.powers().enumerate() {
             member.publish_around(band, power);
@@ -255,5 +260,24 @@ impl Member {
         if let Some(own) = self.group.power.get(self.index) {
             own.store(power.to_bits(), Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_channel_of_a_microphone_keeps_its_level() {
+        let through = |mut audio: Vec<f32>| {
+            assert_eq!(to_mono(&mut audio), 2);
+            to_stereo(&mut audio);
+            audio
+        };
+        assert_eq!(through(vec![0.5, 0.0, 0.2, 0.0]), [0.5, 0.5, 0.2, 0.2]);
+        assert_eq!(
+            through(vec![0.5, 0.25, 0.5, 0.0]),
+            [0.375, 0.375, 0.25, 0.25]
+        );
     }
 }

@@ -245,7 +245,7 @@ fn factory_presets() -> Vec<Preset> {
 pub struct PresetLibrary {
     presets: Vec<Preset>,
     /// Number of the next user preset. Ids are never used twice, as the undo
-    /// history may still refer to deleted presets.
+    /// history and the games may still refer to deleted presets.
     next: u64,
 }
 
@@ -283,6 +283,14 @@ impl PresetLibrary {
             profile: profile.sanitized(),
         });
         id
+    }
+
+    /// Keeps new presets from getting this id. Something still refers to it, maybe
+    /// from before the last start.
+    pub fn reserve(&mut self, id: &str) {
+        if let Some(number) = number(id) {
+            self.next = self.next.max(number.saturating_add(1));
+        }
     }
 
     /// Replaces the profile of a user preset.
@@ -349,9 +357,7 @@ impl PresetLibrary {
                     if library.get(&preset.id).is_some() {
                         continue;
                     }
-                    if let Some(number) = number(&preset.id) {
-                        library.next = library.next.max(number.saturating_add(1));
-                    }
+                    library.reserve(&preset.id);
                     preset.category = Category::User;
                     preset.profile = preset.profile.sanitized();
                     library.presets.push(preset);
@@ -459,5 +465,14 @@ mod tests {
         let (mut loaded, _) = PresetLibrary::load(&path);
         let c = loaded.add("c", Profile::flat());
         assert_eq!(loaded.iter().filter(|p| p.id == c).count(), 1);
+
+        // The file does not know about deleted ones.
+        let d = loaded.add("d", Profile::flat());
+        loaded.remove(&d).unwrap();
+        loaded.save(&path).unwrap();
+        let (mut loaded, _) = PresetLibrary::load(&path);
+        loaded.reserve(&d);
+        loaded.reserve("factory.flat");
+        assert_ne!(loaded.add("e", Profile::flat()), d);
     }
 }
