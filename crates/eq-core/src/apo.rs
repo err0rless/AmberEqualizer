@@ -16,7 +16,7 @@ pub struct Import {
 }
 
 /// Commands that change the sound in a way that a profile cannot.
-const UNSUPPORTED: [&str; 7] = [
+const UNSUPPORTED: [&str; 13] = [
     "graphiceq:",
     "include:",
     "convolution:",
@@ -24,6 +24,12 @@ const UNSUPPORTED: [&str; 7] = [
     "copy:",
     "delay:",
     "vstplugin:",
+    "loudnesscorrection:",
+    "stage:",
+    "eval:",
+    "if:",
+    "elseif:",
+    "else:",
 ];
 /// Starts a comment with what the format has no command for.
 const LEVELING: &str = "# Leveling:";
@@ -109,10 +115,7 @@ pub fn parse(text: &str) -> Option<Import> {
         } else if let Some(value) = strip_prefix_ignore_case(line, LEVELING) {
             let percent = value.split_whitespace().next();
             leveling = percent.and_then(|v| number(v, false)).unwrap_or(0.0) / 100.0;
-        } else if UNSUPPORTED
-            .iter()
-            .any(|p| strip_prefix_ignore_case(line, p).is_some())
-        {
+        } else if is_unsupported(line) {
             skipped += 1;
         }
     }
@@ -145,6 +148,15 @@ fn strip_prefix_ignore_case<'a>(line: &'a str, prefix: &str) -> Option<&'a str> 
     let head = line.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix)
         .then(|| &line[prefix.len()..])
+}
+
+fn is_unsupported(line: &str) -> bool {
+    // Filters for all devices are what a profile is.
+    let device = strip_prefix_ignore_case(line, "device:");
+    device.is_some_and(|name| !name.trim().eq_ignore_ascii_case("all"))
+        || UNSUPPORTED
+            .iter()
+            .any(|p| strip_prefix_ignore_case(line, p).is_some())
 }
 
 /// The part after `Filter:` or `Filter 12:`.
@@ -471,5 +483,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!((import.skipped, import.limited), (2, 3));
+    }
+
+    #[test]
+    fn commands_that_a_profile_cannot_follow_are_counted() {
+        let skipped = |line: &str| {
+            let text = format!("{line}\nFilter: ON PK Fc 100 Hz Gain 3 dB Q 1");
+            parse(&text).unwrap().skipped
+        };
+        for line in [
+            "LoudnessCorrection: State 1 ReferenceLevel 75",
+            "Device: Speakers",
+            "If: outputChannelCount == 2",
+            "ElseIf: 1",
+            "Else:",
+            "Eval: a = 1",
+            "Stage: pre-mix",
+        ] {
+            assert_eq!(skipped(line), 1, "{line}");
+        }
+        for line in ["Device: all", "# Device: Speakers", "EndIf:", "Notes"] {
+            assert_eq!(skipped(line), 0, "{line}");
+        }
     }
 }

@@ -45,6 +45,6 @@ Never make up values. Take them from a source and name it at the end of the desc
 
 [apo.rs](../../crates/eq-core/src/apo.rs) reads and writes the format of Equalizer APO and of `ParametricEQ.txt` from AutoEq.
 
-- Lines that can't be expressed are counted as `skipped` and values cut to their range as `limited`, and the user is told. Nothing is dropped silently.
+- Lines that can't be expressed are counted as `skipped` and values cut to their range as `limited`, and the user is told. Nothing is dropped silently. That includes commands that limit the filters to a device, a stage or a condition (`Device:` other than `all`, `Stage:`, `If:`): the filters are read, the restriction is counted.
 - The format has no boosting of quiet sounds and no dynamic thresholds. They are stored as comments, `# Leveling:` and `# Threshold:`.
 - `kHz` isn't a unit of Equalizer APO, so such lines are skipped. Whether a comma is a decimal or a thousands separator is decided from the whole file.
