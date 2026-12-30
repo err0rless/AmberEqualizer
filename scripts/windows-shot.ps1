@@ -6,7 +6,7 @@
 param([string]$Out, [string]$Do = "", [int]$ProcessId = 0, [int]$Width = 0, [int]$Height = 0)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
-using System; using System.Runtime.InteropServices;
+using System; using System.Text; using System.Runtime.InteropServices;
 public static class U {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rr, B; }
   [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
@@ -19,12 +19,27 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  // MainWindowHandle is a helper window while the real one is behind others.
+  public static IntPtr Find(int process) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint id; GetWindowThreadProcessId(h, out id);
+      var name = new StringBuilder(64); GetClassName(h, name, 64);
+      if (id == process && name.ToString() == "Window Class") { found = h; }
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 "@
 [void][U]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process rust-eq -ErrorAction Stop | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Select-Object -First 1 }
 if (-not $p) { throw "the development instance is not running" }
-$h = $p.MainWindowHandle
+$h = [U]::Find($p.Id)
 if ($h -eq [IntPtr]::Zero) { throw "no window" }
 if ($Width) { [void][U]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16); Start-Sleep -Milliseconds 400 }
 function L($x, $y) { [IntPtr](([int]$y -shl 16) -bor ([int]$x -band 0xffff)) }
