@@ -1,36 +1,36 @@
-# 트레이, 시작과 종료, 언어, 로고
+# Tray, starting and quitting, language, logo
 
-## 트레이
+## Tray
 
-[tray.rs](../../crates/eq-gui/src/tray.rs)가 자기 스레드에서 아이콘과 메뉴를 맡고, 고른 항목을 `TrayCommand`로 UI에 보냅니다. 기본 설정에서는 창을 닫아도 앱이 트레이에 남습니다(`close_to_tray`).
+[tray.rs](../../crates/eq-gui/src/tray.rs) looks after the icon and its menu in its own thread and sends the chosen item to the UI as a `TrayCommand`. By default, the app stays in the tray when the window is closed (`close_to_tray`).
 
-**숨긴 창은 그려지지 않습니다.** eframe은 창이 그려질 때만 앱을 실행하므로, 트레이 스레드가 0.5초마다 `MainWindow::pulse`로 깨웁니다. `ctx.request_repaint`만으로는 숨긴 창의 앱이 돌지 않습니다.
+**A hidden window isn't drawn.** eframe only runs the app when its window is drawn, so the tray thread wakes it every 0.5 seconds with `MainWindow::pulse`. `ctx.request_repaint` alone doesn't run the app while the window is hidden.
 
-## 종료
+## Quitting
 
-- **트레이 종료:** 중계 중이거나 마이크를 쓰고 있으면 먼저 묻습니다.
-- **PC 종료(`WM_ENDSESSION`):** 묻지 않고 `EndNow`를 보냅니다. 이 메시지의 처리가 끝나면 Windows가 프로세스를 없애므로, 저장과 음량 복원이 끝날 때까지 최대 4초 동안 계속 깨우며 기다립니다. 종료에는 두 프레임 이상 필요해서 한 번만 깨우면 창을 숨긴 상태에서 끝나지 않습니다.
-- 종료 처리를 바꾸면 창이 보일 때와 숨겨졌을 때를 모두 시험합니다. 자동 시험은 트레이 스레드와 Windows의 그리기를 거치지 않습니다.
+- **From the tray:** Asks first if the app is relaying or processing the microphone.
+- **Shutdown of the PC (`WM_ENDSESSION`):** Sends `EndNow` without asking. Windows ends the process as soon as this message has been handled, so the handler keeps waking the app and waits up to 4 seconds until everything is saved and the volumes are restored. Quitting takes more than one frame; waking the app only once isn't enough while the window is hidden.
+- After a change here, test with the window visible and hidden. The automatic tests don't go through the tray thread or the drawing of Windows.
 
-## 시작
+## Starting
 
-- '자동으로 시작'은 `--minimized` 인자로 실행합니다. eframe이 첫 프레임 뒤에 창을 보여 주므로 두 프레임이 지난 뒤 숨깁니다(`hide_in`).
-- 앱은 하나만 실행됩니다([platform.rs](../../crates/eq-gui/src/platform.rs)의 `SingleInstance`). `RUST_EQ_DATA`가 있으면 예외입니다.
+- 'Start with Windows' runs the app with `--minimized`. eframe shows the window after the first frame, so it is hidden after two frames (`hide_in`).
+- Only one instance runs (`SingleInstance` in [platform.rs](../../crates/eq-gui/src/platform.rs)), unless `RUST_EQ_DATA` is set.
 
-## 언어
+## Language
 
-한국어와 영어가 있습니다. 문구는 쓰는 자리에 두 언어로 적고([lang.rs](../../crates/eq-core/src/lang.rs)의 `tr`), 지금 언어는 프로세스 전체가 함께 씁니다. 트레이와 오디오 스레드도 문구를 만들기 때문입니다.
+The app speaks Korean and English. Both texts stand side by side where they are used (`tr` in [lang.rs](../../crates/eq-core/src/lang.rs)). The whole process shares the current language, because the tray and the audio threads make texts too.
 
-- 사용자가 고르기 전에는 `Session::language`가 비어 있고 Windows의 표시 언어를 따릅니다. 한국어가 아니면 영어입니다.
-- 바꾸면 바로 적용됩니다. 내장 프리셋은 이름을 다시 붙이고(`PresetLibrary::translate`), 이미 나온 알림과 점검 결과는 지웁니다.
-- 처음부터 있던 게임의 이름은 `Game::title`이 언어에 맞게 보여 줍니다. 사용자가 붙인 이름과 내 프리셋 이름은 그대로 둡니다.
-- 시험은 한 프로세스에서 함께 돌므로 `set_own_language`로 자기 스레드의 언어만 바꿉니다.
-- `rust-eq.txt`의 머리글은 앱이 자기 파일을 알아보는 표시라 번역하지 않습니다.
+- Until the user chooses one, `Session::language` is empty and the display language of Windows decides: Korean, or English for everything else.
+- A change applies at once. The built-in presets get their names anew (`PresetLibrary::translate`), and toasts and results of a check that are already there are removed.
+- `Game::title` shows the games listed from the start in the current language. Names given by the user stay as they are, for games and for presets.
+- Tests share one process, so they only change the language of their own thread, with `set_own_language`.
+- The header of `rust-eq.txt` isn't translated. The app recognizes its own file by it.
 
-## 로고
+## Logo
 
-설정의 '로고'에서 고른 로고(`Session::logo`)는 제목 표시줄, 작업 표시줄, 트레이에 바로 적용됩니다(`Backend::set_logo`). 실행 파일의 아이콘은 빌드할 때 정해지므로 탐색기에서는 언제나 기본 로고입니다.
+The logo chosen in the settings (`Session::logo`) applies at once to the title bar, the taskbar and the tray (`Backend::set_logo`). The icon of the executable is fixed when it is built, so Explorer always shows the default logo.
 
-작업 표시줄에 고정된 아이콘은 앱이 켜져 있어도 창이 아니라 바로 가기의 그림입니다. 그래서 [shortcut.rs](../../crates/eq-gui/src/shortcut.rs)가 이 실행 파일을 가리키는 고정된 바로 가기의 아이콘을 실행 파일 안의 다른 아이콘(`Logo::ALL`의 순서)으로 바꾸고 탐색기에 알립니다. 사용자가 따로 고른 아이콘은 그대로 둡니다. 바로 가기는 바로 바뀌지만, Windows 11의 작업 표시줄은 대개 다시 읽지 않아 예전 그림이 남습니다. `SHCNE_UPDATEITEM`(바로 가기, 실행 파일), `SHCNE_ASSOCCHANGED`, `ie4uinit -show`, 로고마다 다른 `.ico`, 앱 재시작으로도 확실히 바뀌지 않았습니다. 탐색기를 다시 시작하면 바뀝니다. 그래서 설정 화면에 PC를 다시 켠 뒤에 바뀐다고 안내합니다.
+An icon pinned to the taskbar shows the picture of its shortcut, not of the window, even while the app runs. So [shortcut.rs](../../crates/eq-gui/src/shortcut.rs) looks for pinned shortcuts to this executable, sets them to another icon inside it (in the order of `Logo::ALL`) and tells Explorer. An icon that the user picked stays. The shortcut changes at once, but the taskbar of Windows 11 usually doesn't read it again and keeps the old picture. None of these changed it reliably: `SHCNE_UPDATEITEM` (for the shortcut and the executable), `SHCNE_ASSOCCHANGED`, `ie4uinit -show`, a separate `.ico` for each logo, restarting the app. Restarting Explorer does. That is why the settings say that the icon changes after restarting the PC.
 
-eframe이 창 아이콘을 나중에 덮어쓰지 않도록 `ViewportBuilder`에는 빈 아이콘을 넘깁니다.
+`ViewportBuilder` gets an empty icon, so that eframe doesn't replace the icon of the window later.

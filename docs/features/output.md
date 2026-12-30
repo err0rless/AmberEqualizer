@@ -1,56 +1,56 @@
-# 출력 연결과 점검
+# Connecting the output, and the check
 
-## 두 가지 방식 (`OutputMethod`)
+## Two methods (`OutputMethod`)
 
-- **Apo(기본):** Equalizer APO가 필요하고 지연이 없습니다. 장치마다 `DeviceSelector.exe`로 한 번 설정해야 하고, 재부팅이 필요할 수 있습니다.
-- **Relay:** Equalizer APO 없이 기본 출력을 캡처해 다른 장치로 재생합니다. 지연이 있고 출력 장치가 두 개 필요합니다. 앱을 끄면 듣는 장치에서 소리가 나지 않으므로 종료 전에 묻습니다.
+- **Apo (default):** Needs Equalizer APO and adds no delay. Each device has to be set up once with `DeviceSelector.exe`, which may require a restart.
+- **Relay:** Captures the default output and plays it on another device, without Equalizer APO. It adds a delay and needs two output devices. If the app is closed, nothing is heard on the device the user listens to, so it asks before quitting.
 
-## 장치별 소리
+## A sound for each device
 
-[outputs.rs](../../crates/eq-gui/src/outputs.rs)의 `Outputs`가 규칙입니다. 처음에는 모든 장치가 공통 소리를 쓰고, 출력 대화상자의 '이 장치만 따로 설정'을 켠 장치만 자기 소리를 갖습니다.
+The rules are in `Outputs` in [outputs.rs](../../crates/eq-gui/src/outputs.rs). At first all devices share one sound. Only devices with 'Own sound for this device' turned on in the output dialog have their own.
 
-- `session.profile`과 `preset_id`는 언제나 **지금 듣는 장치**의 소리입니다. 다른 장치의 소리와 공통 소리는 `session.outputs`에 넣어 둡니다.
-- 듣는 장치가 바뀌면 `Model::follow_output`이 둘을 맞바꿉니다. 이때 실행 취소 기록에서 편집은 지웁니다. 남기면 다른 장치의 소리가 돌아오기 때문입니다.
-- 따로 설정을 끄면 공통 소리로 돌아가고, 다시 켜면 마지막에 쓰던 소리가 나옵니다.
-- 장치는 GUID로 찾습니다. USB 단자를 바꾸면 GUID가 달라지므로, 저장된 장치가 없고 이름이 같으면 같은 장치로 봅니다. 둘이 동시에 연결된 적이 있으면 다른 장치로 기억합니다(`twins`).
-- 이퀄라이저 켜기/끄기는 모든 장치에 공통입니다.
+- `session.profile` and `preset_id` are always the sound of **the device in use**. The sounds of the others and the shared one are kept in `session.outputs`.
+- When the device changes, `Model::follow_output` swaps them. Edits are then removed from the undo history, because undoing them would bring back the sound of the other device.
+- Turning the own sound off returns to the shared one. Turning it on again brings back the last own sound.
+- Devices are found by GUID. A USB device gets another GUID in another port, so a device with the same name counts as the same one if the stored one is absent. If both were ever connected at once, they are remembered as different (`twins`).
+- Turning the equalizer on or off applies to all devices.
 
-## Equalizer APO 설정 파일
+## The settings file for Equalizer APO
 
-[eq-audio/apo.rs](../../crates/eq-audio/src/apo.rs)의 `Setup`이 `rust-eq.txt`의 내용을 만듭니다.
+`Setup` in [eq-audio/apo.rs](../../crates/eq-audio/src/apo.rs) makes the contents of `rust-eq.txt`.
 
-- `If: stage != "capture"`로 감싸 마이크에 이퀄라이저가 걸리지 않게 합니다.
-- 따로 설정한 장치가 있으면 `If: tolower(deviceGuid) == …`, `ElseIf`, `Else`로 나눕니다. 기본 출력이 아닌 장치로 나가는 소리와 앱이 꺼진 뒤에도 장치마다 맞는 소리가 적용됩니다. `Device:`는 '나머지 전부'를 표현할 수 없어 쓰지 않습니다.
-- 헤드셋은 통화 중 8~16kHz로 동작합니다. 샘플레이트가 너무 낮은 필터는 불안정해지므로 `If: sampleRate`로 제외합니다.
-- `Include` 줄은 `config.txt`의 맨 앞에 넣습니다. 위에 `Channel:`이나 `Device:`가 있으면 적용 범위가 좁아지기 때문입니다. 나머지 내용은 바이트 단위로 보존합니다.
-- UTF-16으로 저장된 `config.txt`는 지원하지 않고 오류로 알립니다.
-- 이퀄라이저와 마이크 처리를 모두 끄면 `rust-eq.txt`의 내용만 비웁니다. `Include` 줄은 남깁니다.
-- **앱을 종료해도 이퀄라이저는 마지막 설정으로 계속 적용됩니다.** Equalizer APO가 파일을 읽기 때문입니다. 그래서 `on_exit`는 비교 듣기, 측정, 점검처럼 일시적인 상태를 끝낸 설정을 마지막으로 씁니다. 마이크는 앱이 없으면 원래 소리가 통과합니다.
+- `If: stage != "capture"` around everything keeps the equalizer away from the microphone.
+- If a device has its own sound, the file is split with `If: tolower(deviceGuid) == …`, `ElseIf` and `Else`. This way the right sound applies to devices other than the default output and after the app is closed. `Device:` isn't used because it can't express 'all others'.
+- Headsets run at 8 to 16 kHz during calls. Filters become unstable if the sample rate is too low for them, so `If: sampleRate` leaves these out.
+- The `Include` line goes to the very top of `config.txt`. Below a `Channel:` or `Device:` it would only apply to a part. Everything else in the file is kept byte for byte.
+- `config.txt` saved as UTF-16 isn't supported and is reported as an error.
+- If both the equalizer and the microphone are off, only the contents of `rust-eq.txt` are emptied. The `Include` line stays.
+- **After the app is closed, the equalizer goes on with the last settings,** because Equalizer APO reads the file. So `on_exit` writes the settings one last time without temporary states such as hearing the original, a measurement or a check. The microphone passes through unchanged without the app.
 
-`verify`는 약 5초마다 설정을 확인하고, 다른 프로그램이 파일이나 `Include` 줄을 지웠으면 복구합니다. 그래서 켜져 있는 동안에는 손으로 지워도 다시 생깁니다. 앱의 머리글이 있는 `rust-eq.txt`는 다른 Windows 사용자의 것일 수 있어 덮어쓰지 않습니다.
+`verify` checks the setup about every 5 seconds and repairs it if another program removed the file or the `Include` line. While the app runs, they therefore come back even if deleted by hand. A `rust-eq.txt` with the header of the app isn't overwritten if it may belong to another Windows user.
 
-## 플러그인 (eq-bridge)
+## The plugin (eq-bridge)
 
-[vst.rs](../../crates/eq-bridge/src/vst.rs)는 Equalizer APO가 쓰는 VST 2.4의 일부만 구현합니다. 인스턴스가 할 일(`Role`)은 매개변수 이름으로 정합니다.
+[vst.rs](../../crates/eq-bridge/src/vst.rs) only implements the part of VST 2.4 that Equalizer APO uses. The names of the parameters decide the job (`Role`) of an instance.
 
-| 매개변수 | 역할 |
+| Parameter | Job |
 | --- | --- |
-| `Mic` | 마이크를 앱과 교환 |
-| `Level` | 작은 소리 키우기 |
-| `Check` | 소리가 여기까지 온다는 사실을 앱에 알림 |
-| `S0`, `F0`, `G0`, `Q0`, `T0`, `S1`… | 동적 조절점의 종류, 주파수, 게인, Q, 기준 |
+| `Mic` | Exchanges the microphone with the app |
+| `Level` | Boosts quiet sounds |
+| `Check` | Tells the app that sound gets here |
+| `S0`, `F0`, `G0`, `Q0`, `T0`, `S1`… | Shape, frequency, gain, Q and threshold of the dynamic points |
 
-- 이름은 8바이트 안에 들어가야 합니다.
-- Equalizer APO는 설정이 바뀔 때 새 인스턴스와 이전 인스턴스를 잠시 함께 돌립니다. `Stream`과 `Member`가 이 상황과 여러 채널 쌍을 처리합니다.
-- 공유 메모리에는 `audiodg.exe` 안에서만 연결합니다. Equalizer APO 편집기도 플러그인을 불러오기 때문입니다.
-- 패닉은 `contain`이 막고, 그 인스턴스는 이후 소리를 그대로 통과시킵니다.
+- A name has to fit into 8 bytes.
+- When the settings change, Equalizer APO runs the new and the old instance together for a moment. `Stream` and `Member` deal with this and with several pairs of channels.
+- The plugin only connects to the shared memory inside `audiodg.exe`, because the editor of Equalizer APO loads it too.
+- `contain` stops a panic. From then on, that instance passes the sound through.
 
-## 점검
+## The check
 
-설정 페이지의 '점검'은 [check.rs](../../crates/eq-gui/src/app/check.rs)에 있습니다. 무음을 3초 재생하면서 `Check` 인스턴스가 신호를 보내는지 보고, `Facts`로 다음을 찾습니다.
+'Check' on the Settings page is in [check.rs](../../crates/eq-gui/src/app/check.rs). It plays silence for 3 seconds, looks for a sign from the `Check` instance and uses `Facts` to find:
 
-- 오디오 향상이 꺼진 장치, 음량 균등화
-- 이퀄라이저가 없는 장치로 소리를 내는 프로그램
-- Equalizer APO에 있는 다른 설정
+- Devices with audio enhancements turned off, and loudness equalization
+- Programs that play on a device without the equalizer
+- Other settings in Equalizer APO
 
-결과는 [finding.rs](../../crates/eq-gui/src/finding.rs)의 `Finding`과 `Remedy`로 나타냅니다. 페이지 위의 상시 안내는 [notices.rs](../../crates/eq-gui/src/app/notices.rs)가 만듭니다.
+The results are a `Finding` with a `Remedy` ([finding.rs](../../crates/eq-gui/src/finding.rs)). [notices.rs](../../crates/eq-gui/src/app/notices.rs) makes the permanent notices at the top of a page.

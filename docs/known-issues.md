@@ -1,24 +1,24 @@
-# 알려진 한계
+# Known limits
 
-고치면 이 문서에서 지웁니다. 새로 알게 된 한계는 이유와 함께 적습니다.
+Remove an entry once it is fixed. Add new limits together with the reason.
 
-## 실제 환경에서 확인하지 못한 것
+## Not verified in real use
 
-자동 시험과 별도 인스턴스 시험만 했습니다.
+These were only covered by automatic tests and the separate instance.
 
-- 실제 게임(오버워치, 배틀그라운드) 안에서의 전환, 음량, 소리 측정 결과
-- 실제 Discord 통화 중의 마이크 처리와 '통화할 때 줄이기'
-- 실제 Equalizer APO 안에서 동작하는 동적 조절점
-- 실제 Equalizer APO 안에서 나뉘는 장치별 소리. 조건식은 같은 수식 라이브러리(muparserx)로 계산해 확인했습니다.
-- 실제 PC 종료. 종료 메시지를 보내는 방법으로만 시험했습니다.
-- 실제 Windows 창의 유리 효과와 움직임, 그때의 CPU와 GPU 사용률, Windows의 애니메이션 설정을 읽는 일. Linux에서 창 없이 그려 보고 시험했습니다.
+- Switching, volumes and the results of measuring inside real games (Overwatch, PUBG)
+- The microphone during real Discord calls, and 'Lower during calls'
+- Dynamic points inside the real Equalizer APO
+- A sound for each device inside the real Equalizer APO. The conditions were evaluated with the same math library (muparserx).
+- Shutting down a real PC. Only the messages of a shutdown were sent.
+- Glass and motion in a real Windows window, the CPU and GPU load meanwhile, and reading the animation setting of Windows. They were drawn and tested on Linux without a window.
 
-## 고치지 않은 것
+## Not fixed
 
-| 내용 | 이유 |
+| What | Why |
 | --- | --- |
-| Windows 사용자 두 명이 동시에 앱을 켜면 `rust-eq.txt` 하나를 두고 충돌할 수 있음 | 드묾. 복구 기능이 서로 번갈아 덮어쓰는 것만 막아 둠 |
-| 새 프리셋 이름을 입력하는 중에 트레이에서 종료하면 입력한 이름이 사라짐 | 영향이 작음 |
-| 가져온 파일에 `8,000`처럼 쉼표가 든 숫자만 있으면 8000인지 8.000인지 구분할 수 없음 | 형식에 정보가 없음 |
-| 다채널 출력에서 작은 소리 키우기의 채널 연동이 한 블록 늦음 | 채널 쌍마다 플러그인 인스턴스가 따로 있음 |
-| UTF-16으로 저장된 `config.txt` | 오류로 알리고 수정하지 않음 |
+| If two Windows users run the app at once, they can fight over the one `rust-eq.txt` | Rare. The repair only avoids overwriting in turns |
+| Quitting from the tray while typing the name of a new preset loses the name | Little harm |
+| If an imported file only has numbers with a comma like `8,000`, 8000 and 8.000 can't be told apart | The format doesn't say |
+| With more than two channels, boosting quiet sounds links the channels one block late | Each pair of channels has its own plugin instance |
+| `config.txt` saved as UTF-16 | Reported as an error and left unchanged |

@@ -1,24 +1,24 @@
-# 음량
+# Volume
 
-Windows 볼륨 믹서와 같은 값을 바꿉니다. 규칙은 [eq-gui/mixer.rs](../../crates/eq-gui/src/mixer.rs), 화면과의 연결은 [app/volume.rs](../../crates/eq-gui/src/app/volume.rs), Windows 호출은 [eq-audio/mixer.rs](../../crates/eq-audio/src/mixer.rs)에 있습니다.
+The app changes the same values as the volume mixer of Windows. The rules are in [eq-gui/mixer.rs](../../crates/eq-gui/src/mixer.rs), the connection to the screen in [app/volume.rs](../../crates/eq-gui/src/app/volume.rs) and the calls to Windows in [eq-audio/mixer.rs](../../crates/eq-audio/src/mixer.rs).
 
-## 규칙
+## Rules
 
-- 맨 위의 'Windows 음량'은 기본 출력 장치의 음량입니다. 키보드의 음량 키나 작업 표시줄에서 바꾸는 값과 같습니다. Windows가 장치마다 기억하므로 앱은 저장하거나 되돌리지 않습니다.
-- '출력 장치'와 '입력 장치'는 Windows의 기본 출력과 기본 마이크를 바꿉니다([eq-audio/default_device.rs](../../crates/eq-audio/src/default_device.rs)). 공개된 API가 없어 Windows 소리 설정이 쓰는 비공개 인터페이스 `IPolicyConfig`를 부릅니다. Windows 업데이트로 막힐 수 있으며, 그때는 오류로 알립니다. 통화용 장치를 따로 정해 두었으면 그대로 둡니다. 중계 방식에서는 기본 출력이 듣는 장치가 아니므로 '출력 장치'를 숨깁니다. '입력 장치'를 바꾸면 소음 제거도 'Windows 기본 마이크 따르기'로 돌아가 같은 마이크를 씁니다.
-- 퍼센트는 눌러서 숫자로 입력할 수 있습니다. 음소거 중에 입력하면 음소거가 풀립니다.
-- 평소 음량은 Windows가 기억합니다. 앱은 **달라진 것만** 다룹니다.
-- 게임이 실행 중일 때 바꾼 음량은 그 게임에만 저장하고(`Game::volumes`), 게임이 끝나면 되돌립니다.
-- '통화할 때 줄이기'로 고른 프로그램은 Discord, 카카오톡 같은 통화 프로그램이 마이크를 쓰는 동안 40%로 줄입니다. 통화 프로그램 목록은 `CALLERS`입니다. 게임은 마이크를 늘 열어 두는 경우가 많아 넣지 않습니다.
-- 같은 프로그램도 장치마다 채널이 따로 있고 음량도 다릅니다. 채널 ID로 구분합니다.
+- 'Windows volume' at the top is the volume of the default output device, the one that the volume keys and the taskbar change. Windows remembers it for each device, so the app neither saves nor restores it.
+- 'Output device' and 'Input device' change the default output and microphone of Windows ([eq-audio/default_device.rs](../../crates/eq-audio/src/default_device.rs)). There is no public API for this, so the app calls `IPolicyConfig`, the private interface behind the sound settings of Windows. An update of Windows may break it; the app then reports an error. A separate device for calls stays as it is. While relaying, the default output isn't what the user listens to, so 'Output device' is hidden. Changing 'Input device' also sets the noise removal back to 'Follow the Windows default', so that both use the same microphone.
+- Click a percentage to type a number. Typing one while muted unmutes.
+- Windows remembers the usual volumes. The app only deals with **what differs** from them.
+- A volume changed while a game runs is only stored for that game (`Game::volumes`) and is restored when the game closes.
+- The programs chosen for 'Lower during calls' go down to 40% while a program for calls, such as Discord or KakaoTalk, uses the microphone. `CALLERS` lists these programs. Games aren't in it, because many keep the microphone open all the time.
+- The same program has a separate channel with its own volume on each device. The id of the channel tells them apart.
 
-## 되돌리기
+## Restoring
 
-다른 프로그램의 음량을 낮춘 채 앱이 사라지면 사용자는 이유를 알 수 없습니다. 이 부분을 고칠 때는 다음을 지킵니다.
+If the app vanished after lowering another program, the user couldn't know why that program is quiet. Keep to this when you change anything here:
 
-- `Mixer::held`에 원래 음량을 저장합니다. 음량을 바꾸기 **전에** 세션 파일을 먼저 저장합니다.
-- 정상 종료, 트레이 종료, PC 종료에서 `restore_volumes`가 실행됩니다. `eq_audio::Mixer`는 남은 변경을 모두 마친 뒤 닫힙니다.
-- 앱이 강제로 꺼지면 다음 실행에서 `held`로 되돌립니다.
-- `follow`는 같은 값을 반복해서 쓰지 않습니다. 사용자가 Windows에서 직접 바꾼 값은 그대로 둡니다.
+- `Mixer::held` stores the original volumes. Save the session file **before** changing a volume.
+- `restore_volumes` runs on a normal exit, when quitting from the tray and when the PC shuts down. `eq_audio::Mixer` closes only after all pending changes are done.
+- If the app was killed, the next start restores from `held`.
+- `follow` never writes the same value twice. What the user changed in Windows stays.
 
-`MixerStatus::is_settled`가 거짓이면 아직 믿을 수 없는 상태이므로 판단하지 않습니다. 조회 주기는 `Pace`로 정하고, 필요 없으면 끕니다.
+While `MixerStatus::is_settled` is false, the state can't be trusted yet, so nothing is decided. `Pace` sets how often the volumes are read; turn it off when they aren't needed.

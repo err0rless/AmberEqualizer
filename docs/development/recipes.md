@@ -1,46 +1,55 @@
-# 자주 하는 변경
+# Recipes
 
-파일을 찾는 출발점입니다. 완료 기준은 [빌드와 시험](build-and-test.md)에 있습니다.
+Where to start with common changes. [build-and-test.md](build-and-test.md) says when a change is done.
 
-## 저장되는 설정 추가
+## Adding a text
 
-1. `Session`([model.rs](../../crates/eq-gui/src/model.rs))이나 그 안의 구조체에 필드와 기본값을 넣습니다. `Session`에는 구조체 전체에 `#[serde(default)]`가 있지만, 안쪽 구조체에는 없을 수 있습니다.
-2. 화면은 `ui/`에서 값만 바꿉니다. 저장은 `settle`이 약 1초 뒤에 합니다.
-3. 오디오에 영향을 주면 `Applied`와 `wanted()`([app/audio.rs](../../crates/eq-gui/src/app/audio.rs))에 넣습니다. 빠뜨리면 값이 바뀌어도 적용되지 않습니다.
+Write both languages at the place of use, with `tr` or `tr!` ([conventions.md](conventions.md#code)). Then look at the page in both languages at the smallest size.
 
-## 시스템 기능 추가
+## Adding a saved setting
 
-1. `Backend` 트레이트([backend.rs](../../crates/eq-gui/src/backend.rs))에 함수를 추가합니다.
-2. `backend/system.rs`에 실제 구현을, `backend/demo.rs`에 기록만 하는 구현과 `Log` 필드를 넣습니다.
-3. [app/tests.rs](../../crates/eq-gui/src/app/tests.rs)에 시험을 추가합니다.
+1. Add the field and its default to `Session` ([model.rs](../../crates/eq-gui/src/model.rs)) or a struct inside it. `Session` as a whole has `#[serde(default)]`; the structs inside may not.
+2. In `ui/`, only change the value. `settle` saves it about a second later.
+3. If it affects the audio, add it to `Applied` and `wanted()` ([app/audio.rs](../../crates/eq-gui/src/app/audio.rs)). Otherwise a change has no effect.
 
-## 페이지 추가
+## Adding a function of the system
 
-1. [app.rs](../../crates/eq-gui/src/app.rs)의 `Page`에 추가합니다. `match`가 빠진 곳은 컴파일러가 알려 줍니다. 탭의 아이콘과 이름은 [app/views.rs](../../crates/eq-gui/src/app/views.rs)의 `PAGES`에 넣습니다.
-2. `ui/`에 `View`를 받아 `Action`을 돌려주는 `show`를 만들고, `app/`에서 실행합니다. 내용은 `page::column` 안에 `group`으로 묶습니다([화면 디자인](design.md)).
-3. 페이지를 떠날 때 끝나야 하는 일은 `leave_page`에 넣습니다.
+1. Add a function to the `Backend` trait ([backend.rs](../../crates/eq-gui/src/backend.rs)).
+2. Write the real one in `backend/system.rs`. In `backend/demo.rs`, write one that only records the call, with a field in `Log`.
+3. Add a test to [app/tests.rs](../../crates/eq-gui/src/app/tests.rs).
 
-## 기본 프리셋 추가
+## Adding a page
 
-[preset.rs](../../crates/eq-core/src/preset.rs)의 `factory_presets()`에 추가합니다. 값은 [출처가 있는 것](../features/equalizer.md#기본-프리셋의-출처)만 쓰고, 설명을 ` · 출처`로 끝냅니다. `factory.*` ID는 세션과 게임 목록에 저장되므로 기존 ID를 바꾸거나 다른 뜻으로 다시 쓰지 않습니다. 프리셋을 뺄 때는 [games.rs](../../crates/eq-gui/src/games.rs)의 `RETIRED`에 대신 쓸 것을 적어 게임별 전환이 끊기지 않게 합니다. 라이선스는 `LICENSE-PRESETS.txt`와 '오픈 소스 정보'에도 넣습니다.
+1. Add it to `Page` in [app.rs](../../crates/eq-gui/src/app.rs). The compiler points out every `match` that lacks it. The icon and name of its tab go into `PAGES` in [app/views.rs](../../crates/eq-gui/src/app/views.rs).
+2. Write a `show` in `ui/` that takes a `View` and returns an `Action`, and carry the action out in `app/`. Put the contents into `group`s inside `page::column` ([design.md](design.md)).
+3. Whatever has to end when the user leaves the page goes into `leave_page`.
 
-## 필터 매개변수 추가
+## Adding a built-in preset
 
-`Band`에 필드를 더하면 다음을 모두 확인합니다.
+Add it to `factory_presets()` in [preset.rs](../../crates/eq-core/src/preset.rs).
 
-- `sanitized()`와 저장 호환 ([profile.rs](../../crates/eq-core/src/profile.rs))
-- 실시간 처리 ([processor.rs](../../crates/eq-core/src/processor.rs))
-- 텍스트 내보내기와 가져오기 ([eq-core/apo.rs](../../crates/eq-core/src/apo.rs))
-- Equalizer APO 설정 ([eq-audio/apo.rs](../../crates/eq-audio/src/apo.rs))
-- 동적 조절점이면 플러그인 매개변수 ([dynamics.rs](../../crates/eq-bridge/src/dynamics.rs))
-- 편집 화면과 그래프 (`ui/bands.rs`, `ui/graph.rs`)
+- Only use [values with a source and an open license](../features/equalizer.md#sources-of-the-built-in-presets), and end the description with ` · source`.
+- Sessions and the list of games store the `factory.*` ids, so never rename one or reuse it with another meaning.
+- When you remove a preset, name its replacement in `RETIRED` in [games.rs](../../crates/eq-gui/src/games.rs), so that games keep switching.
+- Add the license to `LICENSE-PRESETS.txt` and to 'Open source notices'.
 
-중계 방식과 APO 방식의 결과가 같아야 합니다.
+## Adding a filter parameter
 
-## 공유 메모리 변경
+If you add a field to `Band`, check all of these:
 
-[protocol.rs](../../crates/eq-bridge/src/protocol.rs)의 배치나 의미를 바꾸면 `VERSION`을 올립니다. 메모리 이름에 들어가므로 서로 다른 버전의 앱과 DLL이 만나지 않습니다. 바꾼 뒤 `scripts/windows-hardware-test.sh plugin_exchanges`를 돌립니다.
+- `sanitized()` and compatibility with saved files ([profile.rs](../../crates/eq-core/src/profile.rs))
+- Real-time processing ([processor.rs](../../crates/eq-core/src/processor.rs))
+- Export and import as text ([eq-core/apo.rs](../../crates/eq-core/src/apo.rs))
+- The settings for Equalizer APO ([eq-audio/apo.rs](../../crates/eq-audio/src/apo.rs))
+- For dynamic points, the parameters of the plugin ([dynamics.rs](../../crates/eq-bridge/src/dynamics.rs))
+- The editor and the graph (`ui/bands.rs`, `ui/graph.rs`)
 
-## 신경망 교체
+Relaying and APO have to give the same result.
 
-[convert.py](../../crates/eq-voice/models/convert.py)로 ONNX를 변환합니다. 저장된 목소리 등록 정보(`VoicePrint`)를 더 이상 쓸 수 없으면 다시 등록을 요구해야 합니다([config.rs](../../crates/eq-voice/src/config.rs)의 `readable_print`).
+## Changing the shared memory
+
+If you change the layout or the meaning in [protocol.rs](../../crates/eq-bridge/src/protocol.rs), raise `VERSION`. It is part of the name of the memory, so an app and a DLL of different versions never meet. Then run `scripts/windows-hardware-test.sh plugin_exchanges`.
+
+## Replacing a network
+
+Convert the ONNX file with [convert.py](../../crates/eq-voice/models/convert.py). If saved enrollments (`VoicePrint`) can't be used any more, the app has to ask for a new one (`readable_print` in [config.rs](../../crates/eq-voice/src/config.rs)).

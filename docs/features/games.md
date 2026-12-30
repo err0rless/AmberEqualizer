@@ -1,27 +1,27 @@
-# 게임별 전환과 소리 측정
+# Switching by game, and measuring
 
-## 자동 전환
+## Switching
 
-[games.rs](../../crates/eq-gui/src/games.rs)의 `Games::follow`가 규칙이고, 약 2초마다 실행 중인 프로그램의 **파일 이름만** 봅니다. 처음부터 오버워치(`Overwatch.exe`)와 배틀그라운드(`TslGame.exe`)가 목록에 있습니다.
+The rules are in `Games::follow` in [games.rs](../../crates/eq-gui/src/games.rs). About every 2 seconds it looks at the **file names** of the running programs, and at nothing else. Overwatch (`Overwatch.exe`) and PUBG (`TslGame.exe`) are listed from the start.
 
-- 게임이 시작되면 이전 상태를 `Active::before`에 저장하고 게임 프리셋으로 바꿉니다.
-- 게임이 5초 넘게 보이지 않으면 끝난 것으로 봅니다. 스스로 재시작하는 게임이 있기 때문입니다.
-- 게임 중에 사용자가 다른 프리셋을 골랐다면 끝나도 되돌리지 않습니다.
-- `Active`는 세션에 저장됩니다. 앱이 도중에 꺼져도 다음 실행에서 원래 소리로 돌아갈 수 있습니다.
-- 프리셋이 삭제된 게임도 실행 중인 게임으로 칩니다. 게임별 음량이 있기 때문입니다. 단, 프리셋이 있는 다른 게임이 함께 켜져 있으면 그쪽이 먼저입니다.
-- 전환은 실행 취소 한 단계입니다.
-- 게임 중에 듣는 장치가 바뀌면 게임 프리셋은 그대로 두고, 끝난 뒤 돌아갈 소리만 새 장치의 것으로 바꿉니다. 게임 중에 다른 프리셋을 고르면 게임 소리는 모든 장치에서 끝난 것으로 봅니다.
+- When a game starts, the state before it is stored in `Active::before` and the preset of the game is chosen.
+- A game counts as closed once it hasn't been seen for 5 seconds. Some games restart themselves.
+- If the user chose another preset during the game, nothing is brought back afterwards.
+- `Active` is saved with the session. If the app is closed in between, the next start can still bring the sound back.
+- A game whose preset was deleted still counts as running, because it can have its own volumes. If another game with a preset runs too, that one comes first.
+- A switch is a single undo step.
+- If the output device changes during a game, the preset of the game stays, and only the sound to return to becomes that of the new device. If the user chooses another preset during the game, the sound of the game is over on all devices.
 
-`Game::advice`는 게임 안의 권장 소리 설정입니다. 근거를 확인한 것만 넣습니다.
+`Game::advice` recommends sound settings inside the game. Only add what you have verified.
 
-## 소리 측정
+## Measuring
 
-게임 소리를 녹음해 발소리가 잘 들리는 프리셋을 제안합니다.
+The app records the sound of a game and suggests a preset that brings out footsteps.
 
-- 진행: [measuring.rs](../../crates/eq-gui/src/measuring.rs). 준비 8초 뒤 가만히 있기 4초, 걷기 8초, 총쏘기 8초를 신호음으로 안내합니다. 화면을 보지 않아도 됩니다.
-- 계산: [measurement.rs](../../crates/eq-core/src/measurement.rs). 발소리와 총소리의 대역별 크기를 비교해 완만한 곡선을 만들고, 줄이는 조절점과 키우는 조절점에 동적 기준을 정합니다.
-- 5kHz보다 높은 대역은 건드리지 않습니다. 앞뒤와 위아래를 구분하는 단서가 있는 곳입니다.
-- 측정하는 동안에는 이퀄라이저를 비웁니다(`App::wanted`). 동적 기준은 처리 전 소리를 기준으로 하기 때문입니다.
-- 소리가 없거나 발소리·총소리가 구분되지 않으면 값을 지어내지 않고 `Flaw`로 이유를 알립니다.
+- Procedure: [measuring.rs](../../crates/eq-gui/src/measuring.rs). After 8 seconds to get ready, beeps ask to stand still for 4 seconds, to run for 8 and to shoot for 8. Nobody has to look at the window.
+- Calculation: [measurement.rs](../../crates/eq-core/src/measurement.rs). It compares the levels of footsteps and gunshots in each band, makes a gentle curve and sets dynamic thresholds for the points that cut and boost.
+- Bands above 5 kHz stay untouched. They hold the cues that tell front from back and up from down.
+- The equalizer is empty meanwhile (`App::wanted`), because dynamic thresholds refer to the sound before processing.
+- If there is no sound, or footsteps and gunshots can't be told apart, it doesn't make up values but gives the reason as a `Flaw`.
 
-녹음은 Windows의 프로세스별 루프백 캡처를 씁니다([programs.rs](../../crates/eq-audio/src/programs.rs)). 게임 프로세스에는 손대지 않습니다.
+The recording uses the loopback capture of Windows for a single process ([programs.rs](../../crates/eq-audio/src/programs.rs)). The process of the game isn't touched.

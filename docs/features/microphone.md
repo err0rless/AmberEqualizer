@@ -1,41 +1,59 @@
-# 마이크
+# Microphone
 
-설정은 [config.rs](../../crates/eq-voice/src/config.rs)의 `VoiceConfig`, 전체 흐름은 [processor.rs](../../crates/eq-voice/src/processor.rs)의 `VoiceProcessor`에 있습니다. 입력은 48kHz 모노, 처리 단위는 10ms(480샘플), 처리기의 지연은 30ms(`LATENCY`)입니다. 여기에 플러그인과 주고받는 지연이 더해집니다([아래](#플러그인과-주고받기)).
+The settings are `VoiceConfig` in [config.rs](../../crates/eq-voice/src/config.rs), the whole process is `VoiceProcessor` in [processor.rs](../../crates/eq-voice/src/processor.rs). The input is 48 kHz mono, handled in blocks of 10 ms (480 samples). The processor adds 30 ms (`LATENCY`), and the exchange with the plugin adds more ([below](#exchange-with-the-plugin)).
 
-## 처리 순서
+## Steps
 
-1. **소음 제거** ([suppressor.rs](../../crates/eq-voice/src/suppressor.rs)): DPDFNet 큰 모델과 작은 모델을 함께 씁니다. 큰 모델이 멀리 있는 목소리를 지우면 작은 모델을 따릅니다. 강도를 낮추면 원래 소리를 그만큼 섞습니다.
-2. **내 목소리만** ([lock.rs](../../crates/eq-voice/src/lock.rs)): 등록한 목소리만 남깁니다. `extractor`가 즉시 판단하고, `judge`가 1초 안팎의 말을 화자 신경망으로 확인해 바로잡습니다.
-3. **음색과 음량** ([finisher.rs](../../crates/eq-voice/src/finisher.rs)): 지연 없이 음색을 고르고 음량을 맞춥니다. 배운 값(`Learned`)은 같은 마이크의 다음 스트림에 이어 줍니다. 소음 제거 강도가 바뀌면 배경 크기를 다시 배웁니다.
+1. **Noise removal** ([suppressor.rs](../../crates/eq-voice/src/suppressor.rs)): uses the large and the small DPDFNet together. Where the large one removes a distant voice, it follows the small one. A lower strength mixes in as much of the original sound.
+2. **Block other voices** ([lock.rs](../../crates/eq-voice/src/lock.rs)): keeps only the enrolled voice. `extractor` decides at once, and `judge` checks about a second of speech with the speaker network and corrects the decision.
+3. **Tone and volume** ([finisher.rs](../../crates/eq-voice/src/finisher.rs)): evens out both without a delay. What it learned (`Learned`) goes on to the next stream of the same microphone. If the strength of the noise removal changes, it learns the level of the background again.
 
-오래 걸리는 일은 `helper` 스레드가 합니다. 오디오 스레드에서 큰 메모리를 해제하지 않도록 `Job::Discard`로 넘깁니다.
+Work that takes long is done by the `helper` thread. The audio thread passes large memory to it with `Job::Discard` instead of freeing it.
 
-`process_recording`은 녹음 전체를 처리합니다. 시험용 재생과 음질 평가에 쓰고, 결과가 실시간과 같도록 보조 스레드의 답을 기다립니다.
+`process_recording` handles a whole recording, for the microphone test and for measuring quality. It waits for the answers of the helper thread, so that the result is the same as live.
 
-## 신경망 추론 (nn/)
+## Neural network inference (nn/)
 
-필요한 층만 직접 구현했습니다. 커널은 한 번 작성해 AVX-512, AVX2, 기본용으로 컴파일하고 실행할 때 고릅니다([isa.rs](../../crates/eq-voice/src/nn/isa.rs)). 커널을 고치면 모든 명령어 집합의 시험을 유지합니다. 정리 목적의 변경은 [지문 비교](../development/build-and-test.md#eq-voice-확인)로 출력이 같은지 확인합니다.
+Only the layers that are needed are implemented. Each kernel is written once, compiled for AVX-512, AVX2 and a baseline, and picked at run time ([isa.rs](../../crates/eq-voice/src/nn/isa.rs)). If you change a kernel, keep the tests for all instruction sets. If you only tidy up, [compare the fingerprints](../development/build-and-test.md#checking-eq-voice) to confirm that the output is the same.
 
-모델 출처와 라이선스는 [models/README.md](../../crates/eq-voice/models/README.md)에 있습니다.
+[models/README.md](../../crates/eq-voice/models/README.md) lists the sources and licenses of the models.
 
-## 플러그인과 주고받기
+## Exchange with the plugin
 
-[stream.rs](../../crates/eq-bridge/src/stream.rs)가 블록을 보내고, 앱이 처리한 앞 블록을 받아 내보냅니다.
+[stream.rs](../../crates/eq-bridge/src/stream.rs) sends a block and plays the earlier one that the app has processed.
 
-- **기다리는 시간은 한 블록(10ms)입니다.** 48kHz 마이크의 전체 지연은 40ms입니다. 10ms보다 짧은 블록을 쓰는 장치는 시간이 모자라므로 두 블록을 기다립니다.
-- **한 블록을 더 기다렸으면 살렸을 블록이 1분 안에 두 개 나오면** 그 스트림이 끝날 때까지 한 블록을 더 기다립니다. 조금씩 계속 늦는 경우도 여기에 듭니다. 앱이 멈췄거나 필터를 다시 만드는 동안처럼 더 기다려도 소용없는 경우는 세지 않습니다.
-- **늦은 동안에는** 앞 블록을 거꾸로 이어 8ms 동안 줄입니다. 원래 소리를 내보내면 소음이 새므로 쓰지 않습니다.
-- **끊긴 횟수**(`MicStatus::gaps`)와 현재 지연은 설정 페이지의 '점검'에 나옵니다. `scripts/windows-hardware-test.sh measures_gaps`는 실제 신경망으로 끊김을 셉니다. 게임을 켜 놓고 돌리면 부하가 있을 때를 알 수 있습니다.
+- **It waits for one block (10 ms).** The whole delay of a 48 kHz microphone is 40 ms. Devices with blocks shorter than 10 ms leave too little time, so it waits for two.
+- **If waiting one block longer would have saved two blocks within a minute,** it waits one block longer until the stream ends. This includes being a little late all the time. It doesn't count cases where waiting wouldn't help, such as an app that has stopped or a filter that is being rebuilt.
+- **While a block is late,** the previous one is continued backwards and faded out over 8 ms. The original sound isn't used, because it would let the noise through.
+- **The number of gaps** (`MicStatus::gaps`) and the current delay are shown by 'Check' on the Settings page. `scripts/windows-hardware-test.sh measures_gaps` counts gaps with the real networks. Run it with a game open to see the effect of load.
 
-선행 참조(20ms)를 줄이면 음질이 크게 떨어집니다. 10ms를 줄였을 때 키보드 소음의 PESQ가 2.25에서 1.74로 낮아졌습니다.
+Don't shorten the look-ahead (20 ms); it costs a lot of quality. With 10 ms less, the PESQ for keyboard noise fell from 2.25 to 1.74.
 
-## 앱 쪽 (eq-gui)
+## Measured quality
 
-- [voice/live.rs](../../crates/eq-gui/src/voice/live.rs): 실행 중인 필터와 UI를 잇습니다. 신경망을 시작하지 못하면 마이크를 그대로 통과시킵니다.
-- [voice/test.rs](../../crates/eq-gui/src/voice/test.rs): 5초 녹음으로 음량과 소음을 판정하고, 처리 전후를 들려줍니다. 권하는 해결책이 실제로 효과가 있을 때만 권합니다(`VoiceConfig::can_raise`).
-- [voice/enrollment.rs](../../crates/eq-gui/src/voice/enrollment.rs): 목소리 등록. 쉬는 시간은 세지 않고, 여러 사람의 목소리가 섞이면 거절합니다.
-- [app/microphone.rs](../../crates/eq-gui/src/app/microphone.rs): 상태(`MicState`)와 동작.
+Measured on 2026-12-30 with noise removal only, at full strength. The numbers in the README come from here.
 
-녹음은 메모리에만 두고 파일로 저장하지 않습니다. 세션에는 등록한 목소리의 `VoicePrint`가 저장됩니다.
+| | PESQ | DNSMOS (OVRL) | PESQ, typing | PESQ, neighbor talking |
+| --- | :---: | :---: | :---: | :---: |
+| No processing | 1.33 | 1.87 | 1.17 | 1.33 |
+| RNNoise | 1.44 | 2.89 | 1.63 | 1.30 |
+| Krisp VIVA Tel v2 | 1.54 | 2.68 | 1.76 | 1.34 |
+| Krisp VIVA Pro v1 | 1.56 | 2.75 | 1.73 | 1.50 |
+| AmberEQ | 1.66 | 3.06 | 1.94 | 1.44 |
+| Hamsa Safi v1 | 1.74 | 3.11 | 2.04 | 1.47 |
 
-가상 오디오 케이블은 쓰지 않습니다. Equalizer APO가 마이크 장치 안에서 처리하므로 Discord나 게임에서는 원래 마이크를 그대로 고르면 됩니다.
+- The 188 English recordings were rebuilt from the file list of the [Hamsa Safi benchmark](https://github.com/hamsa-ai/hamsa-safi-v1-fast): speech from FLEURS, noise from MS-SNSD, the same levels. The scores of the others are the ones it publishes for each recording (CC BY 4.0). The noise was cut at other positions, but the scores without processing nearly match (1.33 and 1.87 here, 1.35 and 1.90 there).
+- Krisp was tested by Hamsa with its developer kit. Whether Discord uses the same models is unknown.
+- In [another test](https://github.com/naga-pavan12/sotto/tree/HEAD/bench) with the Krisp app for Mac, Krisp did about as well as DeepFilterNet3, so the real difference may be smaller.
+- Nobody rated the recordings by ear, and there is no test with Korean speech or during a real call.
+
+## In the app (eq-gui)
+
+- [voice/live.rs](../../crates/eq-gui/src/voice/live.rs): connects the running filter to the UI. If the networks can't start, the microphone passes through.
+- [voice/test.rs](../../crates/eq-gui/src/voice/test.rs): judges volume and noise from a recording of 5 seconds and plays it before and after processing. It only suggests what would really help (`VoiceConfig::can_raise`).
+- [voice/enrollment.rs](../../crates/eq-gui/src/voice/enrollment.rs): enrolls a voice. Pauses don't count, and a mix of several people is refused.
+- [app/microphone.rs](../../crates/eq-gui/src/app/microphone.rs): states (`MicState`) and actions.
+
+Recordings stay in memory and are never written to a file. The session stores the `VoicePrint` of the enrolled voice.
+
+No virtual audio cable is needed. Equalizer APO processes the sound inside the microphone device, so Discord and games keep using the usual microphone.

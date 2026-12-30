@@ -1,50 +1,50 @@
-# 이퀄라이저와 프리셋
+# Equalizer and presets
 
-## 소리 처리 (eq-core)
+## Processing (eq-core)
 
-- `Profile`은 전체 음량(`preamp_db`, `auto_preamp`), 작은 소리 키우기(`leveling`), 최대 20개의 `Band`로 이루어집니다.
-- `auto_preamp`는 곡선의 최고점만큼 음량을 낮춰 클리핑을 막습니다. 동적으로 **줄이는** 조절점은 이 계산에서 빠지고, 동적으로 **키우는** 조절점은 포함됩니다. 큰 소리가 시작되는 순간에는 아직 커져 있기 때문입니다.
-- `Processor`는 중계 방식에서 전체를 처리하고, `Dynamics`는 플러그인에서 동적 조절점만 처리합니다.
-- 모든 변경은 부드럽게 이어져 클릭 소리가 나지 않아야 합니다. `NaN` 같은 잘못된 입력은 `remove_invalid`로 막습니다.
+- A `Profile` has an output gain (`preamp_db`, `auto_preamp`), boosting of quiet sounds (`leveling`) and up to 20 `Band`s.
+- `auto_preamp` lowers the gain by the highest point of the curve to prevent clipping. Points that **cut** dynamically don't count, points that **boost** dynamically do: they are still boosting at the moment a loud sound starts.
+- `Processor` does everything when relaying. `Dynamics` only does the dynamic points, in the plugin.
+- Every change has to be smooth, without clicks. `remove_invalid` stops bad input such as `NaN`.
 
-## 동적 조절점
+## Dynamic points
 
-`Band::threshold_db`가 있으면 주변 대역의 소리 크기에 따라 게인이 변합니다.
+With a `Band::threshold_db`, the gain changes with the level of the sound around that frequency.
 
-- 게인이 음수면 기준보다 **클 때만** 줄이고, 양수면 기준보다 **작을 때만** 키웁니다.
-- 게인은 기준 위 12dB(게인이 크면 그 1.25배) 범위에서 서서히 변합니다. 큰 소리가 작은 소리보다 작아지는 일을 막습니다(`Band::share`).
-- 크기는 [detector.rs](../../crates/eq-core/src/detector.rs)가 필터를 거치기 **전** 소리로 잽니다. 그래서 APO에서도 플러그인이 맨 앞에 옵니다.
-- 화면의 실시간 표시는 `Follower`가 계산합니다. 실제 처리를 읽어 오는 것이 아닙니다.
-- 플러그인이 없으면 일반 조절점으로 바뀌어 항상 적용됩니다.
+- A negative gain only cuts what is **louder** than the threshold. A positive gain only boosts what is **quieter**.
+- The gain changes gradually over 12 dB above the threshold, or 1.25 times the gain if that is more. This keeps loud sounds from becoming quieter than quiet ones (`Band::share`).
+- [detector.rs](../../crates/eq-core/src/detector.rs) measures the level **before** the filters. That is why the plugin comes first with APO too.
+- The live display is computed by `Follower`. It isn't read from the actual processing.
+- Without the plugin, the points become normal ones that always apply.
 
-## 작은 소리 키우기
+## Boosting quiet sounds
 
-[leveler.rs](../../crates/eq-core/src/leveler.rs)가 약 -12dB보다 작은 소리를 키우고 큰 소리는 그대로 둡니다. 키우는 양은 -40dB에서 가장 크고, -60dB보다 작은 소리는 잡음으로 보아 점점 덜 키웁니다. 큰 소리가 시작될 때 게인이 내려올 시간이 필요하므로 반드시 `Limiter`가 뒤따릅니다.
+[leveler.rs](../../crates/eq-core/src/leveler.rs) boosts sounds below about -12 dB and leaves loud ones as they are. The boost is largest at -40 dB. Below -60 dB it shrinks again, because such sounds are taken for noise. The gain needs time to come down when a loud sound starts, so a `Limiter` always follows.
 
-## 프리셋
+## Presets
 
-- 기본 프리셋의 ID는 `factory.*`, 사용자 프리셋은 `user.<번호>`입니다. `factory.flat`은 '원래 소리'입니다.
-- 사용자 ID는 다시 쓰지 않습니다. 게임이나 실행 취소 기록이 삭제된 ID를 가리킬 수 있어 `PresetLibrary::reserve`로 막습니다.
-- 삭제는 실행 취소할 수 있고, 삭제해도 지금 들리는 소리는 바뀌지 않습니다.
-- 게임이 실행 중일 때 그 게임의 프리셋을 조절해 새로 저장하면 새 프리셋이 그 게임에 지정됩니다.
+- Built-in presets have ids like `factory.*`, those of the user `user.<number>`. `factory.flat` is 'Original'.
+- The ids of user presets are never used twice. Games or the undo history may refer to a deleted one, so `PresetLibrary::reserve` blocks it.
+- Deleting can be undone and doesn't change the current sound.
+- If the user adjusts the preset of a running game and saves it as a new one, the game gets the new preset.
 
-### 기본 프리셋의 출처
+### Sources of the built-in presets
 
-값을 직접 지어내지 않고 널리 쓰이는 것을 옮깁니다. 추가하거나 바꿀 때도 출처가 있는 값만 넣고, 설명 끝에 출처를 적습니다. 설명은 고른 프리셋의 이름 아래와 목록의 도움말에 보이고, 라이선스는 앱의 '오픈 소스 정보'에 있습니다.
+Never make up values. Take them from a source and name it at the end of the description. The description is shown below the name of the preset and as a tooltip in the list. The licenses are in 'Open source notices' in the app.
 
-| 출처 | 프리셋 | 옮긴 방법 |
+| Source | Presets | How they were carried over |
 | --- | --- | --- |
-| Winamp([Webamp](https://github.com/captbaritone/webamp)의 `builtin.json`, MIT) | 풀 베이스, 팝, 록, 일렉트로닉(Techno), 댄스, 클럽, 파티, 레게, 클래식, 라이브 | 원본은 필터가 아니라 ±12dB 곡선의 점 10개. 조절점 8개로 근사했고 차이는 대부분 1dB 이내, 댄스와 파티의 최고음만 약 2dB |
-| Ziyad Nazem의 Perfect EQ와 Boosted([EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets), MIT) | 퍼펙트 EQ, 베이스 부스트(Boosted) | 값 그대로 |
-| [Fone FPS](https://github.com/unkdevv/fone-fps)의 `src/apo.rs`(2026-12-31, MIT) | 발소리 강조(Footsteps), 경쟁전(Competitive), 폭발음 줄이기(Anti-explosion), 음성 채팅(Voice) | 원본은 `GraphicEQ` 곡선의 점 10개. 조절점 10개로 근사했고 차이는 0.5dB 이내 |
-| [Sound Deck](https://github.com/Pnipper/sound-deck)의 `sounddeck.py`(2026-12-31, MIT) | 배틀로얄(Battle Royale) | 필터 값 그대로 |
+| Winamp (`builtin.json` of [Webamp](https://github.com/captbaritone/webamp), MIT) | Full bass, Pop, Rock, Electronic (Techno), Dance, Club, Party, Reggae, Classical, Live | The originals are not filters but 10 points of a curve within ±12 dB. Approximated with 8 points. Most of it is within 1 dB, only the highest treble of Dance and Party is off by about 2 dB |
+| Perfect EQ and Boosted by Ziyad Nazem ([EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets), MIT) | Perfect EQ, Bass boost (Boosted) | Same values |
+| `src/apo.rs` of [Fone FPS](https://github.com/unkdevv/fone-fps) (2026-12-31, MIT) | Footsteps, Competitive, Softer explosions (Anti-explosion), Voice chat (Voice) | The originals are 10 points of a `GraphicEQ` curve. Approximated with 10 points, within 0.5 dB |
+| `sounddeck.py` of [Sound Deck](https://github.com/Pnipper/sound-deck) (2026-12-31, MIT) | Battle royale | Same filters |
 
-**공개 라이선스가 있는 값만 넣습니다.** 한때 SteelSeries Sonar의 값을 썼지만 배포를 허락하는 라이선스가 없어 뺐습니다. 커뮤니티에 공유된 값도 라이선스가 없으면 마찬가지입니다. 게임용 두 출처는 라이선스가 분명해서 골랐을 뿐, 널리 쓰인다고 확인된 것은 아닙니다. 오버워치나 배틀그라운드 전용으로 공개된 값은 찾지 못했습니다.
+**Only use values with an open license.** The app once had values from SteelSeries Sonar, which were removed because no license allows sharing them. The same goes for values shared by a community without a license. The two sources for games were chosen for their clear license; nothing shows that they are widely used. No openly licensed values made for Overwatch or PUBG were found.
 
-## 가져오기와 내보내기
+## Import and export
 
-[apo.rs](../../crates/eq-core/src/apo.rs)가 Equalizer APO와 AutoEq의 `ParametricEQ.txt` 형식을 읽고 씁니다.
+[apo.rs](../../crates/eq-core/src/apo.rs) reads and writes the format of Equalizer APO and of `ParametricEQ.txt` from AutoEq.
 
-- 표현할 수 없는 줄은 `skipped`, 범위를 넘어 잘린 값은 `limited`로 세어 사용자에게 알립니다. 조용히 버리지 않습니다.
-- 작은 소리 키우기와 동적 기준은 형식에 없으므로 `# Leveling:`, `# Threshold:` 주석으로 저장합니다.
-- `kHz`는 Equalizer APO에 없는 단위라 건너뜁니다. 쉼표가 소수점인지 천 단위 구분인지는 파일 전체를 보고 정합니다.
+- Lines that can't be expressed are counted as `skipped` and values cut to their range as `limited`, and the user is told. Nothing is dropped silently.
+- The format has no boosting of quiet sounds and no dynamic thresholds. They are stored as comments, `# Leveling:` and `# Threshold:`.
+- `kHz` isn't a unit of Equalizer APO, so such lines are skipped. Whether a comma is a decimal or a thousands separator is decided from the whole file.

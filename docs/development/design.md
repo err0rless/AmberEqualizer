@@ -1,74 +1,74 @@
-# 화면 디자인
+# Screen design
 
-아이폰의 최근 디자인(Liquid Glass)에서 원칙만 가져왔습니다. Apple의 글꼴, 아이콘, 그림은 쓰지 않습니다. 길이는 배율을 곱하기 전의 단위입니다.
+Only the principles come from the recent design of the iPhone (Liquid Glass). No fonts, icons or pictures by Apple are used. Lengths are in units before scaling.
 
-## 원칙
+## Principles
 
-- **소리가 내용입니다.** 소리 페이지에서는 스펙트럼과 곡선이 창을 채우고, 조작하는 것은 그 위에 떠 있습니다.
-- **유리는 떠 있는 것에만 씁니다.** 아래 막대, 소리 페이지의 패널과 버튼, 메뉴, 대화상자, 알림, 누르고 있는 손잡이입니다. 페이지 안의 묶음은 불투명한 회색입니다.
-- **주황은 켜진 것과 그 자리의 주된 버튼 하나에만 씁니다.** 나머지는 회색의 밝기로 구분합니다.
-- **자주 쓰는 것은 어느 페이지에서나 한 번에 누릅니다.** 이퀄라이저와 마이크 소음 제거의 스위치, 출력과 마이크 장치가 아래 막대에 있습니다.
-- **움직임은 무엇이 어디서 왔는지 알려 줄 때만 씁니다.** 입력을 기다리게 하지 않습니다.
+- **The sound is the content.** On the Sound page, the spectrum and the curve fill the window, and the controls float on top.
+- **Glass is only for what floats:** the bottom bar, the panels and buttons of the Sound page, menus, dialogs, toasts and a handle that is being held. Groups inside pages are opaque gray.
+- **Orange is only for what is on, and for the one main button of a place.** Everything else differs by the brightness of gray.
+- **What is used often takes one click from any page.** The switches of the equalizer and the noise removal, the output and the microphone are in the bottom bar.
+- **Motion only shows what came from where.** It never makes the user wait.
 
-## 배치
+## Layout
 
-| 자리 | 내용 |
+| Place | Contents |
 | --- | --- |
-| 아래 막대 | 왼쪽 마이크, 가운데 탭, 오른쪽 출력. 모든 페이지에서 같은 자리 |
-| 소리 | 왼쪽 프리셋 목록, 위에 이름과 실행 취소, 아래에 고른 조절점과 음량. 그래프는 패널 뒤까지 이어짐 |
-| 나머지 페이지 | 가운데 한 단, 최대 너비 720. 큰 제목 아래에 묶음 이름(`caption`), 묶음(`group`), 묶음 설명(`footnote`) |
+| Bottom bar | Microphone on the left, tabs in the middle, output on the right. The same on every page |
+| Sound | Presets on the left, name and undo at the top, the selected point and the loudness at the bottom. The graph continues behind the panels |
+| Other pages | One centered column, at most 720 wide. Below a large title come the name of a group (`caption`), the group (`group`) and its explanation (`footnote`) |
 
-기본 창은 1180×780, 최소는 980×640입니다. 막대가 페이지의 아래 80(`chrome::COVERED`)을 가리므로 페이지는 그만큼 더 스크롤됩니다.
+The default window is 1180×780, the smallest 980×640. The bar covers the lowest 80 (`chrome::COVERED`) of a page, so pages scroll further by as much.
 
-| 파일 | 내용 |
+| File | Contents |
 | --- | --- |
-| [theme.rs](../../crates/eq-gui/src/theme.rs) | 색, 글꼴, 모서리 반지름 |
-| [widgets.rs](../../crates/eq-gui/src/ui/widgets.rs) | 버튼, 스위치, 슬라이더, 목록 |
-| [page.rs](../../crates/eq-gui/src/ui/page.rs) | 페이지의 단, 묶음, 행, 안내 |
-| [chrome.rs](../../crates/eq-gui/src/ui/chrome.rs) | 아래 막대 |
-| [menus.rs](../../crates/eq-gui/src/ui/menus.rs) | 메뉴, 여러 개 중에 고르는 버튼 |
-| [logo.rs](../../crates/eq-gui/src/logo.rs) | 앱 이름과 로고 네 개. `assets/logo`의 SVG를 [render-logos.sh](../../scripts/render-logos.sh)가 아이콘 크기마다 그려 둔 PNG를 씀. 64px까지는 단순한 그림(`-small`), 그 위는 유리 그림(`-large`) |
-| [icons.rs](../../crates/eq-gui/src/ui/icons.rs) | 아이콘. 16칸 격자에 직접 그림 |
-| [glass.rs](../../crates/eq-gui/src/ui/glass.rs) | 유리 |
-| [motion.rs](../../crates/eq-gui/src/ui/motion.rs) | 움직임 |
-| [clicks.rs](../../crates/eq-gui/src/ui/clicks.rs) | 더블클릭 |
+| [theme.rs](../../crates/eq-gui/src/theme.rs) | Colors, fonts, corner radii |
+| [widgets.rs](../../crates/eq-gui/src/ui/widgets.rs) | Buttons, switches, sliders, lists |
+| [page.rs](../../crates/eq-gui/src/ui/page.rs) | The column of a page, groups, rows, notices |
+| [chrome.rs](../../crates/eq-gui/src/ui/chrome.rs) | The bottom bar |
+| [menus.rs](../../crates/eq-gui/src/ui/menus.rs) | Menus, and buttons that choose one of several |
+| [logo.rs](../../crates/eq-gui/src/logo.rs) | The name of the app and the four logos. Uses PNG files that [render-logos.sh](../../scripts/render-logos.sh) drew from the SVG files in `assets/logo` for each icon size. Up to 64 px it is the simple picture (`-small`), above that the glass one (`-large`) |
+| [icons.rs](../../crates/eq-gui/src/ui/icons.rs) | Icons, drawn by hand on a grid of 16 |
+| [glass.rs](../../crates/eq-gui/src/ui/glass.rs) | Glass |
+| [motion.rs](../../crates/eq-gui/src/ui/motion.rs) | Motion |
+| [clicks.rs](../../crates/eq-gui/src/ui/clicks.rs) | Double clicks |
 
-## 유리
+## Glass
 
-- `glass::capture`가 그때까지 그린 창을 흐리게 만들어 두면, 뒤따르는 `glass::panel`이 자기 자리의 것을 비춥니다. 메뉴, 대화상자, 알림은 `motion::emerge`가 한 번 더 찍으므로 따로 부르지 않습니다.
-- **글자가 읽혀야 합니다.** 비치는 밝기에 상한(`Look::limit`)이 있습니다. 시험 `text_stays_readable_on_glass`가 실제 셰이더로 흰색과 주황색 위에서 `MUTED` 4.5:1, `TEXT` 7:1을 확인합니다. `Look`이나 회색을 바꾸면 이 시험으로 확인합니다.
-- 누르고 있는 손잡이와 옮겨 가는 탭은 `glass::lens`입니다. 나타나고 사라질 때 투명도가 아니라 세기를 바꿉니다. 투명도로 섞으면 밑에 있는 글자와 선이 두 번 보입니다.
-- 유리는 한 번 찍을 때마다 창 전체를 복사합니다. 한 화면에서 여러 번 찍지 않습니다. 창을 다시 그리지 않으면 비용이 없습니다.
-- 셰이더를 쓸 수 없으면 같은 모양의 불투명한 면이 됩니다.
+- `glass::capture` blurs what has been drawn of the window so far, and every `glass::panel` after it shows its part. For menus, dialogs and toasts, `motion::emerge` captures once more, so don't call it yourself.
+- **Text must stay readable.** What shines through has a maximum brightness (`Look::limit`). The test `text_stays_readable_on_glass` checks with the real shader that `MUTED` has 4.5:1 and `TEXT` 7:1 on white and on orange. Run it after changing a `Look` or a gray.
+- A handle that is being held and a moving tab are a `glass::lens`. They appear and vanish by strength, not by opacity. Blending by opacity would show the texts and lines below twice.
+- Every capture copies the whole window. Don't capture often within one screen. It costs nothing while the window isn't redrawn.
+- Without shaders, glass becomes an opaque surface of the same shape.
 
-## 움직임
+## Motion
 
-모두 용수철입니다. 도중에 목표가 바뀌면 그때의 속도를 이어받으므로 끝나기를 기다릴 필요가 없습니다.
+Everything is a spring. If the target changes on the way, it keeps its speed, so nothing has to wait for an end.
 
-| 용수철 | 쓰는 곳 |
+| Spring | Used for |
 | --- | --- |
-| `SMOOTH` | 페이지, 곡선, 묶음의 높이 |
-| `SNAPPY` | 고른 것의 표시, 슬라이더, 조절점 |
-| `LIVELY` | 대화상자, 메뉴, 알림 |
-| `QUICK` | 포인터에 대한 반응, 사라지는 것 |
+| `SMOOTH` | Pages, curves, the height of groups |
+| `SNAPPY` | The mark of a selection, sliders, points |
+| `LIVELY` | Dialogs, menus, toasts |
+| `QUICK` | Reactions to the pointer, things that vanish |
 
-- **그림만 움직입니다**(`motion::moved`). 누르는 자리는 첫 프레임부터 마지막 위치에 있습니다.
-- 잡고 있는 것은 손을 그대로 따릅니다(`motion::glide`).
-- 대화상자, 메뉴, 알림은 `motion::emerge`로 띄웁니다. 더 그리지 않으면 어떻게 닫혔든 있던 자리에서 되돌아갑니다. 페이지처럼 다른 것은 `motion::leave`로 마지막 그림을 남깁니다. 사라지는 것은 클릭을 받지 않습니다.
-- 대화상자는 높이가 바뀌어도 위쪽이 제자리에 있고 아래로 늘어납니다. 가운데를 맞추면 포인터 밑에 있던 것이 옮겨 갑니다.
-- 눈에 보이지 않을 만큼 가까워지면 목표에 놓고 다시 그리기를 멈춥니다. 움직임을 추가하면 시험 `everything_comes_to_rest`에도 넣습니다.
-- Windows에서 애니메이션 효과를 끄면 모두 바로 바뀝니다. `motion`의 함수만 쓰면 저절로 지켜집니다.
+- **Only the picture moves** (`motion::moved`). The place to click is at its final position from the first frame.
+- What is being held follows the hand exactly (`motion::glide`).
+- Show dialogs, menus and toasts with `motion::emerge`. Once they are no longer drawn, they return to where they came from, however they were closed. For things like pages, `motion::leave` keeps the last picture. What is vanishing takes no clicks.
+- When the height of a dialog changes, its top stays in place and it grows downwards. If it stayed centered, what is under the pointer would move away.
+- Once the distance is too small to see, it jumps to the target and stops redrawing. If you add motion, add it to the test `everything_comes_to_rest`.
+- If animations are turned off in Windows, everything changes at once. This works by itself as long as you only use the functions of `motion`.
 
-## 조작
+## Controls
 
-- 컨트롤에는 화면 낭독기가 읽을 이름을 붙입니다. 시험도 이 이름으로 찾습니다. 행에 있는 스위치의 이름은 '<제목> 사용'입니다.
-- 새 컨트롤은 `focus_ring`을 부릅니다. 키보드 포커스를 표시하고, 아래 막대에 가린 것은 스크롤해서 보여 줍니다. egui의 입력 칸도 스스로 표시하지 않으므로 같이 부릅니다.
-- 그래프의 숫자는 곡선과 겹치지 않습니다. 눈금은 비켜서고(`aside`), 겹치는 주파수는 빠집니다. 곡선의 색 위에서는 조금 밝아집니다(`shade`).
-- 떠 있는 것은 자기 영역을 먼저 `Sense::click_and_drag`로 차지합니다. 그러지 않으면 클릭이 뒤로 지나갑니다.
-- 스크롤되는 목록은 `endless`로 그립니다. 더 있는 쪽의 행이 흐려집니다. 포인터가 들어오면 스크롤 막대가 대신 알려 주므로 잘리지 않은 행은 모두 또렷해집니다.
-- 프리셋을 누른 다음에는 포인터가 목록을 벗어날 때까지 스크롤하지 않습니다. 같은 자리의 다음 클릭이 다른 프리셋을 고르기 때문입니다.
-- 더블클릭은 `double_clicked`로 확인합니다. egui는 서로 다른 곳을 빠르게 누른 것도 더블클릭으로 셉니다.
-- 무엇이든 더블클릭하는 사용자가 있습니다. 첫 클릭으로 무언가 생기거나 사라지거나 옮겨 가면 같은 자리의 두 번째 클릭은 무시합니다(`clicks::ignore_late`). 페이지와 대화상자의 높이, 메뉴에서 고른 것은 저절로 살핍니다. 높이는 그대로인데 그 자리의 버튼이 바뀌면 `clicks::note_change`를 부릅니다.
-- 장치나 프로그램의 이름은 얼마든지 길 수 있습니다. 잘릴 수 있는 이름에는 `whole_on_hover`를, 이름 때문에 가려지면 안 되는 말에는 `noted_choice`를 씁니다.
+- Give every control a name for screen readers. Tests find it by this name too. The switch of a row is named 'Use: <title>', in Korean '<title> 사용'.
+- New controls call `focus_ring`. It shows the keyboard focus and scrolls to what the bottom bar covers. The text fields of egui don't show it themselves, so call it for them too.
+- The numbers in the graph don't overlap the curve. The scale steps aside (`aside`), and frequencies that would overlap are left out. On the color of the curve they get a little brighter (`shade`).
+- What floats first claims its area with `Sense::click_and_drag`. Otherwise clicks pass through to what is behind.
+- Draw scrolling lists with `endless`. The rows on the side where there is more fade out. When the pointer enters, the scroll bar shows this instead, so all rows that aren't cut off become clear.
+- After a click on a preset, the list doesn't scroll until the pointer leaves it. Otherwise the next click at the same place would choose another preset.
+- Check for a double click with `double_clicked`. egui also counts two quick clicks at different places.
+- Some users double-click everything. If the first click makes something appear, vanish or move, the second click at the same place is ignored (`clicks::ignore_late`). The height of pages and dialogs and choices in menus are covered automatically. If a button changes while the height stays the same, call `clicks::note_change`.
+- Names of devices and programs can be of any length. Use `whole_on_hover` for a name that can be cut off, and `noted_choice` for words that a name must not push out.
 
-바꾼 화면은 [창 없이 그려](build-and-test.md#창-없이-그리기) 바로 볼 수 있습니다.
+You can look at a change right away by [drawing without a window](build-and-test.md#drawing-without-a-window).
