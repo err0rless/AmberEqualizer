@@ -8,15 +8,17 @@ use eq_audio::{Device, State, Status};
 use eq_core::Profile;
 use eq_voice::Enroller;
 
-use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress};
+use super::page;
+use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress, switch};
 use crate::model::{OutputMethod, Session};
 use crate::theme;
 use crate::voice::Enrollment;
 
 pub enum Dialog {
     Output,
-    /// Name for a new preset. A game or the tray can change the sound meanwhile.
-    SaveAs(String, Profile),
+    /// Name for a new preset. A game or the tray can change the sound meanwhile, and
+    /// the user the output, so it has the [`Outputs::owner`](crate::outputs::Outputs).
+    SaveAs(String, Profile, Option<String>),
     Rename {
         id: String,
         name: String,
@@ -36,7 +38,7 @@ pub enum Dialog {
 pub enum Outcome {
     Open,
     Close,
-    SaveAs(String, Profile),
+    SaveAs(String, Profile, Option<String>),
     Rename {
         id: String,
         name: String,
@@ -46,6 +48,8 @@ pub enum Outcome {
     OpenApoWebsite,
     OpenSoundSettings,
     StartEnrollment,
+    /// Whether the output in use has a sound of its own.
+    SetOwnSound(bool),
     /// Leave only the icon in the notification area.
     Hide,
 }
@@ -58,7 +62,8 @@ impl Outcome {
             | Self::OpenDeviceSelector
             | Self::OpenApoWebsite
             | Self::OpenSoundSettings
-            | Self::StartEnrollment => true,
+            | Self::StartEnrollment
+            | Self::SetOwnSound(_) => true,
             Self::Close | Self::SaveAs(..) | Self::Rename { .. } | Self::Quit | Self::Hide => false,
         }
     }
@@ -67,6 +72,8 @@ impl Outcome {
 /// What the dialogs need to know about the system.
 pub struct System<'a> {
     pub devices: &'a [Device],
+    /// The one that the user listens to.
+    pub output: Option<&'a Device>,
     pub status: &'a Status,
     pub apo_installed: bool,
     pub microphone: Option<&'a Device>,
@@ -103,9 +110,11 @@ pub fn show(
             ui.set_width(width);
             match dialog {
                 Dialog::Output => output(ui, session, system),
-                Dialog::SaveAs(name, profile) => {
+                Dialog::SaveAs(name, profile, owner) => {
                     match name_form(ui, "새 프리셋 저장", name, just_opened) {
-                        Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone()),
+                        Form::Submit => {
+                            Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone())
+                        }
                         Form::Cancel => Outcome::Close,
                         Form::Editing => Outcome::Open,
                     }
@@ -425,7 +434,13 @@ fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
     } else {
         apo_details(ui, system)
     };
-    let outcome = details.unwrap_or(Outcome::Open);
+    let mut outcome = details.unwrap_or(Outcome::Open);
+    // Without the setup there is no sound to talk about.
+    if let Some(device) = system.output.filter(|d| relay || d.has_apo)
+        && let Some(on) = own_sound(ui, session, device)
+    {
+        outcome = Outcome::SetOwnSound(on);
+    }
 
     let default = system.devices.iter().find(|d| d.is_default);
     let works = system.apo_installed && default.is_some_and(|d| d.has_apo);
@@ -445,6 +460,29 @@ fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
         session.method = other;
     }
     outcome
+}
+
+/// The switch for a sound that only this output has. Returns its new position.
+fn own_sound(ui: &mut Ui, session: &Session, device: &Device) -> Option<bool> {
+    let outputs = &session.outputs;
+    let before = outputs.is_own(device);
+    let mut on = before;
+    let others: Vec<&str> = outputs.others(device).collect();
+    let mut text = if on {
+        "이 장치로 들을 때 바꾼 소리는 이 장치에만 적용됩니다.".to_string()
+    } else {
+        "켜면 이 장치만의 소리를 정할 수 있습니다. 장치를 바꾸면 소리도 함께 바뀝니다.".to_string()
+    };
+    if !others.is_empty() {
+        text += &format!("\n따로 설정한 다른 장치: {}", others.join(", "));
+    }
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(8.0);
+    page::heading(ui, "이 장치만 따로 설정", &text, |ui| {
+        switch(ui, &mut on, "이 장치만 따로 설정 사용");
+    });
+    (on != before).then_some(on)
 }
 
 fn steps(ui: &mut Ui, steps: &[&str]) {

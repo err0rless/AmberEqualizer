@@ -941,8 +941,14 @@ fn a_game_can_be_measured() {
 
 #[test]
 fn quitting_while_measuring_restores_the_profile() {
-    let mut ui = Ui::new("measure-quit");
+    let with_apo = |b: &mut DemoBackend| b.devices.iter_mut().for_each(|d| d.has_apo = true);
+    let mut ui = Ui::with("measure-quit", with_apo);
+    ui.click("헤드폰(FiiO K11)");
+    ui.click("이 장치만 따로 설정 사용");
+    ui.click("닫기");
     ui.click("베이스 부스트");
+    let own = ui.log.borrow().own.clone();
+    assert_eq!(own.len(), 1);
     let normal = ui.log.borrow().apo.clone();
     ui.app().model.session.games.enabled = false;
     ui.log.borrow_mut().running = vec!["Overwatch.exe".into()];
@@ -957,8 +963,11 @@ fn quitting_while_measuring_restores_the_profile() {
     assert!(wanted.profile.bands.is_empty());
     app.apply(wanted).unwrap();
     assert_ne!(ui.log.borrow().apo, normal);
+    // The game may play on any output.
+    assert!(ui.log.borrow().own.is_empty());
     eframe::App::on_exit(ui.app(), None);
     assert_eq!(ui.log.borrow().apo, normal);
+    assert_eq!(ui.log.borrow().own, own);
 }
 
 #[test]
@@ -1282,4 +1291,78 @@ fn a_restart_is_only_asked_for_the_tested_microphone() {
     let other = app.mic.devices.iter().find(|d| !d.is_default).unwrap();
     app.model.session.microphone.device = Some(other.id.clone());
     assert!(!app.needs_reboot());
+}
+
+/// Makes another device the default one in Windows.
+fn listen_to(ui: &mut Ui, id: &str) {
+    ui.log.borrow_mut().default_output = Some(id.into());
+    ui.run();
+}
+
+#[test]
+fn an_output_can_have_its_own_sound() {
+    let with_apo = |b: &mut DemoBackend| b.devices.iter_mut().for_each(|d| d.has_apo = true);
+    let mut ui = Ui::with("outputs", with_apo);
+    ui.click("록");
+    listen_to(&mut ui, "b");
+    assert_eq!(ui.app().model.preset().unwrap().name, "록");
+    ui.click("스피커(Realtek(R) Audio)");
+    ui.click("이 장치만 따로 설정 사용");
+    ui.click("닫기");
+    ui.click("발소리 강조");
+    let library = ui.app().model.library();
+    let profile = |id: &str| library.get(id).unwrap().profile.clone();
+    let (rock, steps) = (profile("factory.rock"), profile("factory.fps"));
+    assert_eq!(ui.log.borrow().apo, Some(Some(rock.clone())));
+    assert_eq!(ui.log.borrow().own, [("b".into(), steps.clone())]);
+
+    // Both keep their sound, whichever is in use.
+    listen_to(&mut ui, "a");
+    assert_eq!(ui.app().model.session.profile, rock);
+    assert_eq!(ui.log.borrow().apo, Some(Some(rock.clone())));
+    assert_eq!(ui.log.borrow().own, [("b".into(), steps.clone())]);
+    listen_to(&mut ui, "b");
+    assert_eq!(ui.app().model.session.profile, steps);
+
+    ui.click("스피커(Realtek(R) Audio)  ·  따로 설정");
+    ui.click("이 장치만 따로 설정 사용");
+    assert_eq!(ui.app().model.session.profile, rock);
+    assert!(ui.log.borrow().own.is_empty());
+}
+
+#[test]
+fn a_preset_is_saved_without_touching_another_output() {
+    let with_apo = |b: &mut DemoBackend| b.devices.iter_mut().for_each(|d| d.has_apo = true);
+    let mut ui = Ui::with("outputs-save", with_apo);
+    ui.click("록");
+    listen_to(&mut ui, "b");
+    ui.click("스피커(Realtek(R) Audio)");
+    ui.click("이 장치만 따로 설정 사용");
+    ui.click("닫기");
+    ui.app().model.session.profile.bands[0].gain_db = 7.0;
+    ui.run();
+    ui.click("새 프리셋으로 저장");
+    listen_to(&mut ui, "a");
+    ui.click("저장");
+    let model = &ui.app().model;
+    assert_eq!(model.preset().unwrap().name, "록");
+    assert!(!model.is_modified());
+    let saved = model.library().get("user.1").unwrap();
+    assert_eq!(saved.profile.bands[0].gain_db, 7.0);
+}
+
+#[test]
+fn the_relay_uses_the_sound_of_its_own_output() {
+    let with_apo = |b: &mut DemoBackend| b.devices.iter_mut().for_each(|d| d.has_apo = true);
+    let mut ui = Ui::with("outputs-relay", with_apo);
+    ui.click("헤드폰(FiiO K11)");
+    ui.click("이 장치만 따로 설정 사용");
+    ui.click("닫기");
+    assert_eq!(ui.log.borrow().own.len(), 1);
+    ui.app().model.session.method = OutputMethod::Relay;
+    ui.app().model.session.relay_output = Some("b".into());
+    ui.run();
+    // The relay has a single sound, that of the speakers.
+    assert_eq!(ui.log.borrow().apo, Some(None));
+    assert!(ui.app().model.session.outputs.owner().is_none());
 }

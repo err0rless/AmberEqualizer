@@ -28,7 +28,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 2. 전체 음량과 일반 필터 (Equalizer APO)
 3. 작은 소리 키우기와 리미터 (플러그인, 켰을 때만)
 
-**출력, 중계 방식(Relay).** `Engine`이 기본 출력을 캡처해 `eq_core::Processor`로 처리한 뒤 다른 장치로 재생합니다. 드라이버는 필요 없지만 지연이 생깁니다.
+**출력, 중계 방식(Relay).** `Engine`이 기본 출력을 캡처해 `eq_core::Processor`로 처리한 뒤 다른 장치로 재생합니다. Equalizer APO는 필요 없지만 지연이 생깁니다.
 
 **마이크.** `audiodg.exe` 안의 플러그인이 샘플을 공유 메모리로 넘기고, 앱의 `MicEngine`이 `VoiceFilter`로 처리해 돌려줍니다. 앱이 없으면 원래 소리가 그대로 통과합니다.
 
@@ -47,7 +47,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 
 ## 화면 프로그램
 
-- [model.rs](../crates/eq-gui/src/model.rs): UI 없는 상태와 규칙. `Session`이 저장되는 모든 설정이고, 실행 취소는 `Snapshot`(프로필과 프리셋)에만 적용됩니다.
+- [model.rs](../crates/eq-gui/src/model.rs): UI 없는 상태와 규칙. `Session`이 저장되는 모든 설정이고, 실행 취소는 `Snapshot`(프로필과 프리셋)에만 적용됩니다. 장치별 소리는 [outputs.rs](../crates/eq-gui/src/outputs.rs)가 나눠 보관합니다.
 - [backend.rs](../crates/eq-gui/src/backend.rs): UI와 시스템 사이의 `Backend` 트레이트. 실제 구현은 `backend/system.rs`, 시험과 Linux용은 `backend/demo.rs`입니다.
 - [app.rs](../crates/eq-gui/src/app.rs)와 `app/`: 둘을 잇는 `App`. 주제별 파일이 `impl App`을 나눠 갖습니다.
 - `ui/`: 그리기만 합니다. 상태를 `View`로 받아 `Action`을 돌려주고, 실행은 `app/`이 합니다.
@@ -55,7 +55,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 `App::show`의 한 프레임 순서입니다.
 
 1. 트레이 명령, 장치와 상태, 창 닫기 처리
-2. 게임 감지, 프로그램별 음량, 녹음·점검·측정 갱신
+2. 듣는 장치에 맞는 소리, 게임 감지, 프로그램별 음량, 녹음·점검·측정 갱신
 3. 창이 보이면 `draw`
 4. `leave_page`, `settle`(실행 취소 단계 확정과 저장), 확인음
 5. `sync_audio`: 세션이 요구하는 상태 `wanted()`를 마지막으로 적용한 `Applied`와 비교해, 다를 때만 적용

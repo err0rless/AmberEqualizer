@@ -54,6 +54,10 @@ struct Active {
     /// It was a preset without changes, which may have been saved anew since.
     #[serde(default)]
     was_preset: bool,
+    /// The user had chosen something else when the output changed. The sound of the
+    /// new one is not from the game, even if it has the same preset.
+    #[serde(default)]
+    is_over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +116,29 @@ impl Games {
         }
     }
 
+    /// What the sound returns to after the game and whether it was a preset without
+    /// changes. Nothing if the user has chosen something else since.
+    pub fn before(&self, current: Option<&String>) -> Option<(&Snapshot, bool)> {
+        let active = self.active.as_ref();
+        let active = active.filter(|a| !a.is_over && current == Some(&a.preset));
+        active.map(|a| (&a.before, a.was_preset))
+    }
+
+    /// Replaces that, because the user listens to another output now.
+    pub fn set_before(&mut self, before: &Snapshot, was_preset: bool) {
+        if let Some(active) = &mut self.active {
+            active.before.clone_from(before);
+            active.was_preset = was_preset;
+        }
+    }
+
+    /// The sound is not that of the game any more.
+    pub fn leave_sound(&mut self) {
+        if let Some(active) = &mut self.active {
+            active.is_over = true;
+        }
+    }
+
     pub fn find(&self, program: &str) -> Option<&Game> {
         self.list.iter().find(|g| g.is(program))
     }
@@ -138,6 +165,10 @@ impl Games {
             if let Some(game) = game {
                 if game.preset != active.preset && exists(&game.preset) {
                     active.preset.clone_from(&game.preset);
+                    if std::mem::take(&mut active.is_over) {
+                        active.before.clone_from(current);
+                        active.was_preset = !is_modified;
+                    }
                     *seen = now;
                     return Some(Switch::Preset(game.preset.clone()));
                 }
@@ -150,6 +181,7 @@ impl Games {
             }
             let ended = self.active.take()?;
             let is_kept = current.preset_id.as_ref() == Some(&ended.preset);
+            let is_kept = is_kept && !ended.is_over;
             return is_kept.then_some(Switch::Back {
                 to: ended.before,
                 was_preset: ended.was_preset,
@@ -168,6 +200,7 @@ impl Games {
             preset: game.preset.clone(),
             before: current.clone(),
             was_preset: !is_modified,
+            is_over: false,
         });
         // The volumes of a game count even if its preset was deleted.
         exists(&game.preset).then(|| Switch::Preset(game.preset.clone()))

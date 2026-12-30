@@ -17,6 +17,39 @@ impl App {
         })
     }
 
+    /// Brings back the sound of the output that the user listens to now.
+    pub(super) fn follow_output(&mut self, ctx: &Context) {
+        let Some(device) = self.output().cloned() else {
+            return;
+        };
+        let has_changed = self.model.follow_output(&device, &self.devices);
+        // Otherwise there is nothing to hear.
+        let uses_apo = self.model.session.method == OutputMethod::Apo;
+        let is_heard = self.model.session.enabled && (device.has_apo || !uses_apo);
+        if has_changed && is_heard {
+            let text = if self.model.session.outputs.is_own(&device) {
+                format!("{}에 따로 정한 소리로 바꿨습니다", device.name)
+            } else {
+                format!("{}에 맞춰 공통 소리로 바꿨습니다", device.name)
+            };
+            self.notify(ctx, text, None);
+        }
+    }
+
+    /// Decides whether the output in use has a sound of its own.
+    pub(super) fn set_own_sound(&mut self, ctx: &Context, on: bool) {
+        let Some(device) = self.output().cloned() else {
+            return;
+        };
+        self.model.set_own_sound(&device, &self.devices, on);
+        let text = if on {
+            format!("이제 바꾸는 소리는 {}에만 적용됩니다", device.name)
+        } else {
+            format!("{}도 다른 장치와 같은 소리를 씁니다", device.name)
+        };
+        self.notify(ctx, text, None);
+    }
+
     /// Brings the audio path in line with the session.
     pub(super) fn sync_audio(&mut self, ctx: &Context) {
         // Before the first scan the microphone would seem to be missing.
@@ -68,22 +101,32 @@ impl App {
     pub(super) fn wanted(&self) -> Applied {
         let session = &self.model.session;
         let microphone = self.microphone().filter(|_| session.microphone.enabled);
+        // Dynamic bands judge the sound before everything else, so a recording must
+        // not get anything of the equalizer.
+        let profile = if self.is_measuring() {
+            Profile {
+                bands: Vec::new(),
+                ..Profile::flat()
+            }
+        } else if self.comparing {
+            without_bands(&session.profile)
+        } else {
+            session.profile.clone()
+        };
         Applied {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
-            // Dynamic bands judge the sound before everything else, so a recording
-            // must not get anything of the equalizer.
-            profile: if self.is_measuring() {
-                Profile {
-                    bands: Vec::new(),
-                    ..Profile::flat()
+            sounds: if self.is_measuring() {
+                // The game may play on any of them.
+                Sounds {
+                    shared: profile.clone(),
+                    own: Vec::new(),
                 }
-            } else if self.comparing {
-                without_bands(&session.profile)
             } else {
-                session.profile.clone()
+                session.outputs.sounds(&profile)
             },
+            profile,
             microphone: microphone.map(|d| d.guid().to_owned()),
             check: match &self.check {
                 Check::Running(Some(probe), _) => Some(probe.output.clone()),
@@ -106,7 +149,8 @@ impl App {
         if self.backend.apo_installed() {
             let in_apo = wanted.enabled && wanted.method == OutputMethod::Apo;
             result = self.backend.apply_apo(Setup {
-                profile: in_apo.then_some(&wanted.profile),
+                profile: in_apo.then_some(&wanted.sounds.shared),
+                own: &wanted.sounds.own,
                 microphone: wanted.microphone.as_deref(),
                 check: wanted.check.as_deref(),
                 plugin: None,

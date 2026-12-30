@@ -64,7 +64,7 @@ impl App {
 
     /// Shows where the sound goes and opens the output dialog.
     pub(super) fn output_button(&mut self, ui: &mut Ui) {
-        let text = match (self.model.session.method, self.output()) {
+        let mut text = match (self.model.session.method, self.output()) {
             (_, None) => "장치 없음".into(),
             (OutputMethod::Apo, Some(d)) => d.name.clone(),
             (OutputMethod::Relay, Some(d)) if self.status.state == State::Relaying => {
@@ -72,6 +72,10 @@ impl App {
             }
             (OutputMethod::Relay, Some(d)) => format!("{}  ·  중계", d.name),
         };
+        let is_own = |d| self.model.session.outputs.is_own(d);
+        if self.output().is_some_and(is_own) {
+            text += "  ·  따로 설정";
+        }
         let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
         if device_button(ui, &text, Icon::Output, color, "출력 설정 열기").clicked() {

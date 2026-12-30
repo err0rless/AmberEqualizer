@@ -14,7 +14,7 @@ Windows용 게임·음악 이퀄라이저입니다. Rust와 egui로 만들고, W
 | [docs/development/recipes.md](docs/development/recipes.md) | 설정, 페이지, 프리셋, 필터 매개변수, 플러그인 규약을 추가하거나 바꿀 때 |
 | **기능** | |
 | [docs/features/equalizer.md](docs/features/equalizer.md) | 필터, 동적 조절점, 작은 소리 키우기, 프리셋, 가져오기 |
-| [docs/features/output.md](docs/features/output.md) | Equalizer APO 연결, 중계 방식, 플러그인 DLL, 점검 |
+| [docs/features/output.md](docs/features/output.md) | Equalizer APO 연결, 중계 방식, 장치별 소리, 플러그인 DLL, 점검 |
 | [docs/features/games.md](docs/features/games.md) | 게임별 자동 전환, 게임 소리 측정 |
 | [docs/features/volume.md](docs/features/volume.md) | 프로그램별 음량, 통화할 때 줄이기 |
 | [docs/features/microphone.md](docs/features/microphone.md) | 소음 제거, 내 목소리만, 음색과 음량, 신경망 추론 |

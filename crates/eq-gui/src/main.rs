@@ -9,6 +9,7 @@ mod games;
 mod measuring;
 mod mixer;
 mod model;
+mod outputs;
 #[cfg(windows)]
 mod platform;
 mod theme;

@@ -26,6 +26,7 @@ use crate::backend::{Backend, Job, OpenProgram};
 use crate::finding::Remedy;
 use crate::measuring::Measuring;
 use crate::model::{Model, OutputMethod};
+use crate::outputs::Sounds;
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
 use crate::ui::dialogs::{self, Dialog, Outcome, System};
@@ -53,7 +54,10 @@ struct Applied {
     method: OutputMethod,
     output: Option<String>,
     enabled: bool,
+    /// Of the output in use.
     profile: Profile,
+    /// For Equalizer APO, which works on all outputs.
+    sounds: Sounds,
     /// Guid of the microphone to filter, if any.
     microphone: Option<String>,
     /// Guid of an output that should prove that it is processed.
@@ -270,7 +274,8 @@ impl App {
 
     fn ask_for_name(&mut self) {
         let profile = self.model.session.profile.clone();
-        self.open(Dialog::SaveAs(self.model.suggested_name(), profile));
+        let owner = self.model.session.outputs.owner().map(Into::into);
+        self.open(Dialog::SaveAs(self.model.suggested_name(), profile, owner));
     }
 
     fn preset_action(&mut self, ctx: &Context, action: Action) {
@@ -436,6 +441,7 @@ impl App {
         let is_new = std::mem::take(&mut self.dialog_is_new);
         let system = System {
             devices: &self.devices,
+            output: self.output(),
             status: &self.status,
             apo_installed: self.backend.apo_installed(),
             microphone: self.microphone(),
@@ -467,11 +473,21 @@ impl App {
                     Err(e) => self.mic.enroll_error = Some(e),
                 }
             }
+            Outcome::SetOwnSound(on) => self.set_own_sound(ctx, on),
             Outcome::Hide => self.hide(),
-            Outcome::SaveAs(name, profile) => {
+            Outcome::SaveAs(name, profile, owner)
+                if self.model.session.outputs.owner() != owner.as_deref() =>
+            {
+                // The output in use has nothing to do with it.
+                let (_, result) = self.model.store_preset(&name, profile);
+                if self.report(ctx, "저장하지 못했습니다", result) {
+                    self.notify(ctx, "새 프리셋을 저장했습니다", None);
+                }
+            }
+            Outcome::SaveAs(name, profile, _) => {
                 let session = &self.model.session;
-                let game = session.games.active();
-                let game = game.filter(|g| session.preset_id.as_ref() == Some(&g.preset));
+                let is_game = session.games.before(session.preset_id.as_ref()).is_some();
+                let game = session.games.active().filter(|_| is_game);
                 let game = game.map(|g| g.name.clone());
                 let result = self.step(|m| m.add_preset(&name, profile));
                 // Who tunes the sound of a game wants to have it the next time.
@@ -523,6 +539,7 @@ impl App {
         self.poll_tray(ctx);
         self.poll_audio(ctx, hidden);
         self.handle_close(ctx);
+        self.follow_output(ctx);
         self.follow_games(ctx);
         self.update_mixer(ctx);
         self.update_recordings(ctx);

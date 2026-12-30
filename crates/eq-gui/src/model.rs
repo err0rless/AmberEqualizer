@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use eq_audio::Device;
 use eq_core::storage::{LoadError, read_json, set_aside, write_json};
 use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::cue::CueMode;
 use crate::games::{Games, Switch};
 use crate::mixer::Mixer;
+use crate::outputs::Outputs;
 use crate::voice::Microphone;
 
 const PRESETS: &str = "presets.json";
@@ -49,6 +51,7 @@ pub struct Session {
     pub microphone: Microphone,
     pub games: Games,
     pub mixer: Mixer,
+    pub outputs: Outputs,
     /// Closing the window leaves the app running.
     pub close_to_tray: bool,
     /// The user has been told where the app is then.
@@ -67,6 +70,7 @@ impl Default for Session {
             microphone: Microphone::default(),
             games: Games::default(),
             mixer: Mixer::default(),
+            outputs: Outputs::default(),
             close_to_tray: true,
             tray_explained: false,
             cue: CueMode::default(),
@@ -129,9 +133,11 @@ impl Model {
                 Session::default()
             }
         };
-        for id in session.games.presets().chain(session.preset_id.as_deref()) {
+        let elsewhere = session.games.presets().chain(session.outputs.presets());
+        for id in elsewhere.chain(session.preset_id.as_deref()) {
             library.reserve(id);
         }
+        session.outputs.sanitize();
         session.profile = session.profile.sanitized();
         session.microphone.voice = session.microphone.voice.sanitized();
         let mut this = Self {
@@ -272,10 +278,68 @@ impl Model {
         (self.snapshot() != current).then_some(switched)
     }
 
+    /// The sound without the game that is running, if it is the game's.
+    fn before_game(&self) -> Option<Snapshot> {
+        let session = &self.session;
+        let (before, was_preset) = session.games.before(session.preset_id.as_ref())?;
+        let mut before = before.clone();
+        // It may have been saved anew during the game.
+        let preset = before.preset_id.as_ref().filter(|_| was_preset);
+        if let Some(preset) = preset.and_then(|id| self.library.get(id)) {
+            before.profile.clone_from(&preset.profile);
+        }
+        Some(before)
+    }
+
+    /// Brings the sound of the output in use into the session. Returns whether it is
+    /// different from before.
+    pub fn follow_output(&mut self, device: &Device, present: &[Device]) -> bool {
+        let outputs = &mut self.session.outputs;
+        outputs.recognise(present);
+        if !outputs.is_other(device) {
+            return false;
+        }
+        let before = self.session.profile.clone();
+        // A game keeps its sound, only what comes after it is another one.
+        let game = self.before_game();
+        let in_game = game.is_some();
+        let current = game.unwrap_or_else(|| self.snapshot());
+        let next = self.session.outputs.switch(device, current);
+        let preset = next.preset_id.as_ref();
+        let preset = preset.and_then(|id| self.library.get(id));
+        let was_preset = preset.is_some_and(|p| p.profile == next.profile);
+        if in_game {
+            self.session.games.set_before(&next, was_preset);
+        } else {
+            self.session.games.leave_sound();
+            self.session.profile = next.profile;
+            self.session.preset_id = next.preset_id;
+            self.selected_band = None;
+        }
+        // Undoing would bring back the sound of the other output.
+        self.undo.retain(|step| matches!(step, Step::Deleted(..)));
+        self.redo.clear();
+        self.committed = self.snapshot();
+        self.revision += 1;
+        self.session.profile != before
+    }
+
+    /// Whether this output, which is in use, has a sound of its own. It starts with
+    /// the current one, or with the one from the last time.
+    pub fn set_own_sound(&mut self, device: &Device, present: &[Device], on: bool) -> bool {
+        let sound = self.before_game().unwrap_or_else(|| self.snapshot());
+        self.session.outputs.set_own(device, on, &sound);
+        self.follow_output(device, present)
+    }
+
     pub fn save(&mut self) -> std::io::Result<()> {
+        let old = self.preset().map(|p| p.profile.clone());
         if let Some(id) = self.session.preset_id.clone()
             && self.library.overwrite(&id, self.session.profile.clone())
         {
+            if let (Some(old), Some(new)) = (old, self.library.get(&id).map(|p| &p.profile)) {
+                self.session.outputs.update_preset(&id, &old, new);
+            }
             self.save_library()?;
         }
         Ok(())
@@ -584,6 +648,117 @@ mod tests {
         assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
         assert!(m.library().get(&id).is_some());
         assert!(Model::load(&dir).0.library().get(&id).is_some());
+    }
+
+    fn output(id: &str) -> Device {
+        Device {
+            id: id.into(),
+            name: id.into(),
+            is_default: true,
+            has_apo: true,
+        }
+    }
+
+    #[test]
+    fn outputs_have_their_own_sound() {
+        let (mut m, dir) = model("outputs");
+        let (phones, speakers) = (output("phones"), output("speakers"));
+        let all = [phones.clone(), speakers.clone()];
+        assert!(!m.follow_output(&phones, &all));
+        m.save_as("x").unwrap();
+        m.commit();
+        let id = m.session.preset_id.clone().unwrap();
+        // Nothing changes at first.
+        assert!(!m.set_own_sound(&speakers, &all, true));
+        m.select_preset("factory.rock");
+        m.commit();
+        assert!(m.follow_output(&phones, &all));
+        assert_eq!(m.session.preset_id.as_ref(), Some(&id));
+        assert!(!m.can_undo());
+
+        // The speakers use a preset that is changed on the headphones.
+        m.follow_output(&speakers, &all);
+        m.select_preset(&id);
+        m.follow_output(&phones, &all);
+        m.session.profile.bands[0].gain_db = 5.0;
+        m.save().unwrap();
+        m.save_session().unwrap();
+        let (mut m, _) = Model::load(&dir);
+        assert!(!m.follow_output(&speakers, &all));
+        assert_eq!(m.session.profile.bands[0].gain_db, 5.0);
+        assert!(!m.is_modified());
+    }
+
+    #[test]
+    fn a_game_stays_when_the_output_changes() {
+        let (mut m, _) = model("outputs-game");
+        let (phones, speakers) = (output("phones"), output("speakers"));
+        let all = [phones.clone(), speakers.clone()];
+        m.set_own_sound(&speakers, &all, true);
+        m.select_preset("factory.rock");
+        m.follow_output(&phones, &all);
+
+        let running = ["Overwatch.exe".to_string()];
+        assert!(m.follow_games(&running, 1.0).is_some());
+        assert!(!m.follow_output(&speakers, &all));
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.overwatch"));
+        assert!(!m.can_undo());
+        // The headphones are back to normal.
+        let sounds = m.session.outputs.sounds(&m.session.profile);
+        assert_eq!(sounds.shared, Profile::flat());
+        assert_eq!(sounds.own[0].1, m.session.profile);
+
+        assert!(m.follow_games(&[], 9.0).is_some());
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
+        m.follow_output(&phones, &all);
+        assert_eq!(m.session.preset_id.as_deref(), Some(NEUTRAL));
+    }
+
+    #[test]
+    fn a_preset_saved_during_a_game_stays_saved() {
+        for change in 0..2 {
+            let (mut m, _) = model("outputs-saved");
+            let (phones, speakers) = (output("phones"), output("speakers"));
+            let all = [phones.clone(), speakers.clone()];
+            m.set_own_sound(&speakers, &all, true);
+            m.follow_output(&phones, &all);
+            m.save_as("x").unwrap();
+            m.commit();
+            m.session.games.list[0].preset = m.session.preset_id.clone().unwrap();
+            m.follow_games(&["Overwatch.exe".into()], 1.0);
+            m.session.profile.bands[0].gain_db = 5.0;
+            m.save().unwrap();
+            if change == 0 {
+                m.set_own_sound(&phones, &all, true);
+            } else {
+                m.follow_output(&speakers, &all);
+                m.follow_output(&phones, &all);
+            }
+            m.follow_games(&[], 9.0);
+            assert_eq!(m.session.profile.bands[0].gain_db, 5.0);
+            assert!(!m.is_modified());
+        }
+    }
+
+    #[test]
+    fn an_own_sound_with_the_preset_of_the_game_is_not_mixed_up() {
+        let (mut m, _) = model("outputs-same");
+        let (phones, speakers) = (output("phones"), output("speakers"));
+        let all = [phones.clone(), speakers.clone()];
+        m.set_own_sound(&speakers, &all, true);
+        m.select_preset("factory.overwatch");
+        m.follow_output(&phones, &all);
+        m.follow_games(&["Overwatch.exe".into()], 1.0);
+        m.select_preset("factory.rock");
+        m.commit();
+        m.follow_output(&speakers, &all);
+        m.session.profile.bands[0].freq = 40.0;
+        m.commit();
+        m.follow_output(&phones, &all);
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
+        m.follow_output(&speakers, &all);
+        assert_eq!(m.follow_games(&[], 9.0), None);
+        assert_eq!(m.session.profile.bands[0].freq, 40.0);
     }
 
     #[test]

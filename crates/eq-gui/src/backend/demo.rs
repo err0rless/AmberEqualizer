@@ -13,6 +13,10 @@ pub struct Log {
     pub mode: Mode,
     pub profile: Option<(Profile, bool)>,
     pub apo: Option<Option<Profile>>,
+    /// Another default output than at the start.
+    pub default_output: Option<String>,
+    /// Profiles of single outputs.
+    pub own: Vec<(String, Profile)>,
     pub microphone: Option<String>,
     pub voice: Option<VoiceConfig>,
     pub played: usize,
@@ -111,7 +115,11 @@ impl DemoBackend {
 
 impl Backend for DemoBackend {
     fn devices(&self) -> Vec<Device> {
-        self.devices.clone()
+        let mut devices = self.devices.clone();
+        if let Some(id) = &self.log.borrow().default_output {
+            devices.iter_mut().for_each(|d| d.is_default = d.id == *id);
+        }
+        devices
     }
 
     fn status(&self) -> Status {
@@ -163,6 +171,7 @@ impl Backend for DemoBackend {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         log.apo = Some(setup.profile.cloned());
+        log.own = setup.own.to_vec();
         log.microphone = setup.microphone.map(Into::into);
         log.check = setup.check.map(Into::into);
         Ok(())

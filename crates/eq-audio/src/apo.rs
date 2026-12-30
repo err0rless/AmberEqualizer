@@ -19,8 +19,10 @@ const HEADER: &str = "# rust-eq가 자동으로 관리하는 파일입니다. �
 /// What Equalizer APO should do.
 #[derive(Clone, Copy, Default)]
 pub struct Setup<'a> {
-    /// Applied to all outputs.
+    /// Applied to all outputs that are not in `own`.
     pub profile: Option<&'a Profile>,
+    /// Guids of outputs with another profile. They need `profile`, too.
+    pub own: &'a [(String, Profile)],
     /// [`Device::guid`](crate::Device::guid) of the microphone to process.
     pub microphone: Option<&'a str>,
     /// Guid of an output that should prove that its sound gets here, see
@@ -154,10 +156,8 @@ impl Setup<'_> {
             None => String::new(),
         };
         let plugin = |parameter: &str, value: f32| load(&format!("{parameter} {value:.3}"));
-        let mut text = String::new();
-        if let Some(profile) = self.profile {
-            // Without the condition, microphones would be equalized, too.
-            text += "If: stage != \"capture\"\n";
+        let equalizer = |profile: &Profile| {
+            let mut text = String::new();
             // The thresholds are meant for the sound before all other filters.
             let dynamic = eq_bridge::dynamics::parameters(&profile.bands);
             if self.plugin.is_none() {
@@ -176,6 +176,26 @@ impl Setup<'_> {
             }
             if profile.leveling > 0.0 {
                 text += &plugin(eq_bridge::LEVELING, profile.leveling);
+            }
+            text
+        };
+        let mut text = String::new();
+        if let Some(profile) = self.profile {
+            // Without the condition, microphones would be equalized, too.
+            text += "If: stage != \"capture\"\n";
+            // `Device` cannot say "all others", so this takes conditions.
+            for (i, (guid, own)) in self.own.iter().enumerate() {
+                let start = if i == 0 { "If" } else { "ElseIf" };
+                let guid = guid.to_lowercase();
+                text += &format!("{start}: tolower(deviceGuid) == \"{guid}\"\n");
+                text += &equalizer(own);
+            }
+            if self.own.is_empty() {
+                text += &equalizer(profile);
+            } else {
+                text += "Else:\n";
+                text += &equalizer(profile);
+                text += "EndIf:\n";
             }
             text += "EndIf:\n";
         }
@@ -323,6 +343,7 @@ mod tests {
         profile.leveling = 0.5;
         let setup = Setup {
             profile: Some(&profile),
+            own: &[],
             microphone: Some("{19e50bcb}"),
             check: Some("{73c2047f}"),
             plugin: Some(Path::new("C:\\Program Data\\x.dll")),
@@ -337,6 +358,47 @@ mod tests {
              VSTPlugin: Library \"C:\\Program Data\\x.dll\" Mic 1.000\n\
              Device: {73c2047f}\n\
              VSTPlugin: Library \"C:\\Program Data\\x.dll\" Check 1.000\n"
+        );
+    }
+
+    #[test]
+    fn outputs_can_have_their_own_profile() {
+        let with = |bands: Vec<Band>| Profile {
+            bands,
+            ..Profile::flat()
+        };
+        let shared = with(vec![Band::peak(100.0, -1.0, 1.0)]);
+        let own = [
+            (
+                "{73C2047F}".to_string(),
+                with(vec![Band::peak(8000.0, -2.0, 1.0)]),
+            ),
+            (
+                "{86c13c25}".to_string(),
+                with(vec![Band::peak(300.0, -3.0, 1.0).with_threshold(-30.0)]),
+            ),
+        ];
+        let setup = Setup {
+            own: &own,
+            plugin: Some(Path::new("x.dll")),
+            ..eq(&shared)
+        };
+        assert_eq!(
+            setup.render(),
+            "If: stage != \"capture\"\n\
+             If: tolower(deviceGuid) == \"{73c2047f}\"\n\
+             Preamp: 0.00 dB\n\
+             If: sampleRate > 16400\n\
+             Filter 1: ON PK Fc 8000.00 Hz Gain -2.00 dB Q 1.000\n\
+             EndIf:\n\
+             ElseIf: tolower(deviceGuid) == \"{86c13c25}\"\n\
+             VSTPlugin: Library \"x.dll\" S0 0.000 F0 300.000 G0 -3.000 Q0 1.000 T0 -30.000\n\
+             Preamp: 0.00 dB\n\
+             Else:\n\
+             Preamp: 0.00 dB\n\
+             Filter 1: ON PK Fc 100.00 Hz Gain -1.00 dB Q 1.000\n\
+             EndIf:\n\
+             EndIf:\n"
         );
     }
 

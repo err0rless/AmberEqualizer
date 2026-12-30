@@ -100,9 +100,9 @@ impl Backend for SystemBackend {
             return apo.release();
         }
         let needs_plugin = for_plugin
-            || setup
-                .profile
-                .is_some_and(|p| p.leveling > 0.0 || p.bands.iter().any(Band::is_dynamic));
+            || (setup.profile.into_iter())
+                .chain(setup.own.iter().map(|(_, profile)| profile))
+                .any(|p| p.leveling > 0.0 || p.bands.iter().any(Band::is_dynamic));
         let mut result = Ok(());
         if needs_plugin && self.plugin.is_none() {
             let installed = if PLUGIN.is_empty() {
