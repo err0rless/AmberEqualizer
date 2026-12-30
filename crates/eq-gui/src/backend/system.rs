@@ -211,6 +211,10 @@ impl Backend for SystemBackend {
         platform::set_autostart(on)
     }
 
+    fn has_animations(&self) -> bool {
+        platform::has_animations()
+    }
+
     fn is_hidden(&self) -> bool {
         self.window.is_hidden()
     }

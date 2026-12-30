@@ -33,7 +33,7 @@ Linux와 Windows 빌드는 대상 폴더가 달라(`target`, `target/windows`) �
 ## 시험의 종류
 
 - **단위 시험:** 각 파일의 `mod tests`.
-- **화면 시험:** [app/tests.rs](../../crates/eq-gui/src/app/tests.rs). `egui_kittest`로 `App` 전체를 움직이고, `DemoBackend`의 `Log`로 시스템에 무엇을 요청했는지 확인합니다. 화면 동작을 바꾸면 여기에 시험을 추가합니다.
+- **화면 시험:** [app/tests.rs](../../crates/eq-gui/src/app/tests.rs). `egui_kittest`로 `App` 전체를 움직이고, `DemoBackend`의 `Log`로 시스템에 무엇을 요청했는지 확인합니다. 화면 동작을 바꾸면 여기에 시험을 추가합니다. 움직임의 시험은 [tests/motion.rs](../../crates/eq-gui/src/app/tests/motion.rs)에 있습니다.
 - **하드웨어 시험:** `#[ignore]`가 붙은 `eq-audio` 시험. 장치를 쓰거나 작은 소리를 재생하므로 이름을 지정해 필요한 것만 돌립니다.
 
 | 하드웨어 시험 | 확인하는 것 |
@@ -48,12 +48,13 @@ Linux와 Windows 빌드는 대상 폴더가 달라(`target`, `target/windows`) �
 `windows-dev-run.sh`는 `%TEMP%\rust-eq-dev`에서 별도 설정과 가짜 APO 폴더로 실행하므로 사용자의 설정을 건드리지 않습니다. `windows-shot.sh`는 이 인스턴스만 조작하고 캡처하며, 사용자의 커서를 움직이지 않습니다.
 
 ```sh
-scripts/windows-shot.sh volume "click 349 42; wait 900"
-scripts/windows-shot.sh small "click 247 42; wait 700" -Width 1492 -Height 1016
+scripts/windows-shot.sh volume "click 777 1110; wait 900"
+scripts/windows-shot.sh small "click 735 900; wait 900" -Width 1492 -Height 1016
 ```
 
 - 동작: `move`, `click`, `rclick`, `dbl`, `drag`, `wheel`, `key`, `text`, `focus`, `wait`. 자세한 것은 [windows-shot.ps1](../../scripts/windows-shot.ps1)에 있습니다.
 - 좌표는 창 안쪽의 실제 픽셀이라 화면 배율에 따라 달라집니다. 위 예시는 배율 150% 기준이고, `1492x1016`이 최소 창 크기입니다.
+- 탭은 창 아래에서 60픽셀 위에 있습니다. 가운데 탭(마이크)이 창의 가운데이고, 탭 사이는 108픽셀입니다.
 - 캡처 이미지는 테두리를 포함합니다. 이 배율에서는 이미지 좌표에서 (11, 45)를 빼면 클릭 좌표가 됩니다.
 
 Linux에서 `cargo run -p eq-gui`를 실행하면 시연용 백엔드로 화면만 볼 수 있습니다.

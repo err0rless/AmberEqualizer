@@ -10,11 +10,12 @@ mod volume;
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use check::Check;
 use eframe::egui::{
-    self, CentralPanel, Context, CornerRadius, Event, Frame, Key, KeyboardShortcut, Margin,
-    Modifiers, SidePanel, Stroke, TopBottomPanel, Ui, ViewportCommand,
+    self, CentralPanel, Context, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Order,
+    Rect, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile};
@@ -29,8 +30,10 @@ use crate::outputs::Sounds;
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
 use crate::ui::dialogs::{self, Dialog, Outcome, System};
+use crate::ui::glass::Glass;
 use crate::ui::graph::Graph;
-use crate::ui::sidebar::{self, Action};
+use crate::ui::motion;
+use crate::ui::presets::Action;
 use crate::voice::Enrollment;
 
 const SPECTRUM_POINTS: usize = 160;
@@ -46,6 +49,8 @@ const TOAST_SECONDS: f64 = 6.0;
 const RETRY_AFTER: f64 = 3.0;
 /// Seconds between two looks at the files of Equalizer APO.
 const VERIFY_INTERVAL: f64 = 5.0;
+/// Seconds between two looks at whether Windows wants to see animations.
+const ANIMATIONS_INTERVAL: f64 = 1.0;
 
 /// Settings the audio path was last updated with.
 #[derive(Clone, PartialEq)]
@@ -108,6 +113,12 @@ pub struct App {
     page: Page,
     /// The one of the previous frame.
     last_page: Page,
+    /// The side that the page comes from, 1 is the right one.
+    turn: f32,
+    /// Missing when the graphics card cannot do it.
+    glass: Option<Arc<Glass>>,
+    /// When to ask again whether anything may move.
+    animations_at: f64,
     mic: MicState,
     autostart: bool,
 
@@ -136,6 +147,10 @@ pub struct App {
 
     dialog: Option<Dialog>,
     dialog_is_new: bool,
+    /// The place of what has opened it.
+    dialog_from: Option<Rect>,
+    /// Room that the message above the graph takes.
+    banner: f32,
     toast: Option<Toast>,
     closing: bool,
     /// Frames until the window is hidden after the start.
@@ -166,6 +181,9 @@ impl App {
             newly_set_up: Vec::new(),
             page: Page::Sound,
             last_page: Page::Sound,
+            turn: 0.0,
+            glass: None,
+            animations_at: 0.0,
             mic: MicState::default(),
             autostart: backend.autostart(),
             apo_error: None,
@@ -183,6 +201,8 @@ impl App {
             meter: LevelMeter::default(),
             dialog: needs_install.then_some(Dialog::Output),
             dialog_is_new: true,
+            dialog_from: None,
+            banner: 0.0,
             toast: (!problems.is_empty()).then(|| Toast {
                 text: problems.join("\n"),
                 undo: None,
@@ -199,6 +219,11 @@ impl App {
             model,
             backend,
         }
+    }
+
+    /// Panels let what is behind them shine through. They are plain without this.
+    pub fn use_glass(&mut self, glass: Arc<Glass>) {
+        self.glass = Some(glass);
     }
 
     /// eframe shows the window after the first frame, whatever it was before.
@@ -429,10 +454,16 @@ impl App {
     }
 
     fn show_dialog(&mut self, ctx: &Context) {
+        dialogs::dim(ctx, self.dialog.is_some());
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
         let is_new = std::mem::take(&mut self.dialog_is_new);
+        if is_new {
+            let clicked = ctx.interaction_snapshot(|i| i.clicked);
+            let button = clicked.and_then(|id| ctx.read_response(id));
+            self.dialog_from = button.map(|response| response.rect);
+        }
         let system = System {
             devices: &self.devices,
             output: self.output(),
@@ -446,7 +477,8 @@ impl App {
         };
         // The system borrows the app, so the settings are edited on the side.
         let mut session = self.model.session.clone();
-        let outcome = dialogs::show(ctx, &mut dialog, &mut session, &system, is_new);
+        let from = self.dialog_from;
+        let outcome = dialogs::show(ctx, &mut dialog, &mut session, &system, is_new, from);
         self.model.session = session;
         if outcome.keeps_open() {
             self.dialog = Some(dialog);
@@ -558,67 +590,32 @@ impl App {
     }
 
     fn draw(&mut self, ctx: &Context) {
-        // Only the button says otherwise, and it is not on every page.
-        self.comparing = false;
+        self.watch_animations(ctx);
         self.shortcuts(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
             self.import(ctx, &path);
         }
-
-        let line = Stroke::new(1.0, theme::LINE);
-        TopBottomPanel::top("header")
-            .exact_height(56.0)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(theme::SIDEBAR)
-                    .inner_margin(Margin::symmetric(20, 0)),
-            )
-            .show(ctx, |ui| self.header(ui));
-        if self.page == Page::Sound {
-            let action = SidePanel::left("presets")
-                .exact_width(248.0)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::new().fill(theme::SIDEBAR).inner_margin(Margin {
-                    left: 16,
-                    right: 10,
-                    top: 8,
-                    bottom: 12,
-                }))
-                .show(ctx, |ui| sidebar::show(ui, &self.model))
-                .inner;
-            if let Some(action) = action {
-                self.preset_action(ctx, action);
-            }
-        }
-        // Shows behind the rounded corner of the main area.
-        ctx.layer_painter(egui::LayerId::background()).rect_filled(
-            ctx.available_rect(),
-            0.0,
-            theme::SIDEBAR,
-        );
         CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(theme::BG)
-                    .stroke(line)
-                    .corner_radius(CornerRadius {
-                        nw: if self.page == Page::Sound { 12 } else { 0 },
-                        ..CornerRadius::ZERO
-                    })
-                    .inner_margin(Margin::same(20)),
-            )
-            .show(ctx, |ui| match self.page {
-                Page::Sound => self.main_view(ui),
-                Page::Volume => self.volume_view(ui),
-                Page::Microphone => self.microphone_view(ui),
-                Page::Games => self.games_view(ui),
-                Page::Settings => self.settings_view(ui),
-            });
+            .frame(Frame::NONE.fill(theme::CANVAS))
+            .show(ctx, |ui| self.show_page(ui));
         self.show_dialog(ctx);
         self.show_toast(ctx);
+        motion::fade(ctx, Order::Foreground);
+    }
+
+    /// Nothing moves when the user has turned that off in Windows.
+    fn watch_animations(&mut self, ctx: &Context) {
+        let now = ctx.input(|i| i.time);
+        if now < self.animations_at {
+            return;
+        }
+        self.animations_at = now + ANIMATIONS_INTERVAL;
+        let is_still = !self.backend.has_animations();
+        if is_still != motion::is_still(ctx) {
+            motion::set_still(ctx, is_still);
+            ctx.all_styles_mut(|style| theme::animate(style, !is_still));
+        }
     }
 }
 
@@ -638,7 +635,10 @@ impl eframe::App for App {
         };
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(glass), Some(gl)) = (&self.glass, gl) {
+            glass.destroy(gl);
+        }
         self.restore_volumes();
         // The window is gone, there is nobody left to tell about a failure.
         let _ = self.model.save_session();

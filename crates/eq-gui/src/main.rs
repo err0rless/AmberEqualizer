@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{IconData, ViewportBuilder};
+use ui::glass::Glass;
 
 const TITLE: &str = "rust-eq";
 /// Argument for starting in the background.
@@ -73,6 +74,10 @@ fn run() -> eframe::Result {
             #[cfg(not(windows))]
             let backend = backend::demo::DemoBackend::new();
             let mut app = app::App::new(&cc.egui_ctx, &data_dir(), Box::new(backend));
+            let glass = cc.gl.as_ref().map(|gl| Glass::install(&cc.egui_ctx, gl));
+            if let Some(Ok(glass)) = glass {
+                app.use_glass(glass);
+            }
             if in_background {
                 app.start_hidden();
             }

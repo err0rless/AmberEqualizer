@@ -1,8 +1,12 @@
 //! The microphone: its filter, test recordings and the voice of the user.
 
+use eframe::egui::RectAlign;
+
 use super::*;
+use crate::ui::chrome::{self, End};
+use crate::ui::menus::{choice, menu, separator};
 use crate::ui::microphone::{self, Action, View};
-use crate::ui::widgets::{Icon, device_button};
+use crate::ui::widgets::Icon;
 use crate::voice::{Enrollment, Test, VoiceStatus};
 
 #[derive(Default)]
@@ -74,30 +78,51 @@ impl App {
         }
     }
 
-    pub(super) fn microphone_menu(&mut self, ui: &mut Ui) {
+    /// Shows the microphone in use and lets the user choose another one.
+    pub(super) fn microphone_end(&mut self, ui: &mut Ui, rect: Rect) {
         let name = self
             .microphone()
             .map_or("마이크 없음".into(), |d| d.name.clone());
-        let ok = self.notice().is_none();
-        let color = if ok { theme::ACCENT } else { theme::WARNING };
-        let response = device_button(ui, &name, Icon::Mic, color, "마이크 선택");
-        let device = &mut self.model.session.microphone.device;
-        egui::Popup::menu(&response).show(|ui| {
-            ui.set_min_width(220.0);
-            ui.selectable_value(device, None, "Windows 기본 마이크 따르기");
-            ui.separator();
+        let is_broken = self.microphone_notice().is_some();
+        let end = End {
+            icon: Icon::Mic,
+            name: &name,
+            label: &name,
+            state: match (self.model.session.microphone.enabled, is_broken) {
+                (false, _) => "소음 제거 꺼짐",
+                (true, true) => "적용되지 않음",
+                (true, false) => "소음 제거 켜짐",
+            },
+            hint: "마이크 선택",
+            is_broken,
+            switch: "마이크 소음 제거",
+            switch_hint: if self.page == Page::Microphone {
+                "마이크 소음 제거 켜기/끄기 (Space)"
+            } else {
+                "마이크 소음 제거 켜기/끄기"
+            },
+        };
+        let microphone = &mut self.model.session.microphone;
+        let response = chrome::end(ui, rect, &end, &mut microphone.enabled);
+        menu(&response, RectAlign::TOP_START, |ui| {
+            let device = &mut microphone.device;
+            if choice(ui, "Windows 기본 마이크 따르기", device.is_none()).clicked() {
+                *device = None;
+            }
+            separator(ui);
             for microphone in &self.mic.devices {
-                let id = Some(microphone.id.clone());
-                ui.selectable_value(device, id, &microphone.name);
+                let is_chosen = device.as_ref() == Some(&microphone.id);
+                if choice(ui, &microphone.name, is_chosen).clicked() {
+                    *device = Some(microphone.id.clone());
+                }
             }
         });
     }
 
     pub(super) fn microphone_view(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 12.0;
-        self.banner(ui);
+        let notice = self.microphone_notice();
         let view = View {
-            notice: self.notice().is_some(),
+            notice: notice.as_ref().map(|n| (&*n.text, n.remedy)),
             in_use: self.mic.status.streams > 0,
             lock: self.mic.voice.lock,
             device: self.microphone().map(|d| d.name.clone()),

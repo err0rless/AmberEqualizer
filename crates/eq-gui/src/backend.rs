@@ -105,6 +105,8 @@ pub trait Backend {
     fn autostart(&self) -> bool;
     fn set_autostart(&mut self, on: bool) -> io::Result<()>;
 
+    /// Whether the user wants to see animations.
+    fn has_animations(&self) -> bool;
     /// The window is closed, only the icon in the notification area is left.
     fn is_hidden(&self) -> bool;
     fn hide(&mut self);

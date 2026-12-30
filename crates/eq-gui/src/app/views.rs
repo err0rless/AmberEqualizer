@@ -1,199 +1,279 @@
-//! Header, banner and most pages.
+//! The bar at the bottom, messages and most pages.
 
 use std::time::Duration;
 
-use eframe::egui::{Align, Layout, RichText, vec2};
+use eframe::egui::{
+    Align, Area, Id, Label, Layout, Order, Rect, Response, RichText, UiBuilder, emath::TSTransform,
+    pos2, vec2,
+};
 
 use super::*;
 use crate::games::Game;
-use crate::ui::widgets::{
-    Emphasis, Icon, button, device_button, icon_button, paint_icon, switch, tabs,
-};
-use crate::ui::{games, settings};
+use crate::ui::chrome::{self, End, GAP};
+use crate::ui::glass::{self, Look};
+use crate::ui::motion::{self, Picture, Spring};
+use crate::ui::widgets::{Emphasis, Icon, button, tools};
+use crate::ui::{games, page, presets, settings};
+
+const PAGES: [(Page, Icon, &str); 5] = [
+    (Page::Sound, Icon::Equalizer, "소리"),
+    (Page::Volume, Icon::Output, "음량"),
+    (Page::Microphone, Icon::Mic, "마이크"),
+    (Page::Games, Icon::Game, "게임"),
+    (Page::Settings, Icon::Gear, "설정"),
+];
+
+/// Width of the list of presets.
+const LIST: f32 = 244.0;
+/// Height of the name of the preset and what lies below it.
+const TITLE: f32 = 60.0;
+/// The panel for the loudness, and what the one for the selected band needs at least.
+const LOUDNESS: f32 = 280.0;
+const EDITOR: f32 = 448.0;
 
 impl App {
-    pub(super) fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            logo(ui);
-            ui.label(RichText::new("rust-eq").font(theme::semibold(16.0)));
-            ui.add_space(20.0);
-            let pages = [
-                (Page::Sound, "소리"),
-                (Page::Volume, "음량"),
-                (Page::Microphone, "마이크"),
-                (Page::Games, "게임"),
-                (Page::Settings, "설정"),
-            ];
-            tabs(ui, &mut self.page, &pages);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let session = &mut self.model.session;
-                let (enabled, name, hint) = match self.page {
-                    Page::Sound => (
-                        &mut session.enabled,
-                        "이퀄라이저",
-                        "이퀄라이저 켜기/끄기 (Space)",
-                    ),
-                    Page::Microphone => (
-                        &mut session.microphone.enabled,
-                        "마이크 소음 제거",
-                        "마이크 소음 제거 켜기/끄기 (Space)",
-                    ),
-                    Page::Games => (
-                        &mut session.games.enabled,
-                        "게임별 자동 전환",
-                        "게임별 자동 전환 켜기/끄기",
-                    ),
-                    Page::Volume | Page::Settings => return,
-                };
-                switch(ui, enabled, name).on_hover_text(hint);
-                let (text, color) = if *enabled {
-                    ("켜짐", theme::TEXT)
-                } else {
-                    ("꺼짐", theme::MUTED)
-                };
-                ui.label(RichText::new(text).font(theme::semibold(14.0)).color(color));
-                ui.add_space(12.0);
-                match self.page {
-                    Page::Sound => self.output_button(ui),
-                    Page::Microphone => self.microphone_menu(ui),
-                    Page::Volume | Page::Games | Page::Settings => {}
-                }
-            });
-        });
+    /// The page and what floats above it.
+    pub(super) fn show_page(&mut self, ui: &mut Ui) {
+        let window = ui.max_rect();
+        let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
+        let shapes = || ctx.graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
+        let start = shapes();
+        ui.scope(|ui| self.turn_to_page(ui, window));
+        let end = shapes();
+        let is_fading = motion::fade(&ctx, Order::Background);
+        // The first page has done so, and has nothing below the bar since then.
+        if self.page != Page::Sound || is_fading {
+            glass::capture(ui.painter());
+        }
+        let before = self.page;
+        self.bar(ui, window);
+        if self.page != before {
+            let picture = Picture::of(&ctx, layer, start..end);
+            motion::leave(&ctx, picture, None);
+            let is_further = self.page as u8 > before as u8;
+            self.turn = if is_further { 1.0 } else { -1.0 };
+        }
+    }
+
+    /// A page that has just been opened comes from the side where its tab is.
+    fn turn_to_page(&mut self, ui: &mut Ui, window: Rect) {
+        const WAY: f32 = 22.0;
+        let id = Id::new(("page", self.page as u8));
+        let t = motion::appear(ui.ctx(), id, Spring::SMOOTH);
+        let way = self.turn * WAY * (1.0 - t);
+        if self.page != Page::Sound {
+            self.comparing = false;
+        }
+        // The other one goes first.
+        ui.multiply_opacity(((t - 0.15) / 0.7).clamp(0.0, 1.0));
+        motion::moved(
+            ui,
+            TSTransform::from_translation(vec2(way, 0.0)),
+            |ui| match self.page {
+                Page::Sound => self.sound_view(ui, window),
+                Page::Volume => self.volume_view(ui),
+                Page::Microphone => self.microphone_view(ui),
+                Page::Games => self.games_view(ui),
+                Page::Settings => self.settings_view(ui),
+            },
+        );
+    }
+
+    fn bar(&mut self, ui: &mut Ui, window: Rect) {
+        let [microphone, tabs, output] = chrome::places(window, PAGES.len());
+        chrome::tab_bar(ui, tabs, &mut self.page, &PAGES);
+        self.microphone_end(ui, microphone);
+        self.output_end(ui, output);
     }
 
     /// Shows where the sound goes and opens the output dialog.
-    pub(super) fn output_button(&mut self, ui: &mut Ui) {
-        let mut text = match (self.model.session.method, self.output()) {
-            (_, None) => "장치 없음".into(),
-            (OutputMethod::Apo, Some(d)) => d.name.clone(),
-            (OutputMethod::Relay, Some(d)) if self.status.state == State::Relaying => {
-                format!("{}  ·  중계 {:.0} ms", d.name, self.status.latency_ms)
+    fn output_end(&mut self, ui: &mut Ui, rect: Rect) {
+        let device = self.output();
+        let name = device.map_or("장치 없음".into(), |d| d.name.clone());
+        let mut label = name.clone();
+        let latency = match (self.model.session.method, device) {
+            (OutputMethod::Relay, Some(_)) if self.status.state == State::Relaying => {
+                format!("  ·  중계 {:.0} ms", self.status.latency_ms)
             }
-            (OutputMethod::Relay, Some(d)) => format!("{}  ·  중계", d.name),
+            (OutputMethod::Relay, Some(_)) => "  ·  중계".into(),
+            _ => String::new(),
         };
-        let is_own = |d| self.model.session.outputs.is_own(d);
-        if self.output().is_some_and(is_own) {
-            text += "  ·  따로 설정";
+        label += &latency;
+        let is_own = device.is_some_and(|d| self.model.session.outputs.is_own(d));
+        if is_own {
+            label += "  ·  따로 설정";
         }
-        let ok = self.notice().is_none();
-        let color = if ok { theme::ACCENT } else { theme::WARNING };
-        if device_button(ui, &text, Icon::Output, color, "출력 설정 열기").clicked() {
+        let is_broken = self.sound_notice().is_some();
+        let enabled = self.model.session.enabled;
+        let mut state = match (enabled, is_broken) {
+            (false, _) => "이퀄라이저 꺼짐",
+            (true, true) => "적용되지 않음",
+            (true, false) if is_own => "따로 설정",
+            (true, false) => "이퀄라이저 켜짐",
+        }
+        .to_string();
+        if enabled && !is_broken {
+            state += &latency;
+        }
+        let end = End {
+            icon: Icon::Output,
+            name: &name,
+            label: &label,
+            state: &state,
+            hint: "출력 설정 열기",
+            is_broken,
+            switch: "이퀄라이저",
+            switch_hint: if self.page == Page::Sound {
+                "이퀄라이저 켜기/끄기 (Space)"
+            } else {
+                "이퀄라이저 켜기/끄기"
+            },
+        };
+        let response = chrome::end(ui, rect, &end, &mut self.model.session.enabled);
+        if response.clicked() {
             self.open(Dialog::Output);
         }
     }
 
-    pub(super) fn banner(&mut self, ui: &mut Ui) {
-        let Some(notice) = self.notice() else {
-            return;
-        };
-        Frame::new()
-            .fill(theme::RAISED)
-            .corner_radius(theme::RADIUS)
-            .inner_margin(Margin::symmetric(14, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
-                    paint_icon(ui, rect, Icon::Warning, theme::WARNING);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = notice.remedy.label();
-                        if button(ui, label, Emphasis::Normal, true).clicked() {
-                            self.remedy(ui.ctx(), notice.remedy);
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(egui::Label::new(notice.text).truncate());
-                        });
-                    });
-                });
-            });
-        ui.add_space(4.0);
-    }
-
-    pub(super) fn title_row(&mut self, ui: &mut Ui) {
+    /// The name of the preset and what can be done with it.
+    fn title(&mut self, ui: &mut Ui, rect: Rect) {
         let (name, description) = match self.model.preset() {
             Some(p) => (p.name.clone(), p.description.clone()),
             None => ("저장하지 않은 설정".into(), String::new()),
         };
         let modified = self.model.is_modified();
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let ctx = ui.ctx().clone();
-                if self.model.can_overwrite() {
-                    if button(ui, "저장", Emphasis::Primary, true)
-                        .on_hover_text("Ctrl+S")
-                        .clicked()
-                    {
-                        self.save(&ctx);
-                    }
-                    if button(ui, "새 이름으로 저장", Emphasis::Normal, true).clicked() {
-                        self.ask_for_name();
-                    }
-                } else if button(ui, "새 프리셋으로 저장", Emphasis::Primary, modified)
-                    .on_hover_text("Ctrl+S")
-                    .clicked()
-                {
-                    self.ask_for_name();
-                }
-                if self.model.preset().is_some()
-                    && modified
-                    && button(ui, "변경 모두 취소", Emphasis::Normal, true)
-                        .on_hover_text("저장된 프리셋 값으로 돌아갑니다")
-                        .clicked()
-                {
-                    let id = self.model.session.preset_id.clone().unwrap_or_default();
-                    self.step(|m| m.select_preset(&id));
-                    let undo = Some(ToastUndo::Edit(self.model.revision()));
-                    self.notify(&ctx, "변경을 모두 취소했습니다", undo);
-                }
-                let session = &self.model.session;
-                let differs = session.enabled && !session.profile.is_neutral();
-                let compare = button(ui, "원래 소리 듣기", Emphasis::Normal, differs)
-                    .on_hover_text("누르고 있는 동안 보정 전 소리를 같은 음량으로 들려줍니다");
-                self.comparing = compare.is_pointer_button_down_on();
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if icon_button(ui, Icon::Redo, "다시 실행 (Ctrl+Y)", self.model.can_redo())
-                    .clicked()
-                {
-                    self.redo(&ctx);
-                }
-                if icon_button(ui, Icon::Undo, "실행 취소 (Ctrl+Z)", self.model.can_undo())
-                    .clicked()
-                {
-                    self.undo(&ctx);
-                }
-                ui.add_space(12.0);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    // The note must stay visible next to a long name.
-                    let reserved = if modified { 60.0 } else { 0.0 };
-                    ui.scope(|ui| {
-                        ui.set_max_width((ui.available_width() - reserved).max(0.0));
-                        let name = RichText::new(name).font(theme::semibold(20.0));
-                        ui.add(egui::Label::new(name).truncate());
-                    });
-                    let note = if modified {
-                        RichText::new("수정됨").color(theme::WARNING)
-                    } else {
-                        RichText::new(description).color(theme::MUTED)
-                    };
-                    ui.add(egui::Label::new(note).truncate());
-                });
+        let row = rect.with_max_y(rect.top() + theme::CONTROL_HEIGHT + 2.0);
+        let layout = Layout::right_to_left(Align::Center);
+        ui.scope_builder(UiBuilder::new().max_rect(row).layout(layout), |ui| {
+            self.preset_tools(ui, modified);
+            ui.add_space(8.0);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add_space(6.0);
+                let name = RichText::new(name).font(theme::semibold(27.0));
+                ui.add(Label::new(name).truncate());
             });
+        });
+        let row = Rect::from_min_max(pos2(rect.left() + 7.0, row.bottom() + 3.0), rect.max);
+        let layout = Layout::left_to_right(Align::Min);
+        ui.scope_builder(UiBuilder::new().max_rect(row).layout(layout), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if modified {
+                let note = RichText::new("수정됨").font(theme::semibold(13.0));
+                ui.label(note.color(theme::WARNING));
+            }
+            let description = RichText::new(description).color(theme::MUTED).size(13.0);
+            ui.add(Label::new(description).truncate());
         });
     }
 
-    pub(super) fn main_view(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 12.0;
-        self.banner(ui);
-        ui.allocate_ui(vec2(ui.available_width(), 36.0), |ui| self.title_row(ui));
-        let below = bands::EDITOR_HEIGHT + bands::STRIP_HEIGHT + 2.0 * ui.spacing().item_spacing.y;
-        let height = (ui.available_height() - below).max(160.0);
-        let live = self.follower.as_ref();
-        self.graph
-            .show(ui, &mut self.model, self.analyzer.as_ref(), live, height);
-        bands::editor(ui, &mut self.model, live);
-        bands::strip(ui, &mut self.model, &self.meter, live);
+    /// Runs from right to left. What comes and goes is on the left, so nothing moves.
+    fn preset_tools(&mut self, ui: &mut Ui, modified: bool) {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let session = &self.model.session;
+        let differs = session.enabled && !session.profile.is_neutral();
+        let compare = button(ui, "원래 소리 듣기", Emphasis::Floating, differs)
+            .on_hover_text("누르고 있는 동안 보정 전 소리를 같은 음량으로 들려줍니다");
+        self.comparing = compare.is_pointer_button_down_on();
+        let can_revert = self.model.preset().is_some() && modified;
+        let history = [
+            (Icon::Undo, "실행 취소 (Ctrl+Z)", self.model.can_undo()),
+            (Icon::Redo, "다시 실행 (Ctrl+Y)", self.model.can_redo()),
+            (Icon::Revert, "변경 모두 취소", can_revert),
+        ];
+        match tools(ui, &history) {
+            Some(0) => self.undo(&ctx),
+            Some(1) => self.redo(&ctx),
+            Some(_) => {
+                let id = self.model.session.preset_id.clone().unwrap_or_default();
+                self.step(|m| m.select_preset(&id));
+                let undo = Some(ToastUndo::Edit(self.model.revision()));
+                self.notify(&ctx, "변경을 모두 취소했습니다", undo);
+            }
+            None => {}
+        }
+        if self.model.can_overwrite() {
+            if button(ui, "저장", Emphasis::Primary, true)
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
+                self.save(&ctx);
+            }
+            if button(ui, "새 이름으로 저장", Emphasis::Floating, true).clicked() {
+                self.ask_for_name();
+            }
+        } else if modified
+            && button(ui, "새 프리셋으로 저장", Emphasis::Primary, true)
+                .on_hover_text("Ctrl+S")
+                .clicked()
+        {
+            self.ask_for_name();
+        }
+    }
+
+    /// Tells what keeps the equalizer from working. Returns how much room that takes.
+    fn sound_banner(&mut self, ui: &mut Ui, below: Rect) -> f32 {
+        let Some(notice) = self.sound_notice() else {
+            return 0.0;
+        };
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let shown = ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
+            let margin = Margin {
+                left: 16,
+                right: 5,
+                top: 5,
+                bottom: 5,
+            };
+            let frame = Frame::NONE.inner_margin(margin);
+            frame.show(ui, |ui| {
+                page::notice(ui, &notice.text, notice.remedy.label())
+            })
+        });
+        let rect = shown.response.rect;
+        let look = Look::BAR.radius(22.0).small();
+        glass::fill(ui.painter(), slot, rect, look);
+        if shown.inner.inner {
+            self.remedy(ui.ctx(), notice.remedy);
+        }
+        rect.height() + GAP
+    }
+
+    fn sound_view(&mut self, ui: &mut Ui, window: Rect) {
+        let bottom = window.bottom() - chrome::COVERED;
+        let left = window.left() + GAP;
+        let list = Rect::from_min_max(pos2(left, window.top() + GAP), pos2(left + LIST, bottom));
+        let right = Rect::from_min_max(
+            pos2(list.right() + GAP, list.top()),
+            pos2(window.right() - GAP, bottom),
+        );
+        let title = right.with_max_y(right.top() + TITLE);
+        let panels = right.with_min_y(bottom - bands::PANEL_HEIGHT);
+        // The graph is below everything else, so it comes first.
+        let id = Id::new("banner");
+        let banner = motion::follow(ui.ctx(), id, self.banner, Spring::SMOOTH);
+        let canvas = Rect::from_min_max(
+            pos2(list.right(), title.bottom() + banner),
+            pos2(window.right(), panels.top()),
+        );
+        self.graph.show(
+            ui,
+            (window, canvas),
+            &mut self.model,
+            self.analyzer.as_ref(),
+            self.follower.as_ref(),
+            self.comparing,
+        );
+        glass::capture(ui.painter());
+        self.title(ui, title);
+        self.banner = self.sound_banner(ui, right.with_min_y(title.bottom() + 2.0));
+        if let Some(action) = presets::panel(ui, list, &self.model) {
+            self.preset_action(ui.ctx(), action);
+        }
+        let width = (panels.width() - GAP - EDITOR).min(LOUDNESS);
+        let (band, loudness) = panels.split_left_right_at_x(panels.right() - width - GAP);
+        let loudness = loudness.with_min_x(loudness.left() + GAP);
+        bands::editor(ui, band, &mut self.model, self.follower.as_ref());
+        bands::loudness(ui, loudness, &mut self.model, &self.meter);
     }
 
     pub(super) fn set_autostart(&mut self, ctx: &Context, on: bool) {
@@ -306,58 +386,58 @@ impl App {
         }
     }
 
+    /// A message that drops out of the upper edge.
     pub(super) fn show_toast(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
-        // After another edit the button would undo that one.
-        let revision = self.model.revision();
-        let library = self.model.library();
-        let is_valid = |toast: &mut Toast| {
-            let is_done = match &toast.undo {
-                Some(ToastUndo::Edit(at)) => at.is_none() || *at != revision,
-                // It is back already.
-                Some(ToastUndo::Deleted(id)) => library.get(id).is_some(),
-                None => false,
-            };
-            toast.until > now && !is_done
-        };
-        let Some(toast) = self.toast.take_if(is_valid) else {
-            self.toast = None;
+        let Some(toast) = self.toast.take() else {
             return;
         };
-        ctx.request_repaint_after(Duration::from_secs_f64(toast.until - now));
-        let (anchor, offset) = if self.page == Page::Sound {
-            // On the upper part of the graph, there are controls everywhere else.
-            (egui::Align2::CENTER_TOP, vec2(124.0, 140.0))
-        } else {
-            (egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        // After another edit the button would undo that one.
+        let is_done = match &toast.undo {
+            Some(ToastUndo::Edit(at)) => at.is_none() || *at != self.model.revision(),
+            // It is back already.
+            Some(ToastUndo::Deleted(id)) => self.model.library().get(id).is_some(),
+            None => false,
         };
-        let undo = egui::Area::new("toast".into())
-            .order(egui::Order::Foreground)
-            .anchor(anchor, offset)
+        let window = ctx.content_rect();
+        // In the graph, below the numbers, or where the title of a page has room.
+        let at = if self.page == Page::Sound {
+            const NUMBERS: f32 = 44.0;
+            let middle = (window.left() + LIST + GAP).midpoint(window.right());
+            pos2(middle, window.top() + GAP + TITLE + self.banner + NUMBERS)
+        } else {
+            pos2(window.center().x, window.top() + GAP)
+        };
+        let id = Id::new("toast");
+        // It goes along when the page changes.
+        let way = vec2(
+            motion::lag(ctx, id.with("x"), at.x, Spring::SMOOTH),
+            motion::lag(ctx, id.with("y"), at.y, Spring::SMOOTH),
+        );
+        let from = Rect::from_center_size(at + vec2(0.0, 6.0), vec2(80.0, 12.0));
+        let shown = Area::new(id)
+            .order(Order::Foreground)
+            .fade_in(false)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(at)
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(theme::HOVER)
-                    .corner_radius(theme::RADIUS)
-                    .inner_margin(Margin::symmetric(16, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(&toast.text);
-                            toast.undo.is_some()
-                                && ui
-                                    .button(
-                                        RichText::new("실행 취소")
-                                            .font(theme::semibold(13.0))
-                                            .color(theme::ACCENT),
-                                    )
-                                    .clicked()
-                        })
-                        .inner
+                let look = Look::MENU.radius(22.0);
+                motion::moved(ui, TSTransform::from_translation(way), |ui| {
+                    motion::emerge(ui, id.with("drop"), Some(from), look, |ui| {
+                        message(ui, &toast)
                     })
-                    .inner
-            })
-            .inner;
-        if !undo {
+                })
+            });
+        let (undo, place) = shown.inner;
+        let is_over = is_done || toast.until <= now || undo.as_ref().is_some_and(Response::clicked);
+        if !is_over {
+            ctx.request_repaint_after(Duration::from_secs_f64(toast.until - now));
             self.toast = Some(toast);
+            return;
+        }
+        let picture = Picture::of(ctx, shown.response.layer_id, 0..usize::MAX);
+        motion::leave(ctx, picture, motion::way_back(Some(from), place));
+        if is_done || !undo.is_some_and(|undo| undo.clicked()) {
             return;
         }
         match toast.undo {
@@ -371,16 +451,29 @@ impl App {
     }
 }
 
-/// Three slider bars.
-fn logo(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::hover());
-    for (i, (top, bottom)) in crate::LOGO_BARS.into_iter().enumerate() {
-        let x = rect.left() + rect.width() * (0.2 + 0.3 * i as f32);
-        let bar = egui::Rect::from_x_y_ranges(
-            x - 2.0..=x + 2.0,
-            rect.top() + top * rect.height()..=rect.top() + bottom * rect.height(),
-        );
-        ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
-    }
+/// The text of a message, and the button that takes back what it is about.
+fn message(ui: &mut Ui, toast: &Toast) -> Option<Response> {
+    const WIDEST: f32 = 440.0;
+    let margin = Margin {
+        left: 18,
+        right: if toast.undo.is_some() { 5 } else { 18 },
+        top: 5,
+        bottom: 5,
+    };
+    let frame = Frame::NONE.inner_margin(margin);
+    let shown = frame.show(ui, |ui| {
+        ui.set_max_width(WIDEST);
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::CONTROL_HEIGHT);
+            let room = if toast.undo.is_some() { 100.0 } else { 0.0 };
+            ui.scope(|ui| {
+                ui.set_max_width(WIDEST - room);
+                ui.add(Label::new(&toast.text).wrap());
+            });
+            let undo = toast.undo.as_ref();
+            undo.map(|_| button(ui, "실행 취소", Emphasis::Normal, true))
+        })
+        .inner
+    });
+    shown.inner
 }

@@ -4,29 +4,55 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
-    Stroke, TextStyle, Theme, Vec2, Visuals, style::WidgetVisuals, vec2,
+    Stroke, Style, TextStyle, Theme, Vec2, Visuals,
+    style::{ScrollAnimation, ScrollStyle, WidgetVisuals},
+    vec2,
 };
 
-pub const BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
-pub const SIDEBAR: Color32 = Color32::from_rgb(0x17, 0x17, 0x17);
-pub const SURFACE: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
+/// Behind everything. The title bar of Windows has it, too.
+pub const CANVAS: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
+/// Groups of rows on a page.
+pub const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
+/// What is written into is darker than what is around it.
+pub const WELL: Color32 = Color32::from_black_alpha(0x4c);
+/// The background of the logo.
 pub const RAISED: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-pub const HOVER: Color32 = Color32::from_rgb(0x31, 0x31, 0x31);
-pub const LINE: Color32 = Color32::from_rgb(0x29, 0x29, 0x29);
-pub const TRACK: Color32 = Color32::from_rgb(0x36, 0x36, 0x36);
+pub const TOOLTIP: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
+
+/// Glass takes the colour of what is behind it, too.
+pub const GLASS: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+pub const GLASS_SHEET: Color32 = Color32::from_rgb(0x22, 0x22, 0x22);
+/// The edge of glass where the shaders do not work.
+pub const RIM: Color32 = white(0x1c);
+
+/// Controls lighten what is below them, be it glass or a card.
+pub const FILL: Color32 = white(0x12);
+pub const FILL_HOVER: Color32 = white(0x1e);
+pub const FILL_PRESSED: Color32 = white(0x2a);
+pub const LINE: Color32 = white(0x12);
+pub const TRACK: Color32 = white(0x20);
+/// Of sliders and switches.
+pub const KNOB: Color32 = Color32::from_rgb(0xf2, 0xf0, 0xed);
 
 pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xeb, 0xe9);
-pub const MUTED: Color32 = Color32::from_rgb(0xa6, 0xa3, 0xa0);
+pub const MUTED: Color32 = Color32::from_rgb(0xa9, 0xa6, 0xa3);
+/// Too dark for text that somebody has to read.
 pub const FAINT: Color32 = Color32::from_rgb(0x78, 0x75, 0x72);
 
 pub const ACCENT: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x4c);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x14, 0x0c);
 pub const WARNING: Color32 = Color32::from_rgb(0xd6, 0xc0, 0x6c);
-pub const DANGER: Color32 = Color32::from_rgb(0xd8, 0x72, 0x6e);
+pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x82, 0x7c);
 
-pub const RADIUS: CornerRadius = CornerRadius::same(8);
-pub const CARD_RADIUS: CornerRadius = CornerRadius::same(12);
-pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const CARD_RADIUS: f32 = 22.0;
+/// Of fields and rows. Buttons are round.
+pub const RADIUS: f32 = 11.0;
+pub const CONTROL_HEIGHT: f32 = 34.0;
+
+/// White that lets most of what is below through.
+const fn white(alpha: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha)
+}
 
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
@@ -47,16 +73,41 @@ pub fn apply(ctx: &Context) {
             (TextStyle::Button, regular(14.0)),
             (TextStyle::Small, regular(12.0)),
             (TextStyle::Monospace, regular(14.0)),
+            (TextStyle::Name("small".into()), regular(13.0)),
         ]
         .into();
         let spacing = &mut style.spacing;
         spacing.item_spacing = vec2(8.0, 8.0);
         spacing.button_padding = vec2(12.0, 6.0);
         spacing.interact_size = Vec2::new(40.0, CONTROL_HEIGHT);
-        spacing.menu_margin = Margin::same(6);
+        spacing.menu_margin = Margin::symmetric(12, 8);
+        spacing.scroll = ScrollStyle {
+            bar_width: 5.0,
+            floating_width: 3.0,
+            bar_inner_margin: 2.0,
+            bar_outer_margin: 3.0,
+            // The text colour, made faint.
+            foreground_color: true,
+            active_handle_opacity: 0.25,
+            interact_handle_opacity: 0.4,
+            active_background_opacity: 0.0,
+            interact_background_opacity: 0.0,
+            ..ScrollStyle::floating()
+        };
+        animate(style, true);
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.35;
     });
+}
+
+/// Whether egui moves what it draws by itself: tooltips and lists that scroll.
+pub fn animate(style: &mut Style, moves: bool) {
+    style.animation_time = if moves { 0.12 } else { 0.0 };
+    style.scroll_animation = if moves {
+        ScrollAnimation::default()
+    } else {
+        ScrollAnimation::none()
+    };
 }
 
 fn fonts() -> FontDefinitions {
@@ -87,38 +138,39 @@ fn fonts() -> FontDefinitions {
 }
 
 fn visuals() -> Visuals {
+    let round = CornerRadius::from(RADIUS);
     let widget = |fill: Color32, text: Color32| WidgetVisuals {
         bg_fill: fill,
         weak_bg_fill: fill,
         bg_stroke: Stroke::NONE,
-        corner_radius: RADIUS,
+        corner_radius: round,
         fg_stroke: Stroke::new(1.0, text),
         expansion: 0.0,
     };
     let mut v = Visuals::dark();
     v.override_text_color = None;
-    v.panel_fill = BG;
-    v.window_fill = SURFACE;
+    v.panel_fill = CANVAS;
+    v.window_fill = TOOLTIP;
     v.hyperlink_color = ACCENT;
-    v.window_stroke = Stroke::new(1.0, LINE);
-    v.window_corner_radius = CARD_RADIUS;
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0, RIM);
+    v.window_corner_radius = round;
+    v.menu_corner_radius = round;
     v.window_shadow = Shadow::NONE;
     v.popup_shadow = Shadow {
         offset: [0, 6],
-        blur: 18,
+        blur: 20,
         spread: 0,
         color: Color32::from_black_alpha(110),
     };
-    v.extreme_bg_color = BG;
-    v.text_edit_bg_color = Some(BG);
+    v.extreme_bg_color = WELL;
+    v.text_edit_bg_color = Some(WELL);
     v.selection.bg_fill = ACCENT.gamma_multiply(0.30);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
-    v.widgets.noninteractive = widget(SURFACE, TEXT);
+    v.widgets.noninteractive = widget(CARD, TEXT);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-    v.widgets.inactive = widget(RAISED, TEXT);
-    v.widgets.hovered = widget(HOVER, TEXT);
-    v.widgets.active = widget(HOVER, TEXT);
-    v.widgets.open = widget(HOVER, TEXT);
+    v.widgets.inactive = widget(FILL, TEXT);
+    v.widgets.hovered = widget(FILL_HOVER, TEXT);
+    v.widgets.active = widget(FILL_PRESSED, TEXT);
+    v.widgets.open = widget(FILL_HOVER, TEXT);
     v
 }

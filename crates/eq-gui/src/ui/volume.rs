@@ -6,8 +6,8 @@ use eframe::egui::{
 };
 use eq_audio::{Level, SYSTEM_SOUNDS};
 
-use super::page::{card, column, heading, note};
-use super::widgets::{Emphasis, Icon, button, chip, icon_button, slider};
+use super::page::{caption, cell, column, footnote, group, heading, note, separator};
+use super::widgets::{Emphasis, Icon, button, chip, icon_button, level_bar, slider, text};
 use crate::mixer::DURING_CALLS;
 use crate::theme;
 
@@ -56,35 +56,49 @@ pub fn plain_name(program: &str) -> String {
 }
 
 pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
+    let mut forget = false;
     let mut action = None;
-    column(ui, |ui| {
-        card(ui, |ui| status(ui, view, &mut action));
-        card(ui, |ui| {
-            if view.rows.is_empty() {
-                note(
-                    ui,
-                    "소리를 내는 프로그램이 아직 없습니다. 게임이나 음악을 켜면 여기에 나타납니다.",
-                );
-            }
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, row) in view.rows.iter().enumerate() {
-                if i > 0 {
-                    let (line, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                    ui.painter().rect_filled(line, 0.0, theme::LINE);
+    column(
+        ui,
+        "음량",
+        |ui| forget = view.has_own && button(ui, "평소 음량으로", Emphasis::Normal, true).clicked(),
+        |ui| {
+            let (title, text) = explanation(view);
+            caption(ui, &title);
+            group(ui, "programs", |ui| {
+                if view.rows.is_empty() {
+                    cell(ui, |ui| {
+                        note(
+                            ui,
+                            "소리를 내는 프로그램이 아직 없습니다. 게임이나 음악을 켜면 여기에 나타납니다.",
+                        );
+                    });
                 }
-                if let Some(level) = channel(ui, row) {
-                    action = Some(Action::Set(row.program.into(), level));
+                for (i, row) in view.rows.iter().enumerate() {
+                    if i > 0 {
+                        separator(ui, 42.0);
+                    }
+                    if let Some(level) = channel(ui, row) {
+                        action = Some(Action::Set(row.program.into(), level));
+                    }
                 }
-            }
-        });
-        card(ui, |ui| calls(ui, view, &mut action));
-    });
+            });
+            footnote(ui, text);
+            ui.add_space(4.0);
+            group(ui, "calls", |ui| {
+                cell(ui, |ui| calls(ui, view, &mut action));
+            });
+        },
+    );
+    if forget {
+        action = Some(Action::Forget);
+    }
     action
 }
 
-fn status(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
-    let (title, text) = match view.game {
+/// Whose volumes these are, and what happens when one is changed.
+fn explanation(view: &View) -> (String, &'static str) {
+    match view.game {
         Some(game) => (
             format!("{game} 음량"),
             "지금 바꾸는 음량은 이 게임에만 기억합니다. 게임을 끄면 평소 음량으로 돌아갑니다.",
@@ -97,23 +111,19 @@ fn status(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
             "평소 음량".into(),
             "게임마다 음량을 따로 기억하려면 게임 화면에서 자동 전환을 켜세요.",
         ),
-    };
-    heading(ui, &title, text, |ui| {
-        if view.has_own && button(ui, "평소 음량으로", Emphasis::Normal, true).clicked() {
-            *action = Some(Action::Forget);
-        }
-    });
+    }
 }
 
 /// Returns a new volume.
 fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
-    const HEIGHT: f32 = 56.0;
-    const NAME_WIDTH: f32 = 196.0;
+    const HEIGHT: f32 = 60.0;
+    const NAME_WIDTH: f32 = 188.0;
     let mut level = row.level;
     let size = vec2(ui.available_width(), HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(HEIGHT);
         ui.spacing_mut().item_spacing.x = 12.0;
+        ui.add_space(14.0);
         picture(ui, row);
         let size = vec2(NAME_WIDTH, 38.0);
         ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
@@ -128,6 +138,7 @@ fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
             ui.add(Label::new(RichText::new(row.state).color(color).size(12.0)).truncate());
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(11.0);
             let (icon, label) = if level.muted {
                 (Icon::Muted, format!("{} 음소거 해제", row.name))
             } else {
@@ -136,16 +147,17 @@ fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
             if icon_button(ui, icon, &label, true).clicked() {
                 level.muted ^= true;
             }
-            let (number, _) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::hover());
-            let (text, color) = if level.muted {
-                ("꺼짐".into(), theme::FAINT)
+            let (number, _) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::hover());
+            let (words, color) = if level.muted {
+                ("꺼짐".into(), theme::MUTED)
             } else {
                 (format!("{:.0}%", level.volume * 100.0), theme::TEXT)
             };
-            ui.painter().text(
+            text(
+                ui.painter(),
                 number.right_center(),
                 Align2::RIGHT_CENTER,
-                text,
+                words,
                 theme::semibold(13.0),
                 color,
             );
@@ -164,22 +176,19 @@ fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
 fn meter(ui: &Ui, slider: Rect, peak: f32, muted: bool) {
     const FLOOR_DB: f32 = -60.0;
     let track = Rect::from_min_max(
-        pos2(slider.left() + 5.0, slider.bottom() + 1.0),
-        pos2(slider.right() - 5.0, slider.bottom() + 3.0),
+        pos2(slider.left() + 4.0, slider.bottom() + 1.0),
+        pos2(slider.right() - 4.0, slider.bottom() + 3.0),
     );
     let t = (eq_core::gain_to_db(peak) / -FLOOR_DB + 1.0).clamp(0.0, 1.0);
     let t = if muted { 0.0 } else { t };
-    let mut filled = track;
-    filled.max.x = track.left() + track.width() * t;
-    let round = CornerRadius::same(1);
-    ui.painter().rect_filled(track, round, theme::RAISED);
-    ui.painter().rect_filled(filled, round, theme::MUTED);
+    level_bar(ui.painter(), track, t, theme::MUTED);
 }
 
 /// The icon of the program, or its first letter.
 fn picture(ui: &mut Ui, row: &Row) {
     let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-    ui.painter().rect_filled(rect, theme::RADIUS, theme::RAISED);
+    let round = CornerRadius::from(theme::RADIUS);
+    ui.painter().rect_filled(rect, round, theme::FILL);
     match row.icon {
         Some(icon) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

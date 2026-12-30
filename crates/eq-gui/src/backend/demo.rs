@@ -26,6 +26,10 @@ pub struct Log {
     pub verified: usize,
     pub opened: Vec<&'static str>,
     pub hidden: bool,
+    /// Nothing plays.
+    pub quiet: bool,
+    /// The user has turned animations off.
+    pub still: bool,
     pub tray: TrayMenu,
     pub tray_explained: usize,
     /// To be picked from the menu.
@@ -136,7 +140,7 @@ impl Backend for DemoBackend {
         };
         Status {
             state,
-            peak: 0.4,
+            peak: if self.log.borrow().quiet { 0.0 } else { 0.4 },
             limiter_gain: 1.0,
             latency_ms: 31.0,
             rebuffers: 0,
@@ -145,10 +149,11 @@ impl Backend for DemoBackend {
 
     fn take_samples(&mut self, samples: &mut Vec<f32>) -> u32 {
         samples.clear();
+        let volume = if self.log.borrow().quiet { 0.0 } else { 0.3 };
         for _ in 0..1600 {
             self.phase = self.phase.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let noise = (self.phase >> 16 & 0x7fff) as f32 / 32_768.0 - 0.5;
-            samples.extend([noise * 0.3; 2]);
+            samples.extend([noise * volume; 2]);
         }
         48_000
     }
@@ -299,6 +304,10 @@ impl Backend for DemoBackend {
     fn set_autostart(&mut self, on: bool) -> io::Result<()> {
         self.log.borrow_mut().autostart = on;
         Ok(())
+    }
+
+    fn has_animations(&self) -> bool {
+        !self.log.borrow().still
     }
 
     fn is_hidden(&self) -> bool {

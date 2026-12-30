@@ -1,15 +1,20 @@
 //! Modal dialogs.
 
 use eframe::egui::{
-    self, Align, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, ScrollArea,
-    Sense, Stroke, TextEdit, Ui, vec2,
+    self, Align, Color32, Context, CornerRadius, Frame, Id, Key, LayerId, Layout, Margin, Modal,
+    Order, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
 use eq_core::Profile;
 use eq_voice::Enroller;
 
+use super::glass::Look;
+use super::menus::choice;
+use super::motion::{self, Picture, Spring};
 use super::page;
-use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress, switch};
+use super::widgets::{
+    Emphasis, Icon, button, close_button, paint_icon, progress, switch, text, wide_button,
+};
 use crate::model::{OutputMethod, Session};
 use crate::theme;
 use crate::voice::Enrollment;
@@ -31,7 +36,7 @@ pub enum Dialog {
     Microphone,
     /// Learning the user's voice.
     Enroll,
-    /// Authors and licences of the networks and the font.
+    /// Authors and licences of the networks, some presets and the font.
     Credits,
 }
 
@@ -85,84 +90,129 @@ pub struct System<'a> {
     pub enroll_error: Option<&'a str>,
 }
 
-/// Shows the dialog and returns what happened in it.
+/// Darkens everything behind a dialog.
+pub fn dim(ctx: &Context, is_open: bool) {
+    let t = motion::on(ctx, Id::new("dim"), is_open, Spring::SMOOTH);
+    if t > 0.0 {
+        let layer = LayerId::new(Order::Middle, Id::new("dim"));
+        let color = Color32::from_black_alpha((120.0 * t) as u8);
+        ctx.layer_painter(layer)
+            .rect_filled(ctx.content_rect(), 0.0, color);
+    }
+}
+
+/// Shows the dialog and returns what happened in it. It grows out of what was clicked,
+/// if that is known.
 pub fn show(
     ctx: &Context,
     dialog: &mut Dialog,
     session: &mut Session,
     system: &System,
     just_opened: bool,
+    from: Option<Rect>,
 ) -> Outcome {
     let width = match dialog {
-        Dialog::Output | Dialog::Microphone | Dialog::Enroll | Dialog::Credits => 500.0,
-        _ => 380.0,
+        Dialog::Output | Dialog::Microphone | Dialog::Enroll | Dialog::Credits => 480.0,
+        _ => 340.0,
     };
-    let modal = Modal::new(Id::new("dialog"))
-        .backdrop_color(Color32::from_black_alpha(150))
-        .frame(
-            Frame::new()
-                .fill(theme::SURFACE)
-                .stroke(Stroke::new(1.0, theme::LINE))
-                .corner_radius(14)
-                .inner_margin(Margin::same(24)),
-        )
+    let id = Id::new("dialog");
+    let modal = Modal::new(id)
+        .area(Modal::default_area(id).fade_in(false))
+        .backdrop_color(Color32::TRANSPARENT)
+        .frame(Frame::NONE)
         .show(ctx, |ui| {
-            ui.set_width(width);
-            match dialog {
-                Dialog::Output => output(ui, session, system),
-                Dialog::SaveAs(name, profile, owner) => {
-                    match name_form(ui, "새 프리셋 저장", name, just_opened) {
-                        Form::Submit => {
-                            Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone())
-                        }
-                        Form::Cancel => Outcome::Close,
-                        Form::Editing => Outcome::Open,
-                    }
-                }
-                Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, just_opened)
-                {
-                    Form::Submit => Outcome::Rename {
-                        id: id.clone(),
-                        name: name.trim().into(),
-                    },
-                    Form::Cancel => Outcome::Close,
-                    Form::Editing => Outcome::Open,
-                },
-                Dialog::ConfirmClose {
-                    relaying,
-                    microphone,
-                } => confirm_close(ui, *relaying, *microphone),
-                Dialog::Microphone => microphone(ui, system),
-                Dialog::Enroll => enroll(ui, system),
-                Dialog::Credits => credits(ui),
-            }
+            motion::emerge(ui, id.with("sheet"), from, Look::SHEET, |ui| {
+                Frame::NONE
+                    .inner_margin(Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        content(ui, dialog, session, system, just_opened)
+                    })
+                    .inner
+            })
         });
+    let (mut outcome, place) = modal.inner;
     // A click next to the dialog must not discard what the user has entered.
     let keeps_input = matches!(
         dialog,
         Dialog::Enroll | Dialog::SaveAs(..) | Dialog::Rename { .. }
     );
     let missed = keeps_input && modal.backdrop_response.clicked();
-    if matches!(modal.inner, Outcome::Open) && !missed && modal.should_close() {
-        return Outcome::Close;
+    let escaped = ctx.input(|i| i.key_pressed(Key::Escape)) && modal.is_top_modal;
+    let should_close = escaped || modal.backdrop_response.clicked();
+    if matches!(outcome, Outcome::Open) && !missed && should_close && !modal.any_popup_open {
+        outcome = Outcome::Close;
     }
-    modal.inner
+    if !outcome.keeps_open() {
+        let picture = Picture::of(ctx, modal.response.layer_id, 0..usize::MAX);
+        motion::leave(ctx, picture, motion::way_back(from, place));
+    }
+    outcome
+}
+
+fn content(
+    ui: &mut Ui,
+    dialog: &mut Dialog,
+    session: &mut Session,
+    system: &System,
+    just_opened: bool,
+) -> Outcome {
+    match dialog {
+        Dialog::Output => output(ui, session, system),
+        Dialog::SaveAs(name, profile, owner) => {
+            match name_form(ui, "새 프리셋 저장", name, just_opened) {
+                Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone()),
+                Form::Cancel => Outcome::Close,
+                Form::Editing => Outcome::Open,
+            }
+        }
+        Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, just_opened) {
+            Form::Submit => Outcome::Rename {
+                id: id.clone(),
+                name: name.trim().into(),
+            },
+            Form::Cancel => Outcome::Close,
+            Form::Editing => Outcome::Open,
+        },
+        Dialog::ConfirmClose {
+            relaying,
+            microphone,
+        } => confirm_close(ui, *relaying, *microphone),
+        Dialog::Microphone => microphone(ui, system),
+        Dialog::Enroll => enroll(ui, system),
+        Dialog::Credits => credits(ui),
+    }
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::semibold(18.0)));
+    ui.label(RichText::new(text).font(theme::semibold(20.0)));
 }
 
 fn muted(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(theme::MUTED));
 }
 
-/// Right aligned buttons; `add` runs from right to left.
-fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.add_space(12.0);
-    let size = vec2(ui.available_width(), theme::CONTROL_HEIGHT);
-    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), add)
-        .inner
+/// Large buttons next to each other. Returns the one that was clicked.
+fn footer(ui: &mut Ui, buttons: &[(&str, Emphasis, bool)]) -> Option<usize> {
+    const GAP: f32 = 10.0;
+    ui.add_space(10.0);
+    let count = buttons.len() as f32;
+    let width = (ui.available_width() - GAP * (count - 1.0)) / count;
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (i, (name, emphasis, enabled)) in buttons.iter().enumerate() {
+            if wide_button(ui, name, width, *emphasis, *enabled).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
+/// The only thing to do. Returns whether it was clicked.
+fn main_button(ui: &mut Ui, name: &str) -> bool {
+    footer(ui, &[(name, Emphasis::Primary, true)]).is_some()
 }
 
 enum Form {
@@ -177,7 +227,8 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
     let mut output = TextEdit::singleline(name)
         .hint_text("프리셋 이름")
         .char_limit(40)
-        .margin(Margin::symmetric(12, 8))
+        .margin(Margin::symmetric(14, 11))
+        .font(theme::regular(15.0))
         .desired_width(f32::INFINITY)
         .show(ui);
     if just_opened {
@@ -192,16 +243,16 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, just_opened: bool) -
     }
     let entered = output.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let valid = !name.trim().is_empty();
-    footer(ui, |ui| {
-        let save = button(ui, "저장", Emphasis::Primary, valid);
-        if valid && (save.clicked() || entered) {
-            Form::Submit
-        } else if button(ui, "취소", Emphasis::Normal, true).clicked() {
-            Form::Cancel
-        } else {
-            Form::Editing
-        }
-    })
+    let buttons = [
+        ("취소", Emphasis::Normal, true),
+        ("저장", Emphasis::Primary, valid),
+    ];
+    match footer(ui, &buttons) {
+        Some(0) => Form::Cancel,
+        Some(_) => Form::Submit,
+        None if valid && entered => Form::Submit,
+        None => Form::Editing,
+    }
 }
 
 fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
@@ -219,17 +270,25 @@ fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
             "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다.",
         );
     }
-    footer(ui, |ui| {
-        if button(ui, "창만 닫기", Emphasis::Primary, true).clicked() {
-            Outcome::Hide
-        } else if button(ui, "종료", Emphasis::Normal, true).clicked() {
-            Outcome::Quit
-        } else if button(ui, "취소", Emphasis::Normal, true).clicked() {
-            Outcome::Close
-        } else {
-            Outcome::Open
-        }
-    })
+    let buttons = [
+        ("취소", Emphasis::Normal, true),
+        ("종료", Emphasis::Normal, true),
+        ("창만 닫기", Emphasis::Primary, true),
+    ];
+    match footer(ui, &buttons) {
+        Some(0) => Outcome::Close,
+        Some(1) => Outcome::Quit,
+        Some(_) => Outcome::Hide,
+        None => Outcome::Open,
+    }
+}
+
+/// A darker area for something to read or to choose from.
+fn well(margin: i8) -> Frame {
+    Frame::NONE
+        .fill(theme::WELL)
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(margin))
 }
 
 /// Title with a close button, returns whether it was clicked.
@@ -237,7 +296,7 @@ fn closable_title(ui: &mut Ui, text: &str) -> bool {
     ui.horizontal(|ui| {
         title(ui, text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            icon_button(ui, Icon::Close, "닫기", true).clicked()
+            close_button(ui, "닫기").clicked()
         })
         .inner
     })
@@ -289,10 +348,7 @@ fn select_device(ui: &mut Ui, place: &str, device: &Device) -> Option<Outcome> {
             "재부팅하라는 안내가 나오면 PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
         ],
     );
-    footer(ui, |ui| {
-        button(ui, "설정 시작", Emphasis::Primary, true).clicked()
-    })
-    .then_some(Outcome::OpenDeviceSelector)
+    main_button(ui, "설정 시작").then_some(Outcome::OpenDeviceSelector)
 }
 
 /// Tells that Equalizer APO is installed on the device.
@@ -325,17 +381,13 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
         ),
     );
     ui.add_space(8.0);
-    Frame::new()
-        .fill(theme::BG)
-        .corner_radius(theme::RADIUS)
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for line in READING.lines() {
-                ui.label(RichText::new(line).size(15.0));
-            }
-        });
+    well(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+        for line in READING.lines() {
+            ui.label(RichText::new(line).size(15.0));
+        }
+    });
     ui.add_space(8.0);
     let Some(enrollment) = system.enrollment else {
         let label = if let Some(problem) = system.enroll_error {
@@ -344,10 +396,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
         } else {
             "읽기 시작"
         };
-        let start = footer(ui, |ui| {
-            button(ui, label, Emphasis::Primary, true).clicked()
-        });
-        return if start {
+        return if main_button(ui, label) {
             Outcome::StartEnrollment
         } else {
             Outcome::Open
@@ -364,10 +413,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
         ),
     };
     ui.label(RichText::new(text).color(color));
-    let cancel = footer(ui, |ui| {
-        button(ui, "취소", Emphasis::Normal, true).clicked()
-    });
-    if cancel {
+    if footer(ui, &[("취소", Emphasis::Normal, true)]).is_some() {
         Outcome::Close
     } else {
         Outcome::Open
@@ -399,28 +445,27 @@ const LICENSES: [&str; 4] = [
 ];
 
 fn credits(ui: &mut Ui) -> Outcome {
+    const LICENSES_HEIGHT: f32 = 130.0;
     if closable_title(ui, "오픈 소스 정보") {
         return Outcome::Close;
     }
     for [name, purpose, author] in CREDITS {
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         ui.label(RichText::new(format!("{name} · {purpose}")).font(theme::semibold(14.0)));
+        ui.add_space(-5.0);
         ui.label(RichText::new(author).color(theme::MUTED).size(13.0));
     }
     ui.add_space(8.0);
-    Frame::new()
-        .fill(theme::BG)
-        .corner_radius(theme::RADIUS)
-        .inner_margin(Margin::same(12))
-        .show(ui, |ui| {
-            ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for text in LICENSES {
-                    ui.label(RichText::new(text).color(theme::MUTED).size(11.0));
-                    ui.add_space(12.0);
-                }
-            });
+    well(12).show(ui, |ui| {
+        let list = ScrollArea::vertical().max_height(LICENSES_HEIGHT);
+        list.min_scrolled_height(LICENSES_HEIGHT).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for text in LICENSES {
+                ui.label(RichText::new(text).color(theme::MUTED).size(11.0));
+                ui.add_space(12.0);
+            }
         });
+    });
     Outcome::Open
 }
 
@@ -489,9 +534,10 @@ fn steps(ui: &mut Ui, steps: &[&str]) {
     for (i, step) in steps.iter().enumerate() {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-            ui.painter()
-                .circle_filled(rect.center(), 11.0, theme::RAISED);
-            ui.painter().text(
+            let painter = ui.painter();
+            painter.circle_filled(rect.center(), 11.5, theme::FILL_HOVER);
+            text(
+                painter,
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 i + 1,
@@ -513,7 +559,7 @@ fn check(ui: &mut Ui, ok: bool, text: &str, action: Option<&str>) -> bool {
         } else {
             (Icon::Warning, theme::WARNING)
         };
-        paint_icon(ui, rect, icon, color);
+        paint_icon(ui.painter(), rect, icon, color);
         ui.label(text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             action.is_some_and(|label| button(ui, label, Emphasis::Normal, true).clicked())
@@ -539,10 +585,7 @@ fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
             "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
         ],
     );
-    footer(ui, |ui| {
-        button(ui, "다운로드 페이지", Emphasis::Primary, true).clicked()
-    })
-    .then_some(Outcome::OpenApoWebsite)
+    main_button(ui, "다운로드 페이지").then_some(Outcome::OpenApoWebsite)
 }
 
 fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
@@ -559,10 +602,8 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
             ui,
             "다른 헤드폰이나 스피커로 들으려면 Windows 소리 설정에서 바꾸세요.",
         );
-        return footer(ui, |ui| {
-            button(ui, "소리 설정 열기", Emphasis::Normal, true).clicked()
-        })
-        .then_some(Outcome::OpenSoundSettings);
+        return footer(ui, &[("소리 설정 열기", Emphasis::Normal, true)])
+            .map(|_| Outcome::OpenSoundSettings);
     }
     muted(
         ui,
@@ -581,17 +622,20 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
     );
     ui.add_space(8.0);
     ui.label(RichText::new("실제로 듣는 장치").font(theme::semibold(13.0)));
-    for device in system.devices {
-        let selected = output.as_ref() == Some(&device.id);
-        let label = if device.is_default {
-            format!("{}  (현재 기본 출력)", device.name)
-        } else {
-            device.name.clone()
-        };
-        if ui.radio(selected, label).clicked() {
-            *output = Some(device.id.clone());
+    well(4).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for device in system.devices {
+            let selected = output.as_ref() == Some(&device.id);
+            let label = if device.is_default {
+                format!("{}  (현재 기본 출력)", device.name)
+            } else {
+                device.name.clone()
+            };
+            if choice(ui, &label, selected).clicked() {
+                *output = Some(device.id.clone());
+            }
         }
-    }
+    });
     ui.add_space(4.0);
     let default = system.devices.iter().find(|d| d.is_default);
     match (&system.status.state, default) {
@@ -618,10 +662,9 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
                 "Windows 기본 출력을 다른 장치로 바꾸세요",
                 Some("소리 설정 열기"),
             );
-            ui.label(
-                RichText::new("스피커나 헤드폰이 연결되지 않은 장치를 기본 출력으로 쓰면 소리가 겹치지 않습니다.")
-                    .small()
-                    .color(theme::MUTED),
+            page::note(
+                ui,
+                "스피커나 헤드폰이 연결되지 않은 장치를 기본 출력으로 쓰면 소리가 겹치지 않습니다.",
             );
             open.then_some(Outcome::OpenSoundSettings)
         }
