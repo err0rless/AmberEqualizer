@@ -15,8 +15,6 @@ pub const CANVAS: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 pub const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 /// What is written into is darker than what is around it.
 pub const WELL: Color32 = Color32::from_black_alpha(0x4c);
-/// The background of the logo.
-pub const RAISED: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 pub const TOOLTIP: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 
 /// Glass takes the colour of what is behind it, too.

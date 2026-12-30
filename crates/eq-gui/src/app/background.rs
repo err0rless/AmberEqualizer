@@ -39,7 +39,7 @@ impl App {
         let groups = groups.map(|(_, group)| group.into_iter().map(entry).collect());
         let presets = groups.filter(|group: &Vec<_>| !group.is_empty()).collect();
         self.backend.set_tray(TrayMenu {
-            title: format!("{} · {state}", crate::TITLE),
+            title: format!("{} · {state}", crate::logo::NAME),
             equalizer: session.enabled,
             microphone: session.microphone.enabled,
             preset: session.preset_id.clone(),

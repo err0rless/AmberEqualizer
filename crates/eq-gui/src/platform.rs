@@ -129,10 +129,10 @@ fn autostart_command() -> io::Result<String> {
 pub fn autostart() -> bool {
     let entry = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(RUN_KEY)
-        .and_then(|key| key.get_value::<String, _>(crate::TITLE));
+        .and_then(|key| key.get_value::<String, _>(crate::ID));
     let switched_off = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(APPROVED_KEY)
-        .and_then(|key| key.get_raw_value(crate::TITLE))
+        .and_then(|key| key.get_raw_value(crate::ID))
         .is_ok_and(|value| value.bytes.first().is_some_and(|flags| flags % 2 == 1));
     !switched_off && matches!((entry, autostart_command()), (Ok(entry), Ok(own)) if entry == own)
 }
@@ -140,7 +140,7 @@ pub fn autostart() -> bool {
 pub fn set_autostart(on: bool) -> io::Result<()> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = user.create_subkey(RUN_KEY)?;
-    let delete = |key: &RegKey| match key.delete_value(crate::TITLE) {
+    let delete = |key: &RegKey| match key.delete_value(crate::ID) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     };
@@ -150,7 +150,7 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
     if let Ok(approved) = user.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
         delete(&approved)?;
     }
-    key.set_value(crate::TITLE, &autostart_command()?)
+    key.set_value(crate::ID, &autostart_command()?)
 }
 
 /// The window of the app, usable from every thread.

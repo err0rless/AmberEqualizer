@@ -1,11 +1,23 @@
-//! Embeds the plugin library, whose path is given by `RUST_EQ_BRIDGE`.
+//! Embeds the plugin library, whose path is given by `RUST_EQ_BRIDGE`, and what Windows
+//! shows of the program file.
 
 use std::path::PathBuf;
 use std::{env, fs};
 
+#[path = "src/logo.rs"]
+mod logo;
+#[path = "build/resources.rs"]
+mod resources;
+
+/// From the title bar to the largest view of the Explorer, at all usual scales.
+const ICON_SIZES: [u16; 9] = [16, 20, 24, 32, 40, 48, 64, 96, 256];
+
 fn main() {
     println!("cargo::rerun-if-env-changed=RUST_EQ_BRIDGE");
-    let target = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo")).join("eq_bridge.dll");
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=build");
+    println!("cargo::rerun-if-changed=src/logo.rs");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo"));
     let library = match env::var("RUST_EQ_BRIDGE") {
         Ok(path) => {
             println!("cargo::rerun-if-changed={path}");
@@ -14,5 +26,16 @@ fn main() {
         // The app then runs without the features that need the plugin.
         Err(_) => Vec::new(),
     };
-    fs::write(target, library).expect("OUT_DIR is writable");
+    fs::write(out.join("eq_bridge.dll"), library).expect("OUT_DIR is writable");
+
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let part = |name| env::var(name).ok()?.parse().ok();
+        let version = ["MAJOR", "MINOR", "PATCH"]
+            .map(|name| part(format!("CARGO_PKG_VERSION_{name}")).expect("set by cargo"));
+        let icon = |size: u16| logo::paint(size.into());
+        let file = out.join("rust-eq.res");
+        let data = resources::compile(logo::NAME, "rust-eq.exe", version, &ICON_SIZES, icon);
+        fs::write(&file, data).expect("OUT_DIR is writable");
+        println!("cargo::rustc-link-arg-bins={}", file.display());
+    }
 }
