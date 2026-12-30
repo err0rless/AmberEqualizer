@@ -29,7 +29,8 @@ pub(super) enum Check {
 /// What has been found out so far.
 #[derive(Default)]
 pub(super) struct Observed {
-    facts: Facts,
+    /// Unless Windows did not tell.
+    facts: Option<Facts>,
     /// Commands of others in the setup of Equalizer APO.
     foreign: usize,
     /// The sound of the output gets to Equalizer APO, if that is known.
@@ -41,7 +42,7 @@ const PROBE_SECONDS: usize = 3;
 
 impl App {
     pub(super) fn start_check(&mut self) {
-        let facts = self.backend.facts().unwrap_or_default();
+        let facts = self.backend.facts().ok();
         let uses_apo = self.model.session.method == OutputMethod::Apo;
         let foreign = if uses_apo && self.backend.apo_installed() {
             self.backend.verify_apo().unwrap_or_default()
@@ -88,7 +89,20 @@ impl App {
     fn findings(&self, observed: &Observed) -> Vec<Finding> {
         let mut findings = self.sound_findings(observed);
         if self.model.session.microphone.enabled {
-            findings.extend(self.microphone_findings(&observed.facts));
+            findings.extend(self.microphone_findings(observed.facts.as_ref()));
+        }
+        if observed.facts.is_none() {
+            findings.push(Finding::new(
+                Verdict::Note,
+                tr(
+                    "Windows의 소리 상태를 일부 확인하지 못했습니다",
+                    "Couldn't check everything about the sound in Windows",
+                ),
+                tr(
+                    "프로그램이 쓰는 장치와 오디오 향상 설정은 결과에 없습니다. 다시 점검하세요.",
+                    "The devices that programs use and the audio enhancements are missing here. Check again.",
+                ),
+            ));
         }
         findings
     }
@@ -146,7 +160,8 @@ impl App {
             return findings;
         }
 
-        let facts = &observed.facts;
+        let unknown = Facts::default();
+        let facts = observed.facts.as_ref().unwrap_or(&unknown);
         if facts.effects_off.contains(&output.id) {
             findings.push(effects_off(output));
         } else {
@@ -220,7 +235,7 @@ impl App {
         findings
     }
 
-    fn microphone_findings(&self, facts: &Facts) -> Vec<Finding> {
+    fn microphone_findings(&self, facts: Option<&Facts>) -> Vec<Finding> {
         use Verdict::*;
         let mut findings = Vec::new();
         if let Some(notice) = self.microphone_notice() {
@@ -231,6 +246,9 @@ impl App {
             return findings;
         };
         let name = &microphone.name;
+        let is_known = facts.is_some();
+        let unknown = Facts::default();
+        let facts = facts.unwrap_or(&unknown);
         if facts.effects_off.contains(&microphone.id) {
             findings.push(effects_off(microphone));
         }
@@ -270,6 +288,7 @@ impl App {
                 ),
                 tr("PC를 재부팅하세요.", "Restart your PC."),
             ),
+            (false, false) if !is_known => return findings,
             (false, false) => Finding::new(
                 Note,
                 tr(

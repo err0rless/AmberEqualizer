@@ -40,6 +40,8 @@ pub struct Log {
     pub commands: Vec<TrayCommand>,
     pub running: Vec<String>,
     pub facts: Facts,
+    /// Windows does not tell them.
+    pub no_facts: bool,
     /// Commands of others in the setup of Equalizer APO.
     pub foreign: usize,
     /// Output that should prove that it is processed.
@@ -223,7 +225,11 @@ impl Backend for DemoBackend {
     }
 
     fn facts(&self) -> Result<Facts, String> {
-        Ok(self.log.borrow().facts.clone())
+        let log = self.log.borrow();
+        match log.no_facts {
+            true => Err("demo".into()),
+            false => Ok(log.facts.clone()),
+        }
     }
 
     fn open_apo_device_selector(&self) -> io::Result<()> {
