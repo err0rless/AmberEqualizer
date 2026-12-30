@@ -1,8 +1,8 @@
 //! The sound, the curve that shapes it, and a knob for every band.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Key, Pos2, Rect, Response, Sense,
-    Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Key, Pos2, Rangef, Rect,
+    Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges};
 
@@ -71,6 +71,8 @@ const BOTTOM: f32 = 24.0;
 const VALUES: f32 = 13.0;
 const FREQUENCIES: f32 = 14.0;
 const NAMES: f32 = 34.0;
+/// The lines of the grid.
+const GRID: [f32; 5] = [-12.0, -6.0, 0.0, 6.0, 12.0];
 
 #[derive(Clone, Copy)]
 struct Scale {
@@ -218,6 +220,7 @@ impl Graph {
         painting.lines(live);
         painting.curve();
         painting.knobs(id);
+        painting.decibels(id);
         painting.labels();
 
         let menu_band = self.menu_band;
@@ -588,6 +591,23 @@ impl Looks {
     }
 }
 
+/// From a line of the grid to the middle of its number. That is above it, unless the
+/// curve passes there and not below.
+fn aside(line: f32, curve: Rangef) -> f32 {
+    const WAY: f32 = 9.0;
+    /// Half of the height that a number needs.
+    const HALF: f32 = 8.0;
+    let is_free = |way: f32| {
+        let middle = line + way;
+        curve.max <= middle - HALF || curve.min >= middle + HALF
+    };
+    if !is_free(-WAY) && is_free(WAY) {
+        WAY
+    } else {
+        -WAY
+    }
+}
+
 struct Painting<'a> {
     ui: &'a Ui,
     places: Places,
@@ -615,32 +635,62 @@ impl Painting<'_> {
 
     fn grid(&self) {
         let painter = self.painter();
-        let window = self.places.window;
-        for db in [-12.0, -6.0, 0.0, 6.0, 12.0f32] {
-            let y = self.scale.y(db);
+        for db in GRID {
             let color = if db == 0.0 {
                 theme::FILL_PRESSED
             } else {
                 theme::LINE.gamma_multiply(0.7)
             };
-            painter.hline(window.x_range(), y, Stroke::new(1.0, color));
-            let label = if db == 0.0 {
+            let window = self.places.window.x_range();
+            painter.hline(window, self.scale.y(db), Stroke::new(1.0, color));
+        }
+    }
+
+    /// The numbers of the grid. They step aside for the curve.
+    fn decibels(&self, id: egui::Id) {
+        let painter = self.painter();
+        let right = self.scale.rect.left() - 16.0;
+        let curve = self.curve_between(right - 20.0, right);
+        for db in GRID {
+            let line = self.scale.y(db);
+            let id = id.with(("number", db as i32));
+            let way = aside(line, curve);
+            let way = motion::follow(self.ui.ctx(), id, way, Spring::SNAPPY);
+            let at = pos2(right, line + way);
+            let number = if db == 0.0 {
                 "0".into()
             } else {
                 format!("{db:+.0}")
             };
-            // Above the line, where the curve does not lie on it when it is flat.
-            let at = pos2(self.scale.rect.left() - 16.0, y - 9.0);
-            let font = theme::regular(11.0);
-            text(
-                &painter,
-                at,
-                Align2::RIGHT_CENTER,
-                label,
-                font,
-                theme::MUTED,
-            );
+            let (font, color) = (theme::regular(11.0), self.shade(at));
+            text(&painter, at, Align2::RIGHT_CENTER, number, font, color);
         }
+    }
+
+    /// The highest and the lowest place of the curve there, once it has arrived.
+    fn curve_between(&self, left: f32, right: f32) -> Rangef {
+        let [from, to] = [left, right].map(|x| Curve::index(self.places.window, x));
+        let values = self.looks.full.values.get(from..=to).unwrap_or_default();
+        let heights = values.iter().map(|db| {
+            let is_flat = self.looks.state.is_original;
+            self.scale.y(if is_flat { 0.0 } else { *db })
+        });
+        heights.fold(Rangef::NOTHING, |range, y| {
+            Rangef::new(range.min.min(y), range.max.max(y))
+        })
+    }
+
+    /// The colour of a number. It is brighter where the one of the curve lies behind it.
+    fn shade(&self, at: Pos2) -> Color32 {
+        let zero = self.scale.y(0.0);
+        let curve = self.curve_between(at.x, at.x);
+        let is_covered = if at.y > zero {
+            curve.max > at.y
+        } else {
+            curve.min < at.y
+        };
+        let more = if is_covered { 0.3 } else { 0.0 };
+        theme::MUTED.lerp_to_gamma(theme::TEXT, more)
     }
 
     fn spectrum(&self, spectrum: &Analyzer) {
@@ -813,16 +863,17 @@ impl Painting<'_> {
             } else {
                 "자름".into()
             };
-            let color = if is_marked && band.enabled {
-                theme::TEXT
-            } else {
-                theme::MUTED
+            let color = |at: Pos2| {
+                if is_marked && band.enabled {
+                    theme::TEXT
+                } else {
+                    self.shade(at)
+                }
             };
             let is_neutral = band.kind.has_gain() && band.gain_db == 0.0;
             if (is_marked || !is_neutral) && has_room(&mut above, x, 34.0) {
                 let at = pos2(x, top - VALUES);
-                let color = color.gamma_multiply(clear);
-                let font = theme::semibold(12.0);
+                let (font, color) = (theme::semibold(12.0), color(at).gamma_multiply(clear));
                 text(&painter, at, Align2::CENTER_CENTER, value, font, color);
             }
             if has_room(&mut below, x, 30.0) {
@@ -833,25 +884,19 @@ impl Painting<'_> {
                     theme::regular(12.0)
                 };
                 let freq = short_freq(band.freq);
-                text(&painter, at, Align2::CENTER_CENTER, freq, font, color);
+                text(&painter, at, Align2::CENTER_CENTER, freq, font, color(at));
             }
         }
         for freq in [
             20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0,
         ] {
-            let x = self.scale.x(freq);
-            if has_room(&mut below, x, 40.0) {
-                let at = pos2(x, bottom + FREQUENCIES);
-                let font = theme::regular(11.0);
+            let at = pos2(self.scale.x(freq), bottom + FREQUENCIES);
+            let curve = self.curve_between(at.x - 10.0, at.x + 10.0);
+            let is_crossed = curve.min < at.y + 8.0 && curve.max > at.y - 8.0;
+            if !is_crossed && has_room(&mut below, at.x, 40.0) {
+                let (font, color) = (theme::regular(11.0), self.shade(at));
                 let freq = short_freq(freq);
-                text(
-                    &painter,
-                    at,
-                    Align2::CENTER_CENTER,
-                    freq,
-                    font,
-                    theme::MUTED,
-                );
+                text(&painter, at, Align2::CENTER_CENTER, freq, font, color);
             }
         }
         // Rough guide for people who do not think in frequencies.
@@ -864,15 +909,8 @@ impl Painting<'_> {
             let (left, right) = (self.scale.x(low), self.scale.x(high));
             let y = bottom + NAMES;
             let at = pos2((left + right) / 2.0, y);
-            let font = theme::regular(11.5);
-            let name = text(
-                &painter,
-                at,
-                Align2::CENTER_CENTER,
-                name,
-                font,
-                theme::MUTED,
-            );
+            let (font, color) = (theme::regular(11.5), self.shade(at));
+            let name = text(&painter, at, Align2::CENTER_CENTER, name, font, color);
             let stroke = Stroke::new(1.0, theme::FILL_PRESSED);
             painter.hline(left..=name.left() - 8.0, y, stroke);
             painter.hline(name.right() + 8.0..=right, y, stroke);
@@ -917,6 +955,19 @@ mod tests {
         assert_eq!(tidy_gain(-3.16), -3.2);
         assert_eq!(scroll_q(12.0, -3.0), 12.0);
         assert!(scroll_q(1.0, 1.0) < 1.0);
+    }
+
+    #[test]
+    fn a_number_steps_aside_for_the_curve() {
+        let above = aside(100.0, Rangef::NOTHING);
+        assert!(above < 0.0);
+        // A flat curve lies on the line.
+        assert_eq!(aside(100.0, Rangef::point(100.0)), above);
+        assert_eq!(aside(100.0, Rangef::point(100.0 + above)), -above);
+        assert_eq!(aside(100.0, Rangef::new(86.0, 99.0)), -above);
+        assert_eq!(aside(100.0, Rangef::point(100.0 - above)), above);
+        // It passes everywhere.
+        assert_eq!(aside(100.0, Rangef::new(20.0, 180.0)), above);
     }
 
     #[test]

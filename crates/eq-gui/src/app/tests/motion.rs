@@ -333,3 +333,32 @@ fn the_source_of_a_preset_is_never_cut_off() {
         assert!(is_whole, "{description}");
     }
 }
+
+#[test]
+fn the_curve_never_strikes_out_a_number() {
+    let mut ui = quiet("numbers", |b| b.log.borrow_mut().still = true);
+    ui.app().model.select_preset("factory.rock");
+    let step = 0.3;
+    for gain in (0..=50).map(|i| i as f32 * step) {
+        ui.app().model.session.profile.bands[0].gain_db = gain;
+        ui.harness.run_steps(2);
+        let shapes = || ui.harness.output().shapes.iter().map(|s| &s.shape);
+        let curve = shapes().find_map(|shape| match shape {
+            Shape::Path(path) if path.stroke.width == 2.4 => Some(&path.points),
+            _ => None,
+        });
+        let curve = curve.expect("the curve");
+        for number in ["0", "+6", "+12"] {
+            let place = shapes().find_map(|shape| match shape {
+                Shape::Text(text) if text.galley.text() == number => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            });
+            // The digits are lower than their line of text.
+            let place = place.expect(number).shrink2(vec2(0.0, 3.0));
+            let is_free = curve.iter().all(|at| !place.contains(*at));
+            assert!(is_free, "{number} with {gain} dB");
+        }
+    }
+}
