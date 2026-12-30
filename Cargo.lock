@@ -961,6 +961,7 @@ dependencies = [
 name = "eq-voice"
 version = "0.1.0"
 dependencies = [
+ "eq-core",
  "hound",
  "realfft",
  "serde",

@@ -76,6 +76,42 @@ fn factory_presets() -> Vec<Preset> {
                 ]),
             ),
         ),
+        // The studies behind these two are about hearing directions, not about the
+        // games: nobody has published measurements of their sounds. So they stay
+        // gentle and leave everything above 5 kHz alone, where the ear finds out
+        // what is in front, behind and above.
+        preset(
+            "overwatch",
+            "오버워치",
+            game,
+            "폭발음을 줄이고 발소리와 궁극기 대사를 또렷하게 합니다",
+            leveled(
+                0.2,
+                bands(&[
+                    (HighPass, 30.0, 0.0, 0.71),
+                    (LowShelf, 120.0, -4.0, 0.71),
+                    (Peak, 300.0, -1.5, 1.0),
+                    (Peak, 2200.0, 2.0, 0.9),
+                    (Peak, 3500.0, 1.5, 1.2),
+                ]),
+            ),
+        ),
+        preset(
+            "battlegrounds",
+            "배틀그라운드",
+            game,
+            "차량과 폭격 소리를 줄이고 발소리를 키웁니다",
+            leveled(
+                0.15,
+                bands(&[
+                    (HighPass, 35.0, 0.0, 0.71),
+                    (LowShelf, 90.0, -5.0, 0.71),
+                    (Peak, 250.0, 1.0, 0.8),
+                    (Peak, 1200.0, 1.5, 0.8),
+                    (Peak, 2800.0, 2.5, 0.8),
+                ]),
+            ),
+        ),
         preset(
             "immersive",
             "몰입형 어드벤처",

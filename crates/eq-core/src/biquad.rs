@@ -100,18 +100,27 @@ impl Coeffs {
 
 /// Transposed direct form II delay line.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Delay {
+pub struct Delay {
     z1: f64,
     z2: f64,
 }
 
 impl Delay {
     #[inline]
-    pub(crate) fn tick(&mut self, c: &Coeffs, x: f64) -> f64 {
+    pub fn tick(&mut self, c: &Coeffs, x: f64) -> f64 {
         let y = c.b0 * x + self.z1;
         self.z1 = c.b1 * x - c.a1 * y + self.z2;
         self.z2 = c.b2 * x - c.a2 * y;
         y
+    }
+
+    /// Ends the decay in silence before the numbers get too small to be fast.
+    pub fn settle(&mut self) {
+        for z in [&mut self.z1, &mut self.z2] {
+            if z.abs() < 1e-30 {
+                *z = 0.0;
+            }
+        }
     }
 }
 

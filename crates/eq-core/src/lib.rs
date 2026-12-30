@@ -17,7 +17,7 @@ mod resampler;
 mod spectrum;
 pub mod storage;
 
-pub use biquad::Coeffs;
+pub use biquad::{Coeffs, Delay};
 pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{Category, Preset, PresetLibrary};
