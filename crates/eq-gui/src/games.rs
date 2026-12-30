@@ -102,6 +102,16 @@ impl Games {
         self.list.iter_mut().find(|g| g.program == *program)
     }
 
+    /// Gives the running game the preset that is already in use.
+    pub fn set_active_preset(&mut self, id: &str) {
+        if let Some(game) = self.active_mut() {
+            game.preset = id.into();
+        }
+        if let Some(active) = &mut self.active {
+            active.preset = id.into();
+        }
+    }
+
     pub fn find(&self, program: &str) -> Option<&Game> {
         self.list.iter().find(|g| g.is(program))
     }

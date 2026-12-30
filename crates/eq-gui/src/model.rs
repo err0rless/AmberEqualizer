@@ -281,10 +281,11 @@ impl Model {
         self.add_preset(name, self.session.profile.clone())
     }
 
-    /// Stores a new preset without selecting it, returns its id.
-    pub fn store_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<String> {
+    /// Stores a new preset without selecting it. Returns its id, which is valid even
+    /// if the file could not be written yet.
+    pub fn store_preset(&mut self, name: &str, profile: Profile) -> (String, std::io::Result<()>) {
         let id = self.library.add(name, profile);
-        self.save_library().map(|()| id)
+        (id, self.save_library())
     }
 
     /// Stores a new preset and selects it.
@@ -659,12 +660,17 @@ mod tests {
 
     #[test]
     fn unreadable_files_are_not_overwritten() {
-        let (_, dir) = model("unread");
+        let (mut m, dir) = model("unread");
+        m.session.preset_id = Some("user.7".into());
+        m.save_session().unwrap();
         // Reading a directory fails like reading a locked file.
         std::fs::create_dir_all(dir.join(PRESETS)).unwrap();
         let (mut m, problems) = Model::load(&dir);
         assert_eq!(problems.len(), 1);
+        // Its preset is only missing for now.
+        assert_eq!(m.session.preset_id.as_deref(), Some("user.7"));
         m.save_as("x").unwrap();
+        assert_eq!(m.session.preset_id.as_deref(), Some("user.8"));
         assert!(dir.join("presets.backup1.json").is_dir());
         assert!(dir.join(PRESETS).is_file());
     }

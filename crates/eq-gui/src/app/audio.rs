@@ -136,7 +136,7 @@ impl App {
         self.watch_setup(ctx);
         self.mic_input.update(self.mic_status.input_peak, 1.0, dt);
         self.mic_output.update(self.mic_status.output_peak, 1.0, dt);
-        self.mic_unreached &= self.mic_status.streams == 0;
+        self.mic_unreached.take_if(|_| self.mic_status.streams > 0);
         let sample_rate = self.backend.take_samples(&mut self.samples) as f32;
         if sample_rate > 0.0 {
             let analyzer = self
@@ -168,6 +168,8 @@ impl App {
             Page::Volume => self.mixing.is_silent(),
             Page::Games | Page::Settings => true,
         };
+        // A minimised window is still asked to paint.
+        let silent = silent || !self.visible;
         let interval = match (focused, silent) {
             // As often as there are new levels.
             (true, false) if self.page == Page::Volume => Duration::from_millis(33),
@@ -243,8 +245,9 @@ impl App {
         let config = &self.model.session.microphone.voice;
         let problem = self.test.update(&mut *self.backend, config);
         if was_recording && !self.test.is_recording() && problem.is_none() {
-            let set_up = self.voice.is_some() && self.microphone().is_some_and(|d| d.has_apo);
-            self.mic_unreached = set_up && !self.mic_reached;
+            let expected = self.voice.is_some() && !self.mic_reached;
+            let device = self.microphone().filter(|d| d.has_apo && expected);
+            self.mic_unreached = device.map(|d| d.id.clone());
         }
         if let Some(problem) = problem {
             self.notify(ctx, problem, None);

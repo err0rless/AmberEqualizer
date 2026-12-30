@@ -6,7 +6,9 @@ use eframe::egui::{Align, Layout, RichText, vec2};
 
 use super::*;
 use crate::games::Game;
-use crate::ui::widgets::{Emphasis, Icon, button, icon_button, paint_icon, switch, tabs};
+use crate::ui::widgets::{
+    Emphasis, Icon, button, icon_button, paint_icon, switch, tabs, with_icon,
+};
 use crate::ui::{games, microphone, settings};
 
 impl App {
@@ -66,7 +68,7 @@ impl App {
             .map_or("마이크 없음".into(), |d| d.name.clone());
         let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
-        let response = header_button(ui, &name, Icon::Mic, color).on_hover_text("마이크 선택");
+        let response = header_button(ui, &name, Icon::Mic, color, "마이크 선택");
         let device = &mut self.model.session.microphone.device;
         egui::Popup::menu(&response).show(|ui| {
             ui.set_min_width(220.0);
@@ -91,9 +93,7 @@ impl App {
         };
         let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
-        let response = header_button(ui, &text, Icon::Output, color);
-        let response = response.on_hover_text("출력 설정 열기");
-        if response.clicked() {
+        if header_button(ui, &text, Icon::Output, color, "출력 설정 열기").clicked() {
             self.open(Dialog::Output);
         }
     }
@@ -180,10 +180,13 @@ impl App {
                 ui.add_space(12.0);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    ui.add(
-                        egui::Label::new(RichText::new(name).font(theme::semibold(20.0)))
-                            .truncate(),
-                    );
+                    // The note must stay visible next to a long name.
+                    let reserved = if modified { 60.0 } else { 0.0 };
+                    ui.scope(|ui| {
+                        ui.set_max_width((ui.available_width() - reserved).max(0.0));
+                        let name = RichText::new(name).font(theme::semibold(20.0));
+                        ui.add(egui::Label::new(name).truncate());
+                    });
                     let note = if modified {
                         RichText::new("수정됨").color(theme::WARNING)
                     } else {
@@ -274,7 +277,9 @@ impl App {
         match action {
             None => {}
             Some(games::Action::ListPrograms) => self.programs = self.backend.open_programs(),
-            Some(games::Action::Add(program)) => self.add_game(program.title, program.name),
+            Some(games::Action::Add(program)) => {
+                self.add_game(ui.ctx(), program.title, program.name);
+            }
             Some(games::Action::OpenMeasuring(program)) => {
                 self.measuring = Some(Measuring::new(program));
             }
@@ -291,7 +296,7 @@ impl App {
                     let part = |part: Option<&std::ffi::OsStr>| {
                         part.unwrap_or_default().to_string_lossy().into_owned()
                     };
-                    self.add_game(part(path.file_stem()), part(path.file_name()));
+                    self.add_game(ui.ctx(), part(path.file_stem()), part(path.file_name()));
                 }
             }
         }
@@ -307,25 +312,27 @@ impl App {
             return;
         };
         let (name, enabled) = (games.list[index].name.clone(), games.enabled);
-        match self.model.store_preset(&format!("{name} 측정"), profile) {
-            Ok(id) => {
-                let preset = self.model.library().get(&id).map(|p| p.name.clone());
-                let preset = preset.unwrap_or_default();
-                self.model.session.games.list[index].preset = id;
-                let text = if enabled {
-                    format!("'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 사용합니다.")
-                } else {
-                    format!("'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고르세요.")
-                };
-                self.notify(ctx, text, None);
-            }
-            Err(e) => self.notify(ctx, format!("프리셋을 저장하지 못했습니다: {e}"), None),
+        let (id, result) = self.model.store_preset(&format!("{name} 측정"), profile);
+        let preset = self.model.library().get(&id).map(|p| p.name.clone());
+        let preset = preset.unwrap_or_default();
+        self.model.session.games.list[index].preset = id;
+        let failed = "프리셋을 추가했지만 아직 파일에 쓰지 못했습니다. 다시 시도합니다";
+        if self.report(ctx, failed, result) {
+            let text = if enabled {
+                format!("'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 사용합니다.")
+            } else {
+                format!("'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고르세요.")
+            };
+            self.notify(ctx, text, None);
         }
     }
 
-    fn add_game(&mut self, name: String, program: String) {
+    fn add_game(&mut self, ctx: &Context, name: String, program: String) {
         let games = &mut self.model.session.games;
-        if !games.has(&program) {
+        if let Some(game) = games.find(&program) {
+            let text = format!("이미 목록에 있습니다: {}", game.name);
+            self.notify(ctx, text, None);
+        } else {
             let game = Game {
                 name,
                 program,
@@ -362,9 +369,15 @@ impl App {
         let now = ctx.input(|i| i.time);
         // After another edit the button would undo that one.
         let revision = self.model.revision();
+        let library = self.model.library();
         let is_valid = |toast: &mut Toast| {
-            toast.until > now
-                && !matches!(toast.undo, Some(ToastUndo::Edit(at)) if at.is_none() || at != revision)
+            let is_done = match &toast.undo {
+                Some(ToastUndo::Edit(at)) => at.is_none() || *at != revision,
+                // It is back already.
+                Some(ToastUndo::Deleted(id)) => library.get(id).is_some(),
+                None => false,
+            };
+            toast.until > now && !is_done
         };
         let Some(toast) = self.toast.take_if(is_valid) else {
             self.toast = None;
@@ -417,19 +430,17 @@ impl App {
     }
 }
 
-/// A device in the header.
-fn header_button(ui: &mut Ui, text: &str, icon: Icon, color: egui::Color32) -> egui::Response {
-    // Leaves room for the icon.
-    let text = RichText::new(format!("      {text}")).font(theme::regular(13.0));
-    let response = ui.add(
-        egui::Button::new(text)
-            .corner_radius(theme::RADIUS)
-            .min_size(vec2(0.0, theme::CONTROL_HEIGHT)),
-    );
-    let center = egui::pos2(response.rect.left() + 20.0, response.rect.center().y);
-    let rect = egui::Rect::from_center_size(center, vec2(16.0, 16.0));
-    paint_icon(ui, rect, icon, color);
-    response
+/// A device in the header. Its name may be too long for the space next to the tabs.
+fn header_button(
+    ui: &mut Ui,
+    name: &str,
+    icon: Icon,
+    color: egui::Color32,
+    hint: &str,
+) -> egui::Response {
+    let text = RichText::new(name).font(theme::regular(13.0));
+    let response = with_icon(ui, icon, color, text, egui::Button::truncate);
+    response.on_hover_text(format!("{name}\n{hint}"))
 }
 
 /// Three slider bars.

@@ -429,7 +429,7 @@ fn the_microphone_is_filtered_independently_of_the_equalizer() {
 fn another_microphone_can_be_chosen() {
     let mut ui = microphone_page("mic-choice");
     ui.click("마이크 소음 제거");
-    ui.click("      마이크(fifine Microphone)");
+    ui.click("마이크(fifine Microphone)");
     ui.click("마이크(HD Webcam)");
     assert_eq!(ui.log.borrow().microphone.as_deref(), Some("{cam}"));
 }
@@ -453,7 +453,7 @@ fn enrolling_locks_the_microphone_to_the_user() {
 #[test]
 fn a_test_recording_plays_the_result_with_current_settings() {
     let mut ui = microphone_page("mic-test");
-    ui.click("      녹음 시작");
+    ui.click("녹음 시작");
     let log = ui.log.clone();
     wait_until(&mut ui, "playback", |_| log.borrow().played == 1);
     ui.run();
@@ -462,11 +462,11 @@ fn a_test_recording_plays_the_result_with_current_settings() {
             .query_by_label_contains("음량이 적당합니다")
             .is_some()
     );
-    ui.click("      처리 전");
+    ui.click("처리 전");
     assert_eq!(ui.log.borrow().played, 2);
     ui.run();
     ui.app().model.session.microphone.voice.suppression = 0.3;
-    ui.click("      처리 후");
+    ui.click("처리 후");
     let log = ui.log.clone();
     wait_until(&mut ui, "second playback", |_| log.borrow().played == 3);
 }
@@ -530,7 +530,7 @@ fn a_deleted_preset_survives_choosing_another_one() {
 #[test]
 fn the_relay_is_not_offered_while_the_equalizer_works() {
     let mut ui = Ui::with("no-relay", |b| b.devices[0].has_apo = true);
-    ui.click("      헤드폰(FiiO K11)");
+    ui.click("헤드폰(FiiO K11)");
     ui.click("소리 설정 열기");
     let link = ui.harness.query_by_label_contains("임시로 써 보기");
     assert!(link.is_none());
@@ -977,7 +977,7 @@ fn games_can_be_added_and_removed() {
     let mut ui = Ui::new("games");
     ui.app().page = Page::Games;
     ui.run();
-    ui.click("      게임 추가");
+    ui.click("게임 추가");
     ui.click("새 게임  (NewGame.exe)");
     ui.log.borrow_mut().running = vec!["newgame.exe".into()];
     ui.harness.run_steps(200);
@@ -1140,4 +1140,146 @@ fn the_volume_page_fits_the_smallest_window() {
         );
     }
     assert!(ui.harness.get_by_label("Discord 음량").rect().width() > 200.0);
+}
+
+#[test]
+fn comparing_ends_with_the_page() {
+    let mut ui = Ui::new("compare-page");
+    ui.click("베이스 부스트");
+    let normal = ui.log.borrow().apo.clone().unwrap().unwrap();
+    let at = ui.center("원래 소리 듣기");
+    ui.event(Event::PointerMoved(at));
+    ui.button(at, true);
+    assert!(ui.app().comparing);
+    // A finished measurement does that.
+    ui.app().page = Page::Games;
+    ui.run();
+    assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+}
+
+#[test]
+fn a_preset_tuned_in_a_game_stays_with_it() {
+    let mut ui = Ui::new("tuned");
+    ui.click("록");
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    ui.app().model.session.profile.bands[2].gain_db = -9.0;
+    ui.run();
+    ui.click("새 프리셋으로 저장");
+    ui.click("저장");
+    let own = selected(&mut ui);
+    let text = ui.app().toast.as_ref().unwrap().text.clone();
+    assert!(text.contains("오버워치에 지정"), "{text}");
+    run_programs(&mut ui, &[]);
+    assert_eq!(selected(&mut ui), "factory.rock");
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    assert_eq!(selected(&mut ui), own);
+    assert_eq!(ui.app().model.session.profile.bands[2].gain_db, -9.0);
+}
+
+#[test]
+fn volumes_of_a_game_do_not_need_its_preset() {
+    let mut ui = Ui::new("no-preset");
+    let level = eq_audio::Level {
+        volume: 0.2,
+        muted: false,
+    };
+    let game = &mut ui.app().model.session.games.list[0];
+    game.volumes.insert("Spotify.exe".into(), level);
+    game.preset = "user.99".into();
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.2);
+}
+
+fn minimise(ui: &mut Ui, on: bool) {
+    let root = ui.harness.input_mut().viewports.entry(ViewportId::ROOT);
+    root.or_default().minimized = Some(on);
+    ui.harness.input_mut().focused = !on;
+    ui.run();
+}
+
+#[test]
+fn a_minimised_window_rests_and_keeps_its_messages() {
+    let mut ui = microphone_page("minimised");
+    ui.click("마이크 소음 제거");
+    ui.app().model.select_preset("factory.rock");
+    minimise(&mut ui, true);
+    let delay = ui.harness.output().viewport_output[&ViewportId::ROOT].repaint_delay;
+    assert!(delay >= Duration::from_millis(200), "{delay:?}");
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    minimise(&mut ui, false);
+    assert!(ui.app().toast.is_some());
+}
+
+#[test]
+fn long_names_leave_room_for_the_rest() {
+    let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
+    let mut ui = Ui::with("long", |b| {
+        b.devices[0].name = name.into();
+        b.microphones[0].name = name.into();
+    });
+    ui.harness.set_size(vec2(980.0, 640.0));
+    for page in [Page::Sound, Page::Microphone] {
+        ui.app().page = page;
+        ui.run();
+        let tab = ui.harness.get_by_label("설정").rect();
+        let button = ui.harness.get_by_label(name).rect();
+        assert!(button.left() > tab.right() && button.height() < 40.0);
+    }
+    ui.app().page = Page::Sound;
+    let model = &mut ui.app().model;
+    model
+        .save_as("오버워치 경쟁전용 발소리 강조 새 헤드폰 버전")
+        .unwrap();
+    model.session.profile.bands[0].gain_db = 3.0;
+    ui.run();
+    let note = ui.harness.get_by_label("수정됨").rect();
+    assert!(note.width() > 30.0, "{note:?}");
+}
+
+#[test]
+fn leaving_a_page_ends_what_belongs_to_it() {
+    let mut ui = Ui::with("leave", |b| b.devices[0].has_apo = true);
+    ui.click("록");
+    ui.click("이퀄라이저");
+    ui.click("설정");
+    ui.click("점검");
+    wait_until(&mut ui, "check", |app| matches!(app.check, Check::Done(_)));
+    ui.click("소리");
+    ui.click("설정");
+    let finding = ui.harness.query_by_label("이퀄라이저가 꺼져 있습니다");
+    assert!(finding.is_none());
+
+    ui.click("마이크");
+    ui.click("녹음 시작");
+    assert!(ui.app().test.is_active());
+    ui.click("소리");
+    assert!(!ui.app().test.is_active());
+}
+
+#[test]
+fn a_deletion_is_undone_only_once() {
+    let mut ui = Ui::new("delete-twice");
+    ui.app().model.session.profile.bands[0].gain_db = 3.0;
+    ui.app().model.save_as("랭크").unwrap();
+    let id = selected(&mut ui);
+    let ctx = ui.harness.ctx.clone();
+    ui.app().preset_action(&ctx, Action::Delete(id.clone()));
+    ui.run();
+    assert!(ui.harness.query_by_label("실행 취소").is_some());
+    ui.key(Modifiers::COMMAND, Key::Z);
+    assert!(ui.app().model.library().get(&id).is_some());
+    assert!(ui.harness.query_by_label("실행 취소").is_none());
+}
+
+#[test]
+fn a_restart_is_only_asked_for_the_tested_microphone() {
+    let mut ui = microphone_page("other-mic");
+    let app = ui.app();
+    app.model.session.microphone.enabled = true;
+    app.mic_unreached = app.microphone().map(|d| d.id.clone());
+    app.mic_status.streams = 0;
+    assert!(app.needs_reboot());
+    let other = app.microphones.iter().find(|d| !d.is_default).unwrap();
+    app.model.session.microphone.device = Some(other.id.clone());
+    assert!(!app.needs_reboot());
 }

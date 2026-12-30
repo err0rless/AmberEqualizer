@@ -241,7 +241,7 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
         }
         muted(
             ui,
-            "이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다. 앱을 닫으면 원래 마이크 소리로 돌아갑니다.",
+            "이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다. 앱을 종료하면 원래 마이크 소리로 돌아갑니다.",
         );
         return Outcome::Open;
     }

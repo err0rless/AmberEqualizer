@@ -173,22 +173,78 @@ pub enum Emphasis {
 }
 
 pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Response {
-    let (fill, color) = match emphasis {
-        _ if !enabled => (theme::SURFACE, theme::FAINT),
-        Emphasis::Primary => (theme::ACCENT, theme::ON_ACCENT),
-        Emphasis::Normal => (theme::RAISED, theme::TEXT),
+    styled_button(ui, None, text, emphasis, enabled)
+}
+
+/// A button with an icon in front of the text.
+pub fn labelled_icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    text: &str,
+    emphasis: Emphasis,
+    enabled: bool,
+) -> Response {
+    styled_button(ui, Some(icon), text, emphasis, enabled)
+}
+
+fn styled_button(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    text: &str,
+    emphasis: Emphasis,
+    enabled: bool,
+) -> Response {
+    let (fill, color, icon_color) = match emphasis {
+        _ if !enabled => (theme::SURFACE, theme::FAINT, theme::FAINT),
+        Emphasis::Primary => (theme::ACCENT, theme::ON_ACCENT, theme::ON_ACCENT),
+        Emphasis::Normal => (theme::RAISED, theme::TEXT, theme::ACCENT),
     };
-    let button = Button::new(RichText::new(text).color(color).font(theme::semibold(13.0)))
-        .corner_radius(theme::RADIUS)
-        .min_size(vec2(0.0, theme::CONTROL_HEIGHT));
-    // Filled buttons keep their colour, normal ones get the hover shade.
-    let button = match emphasis {
+    let text = RichText::new(text).color(color).font(theme::semibold(13.0));
+    let style = |button: Button<'static>| match emphasis {
+        // Filled buttons keep their colour, normal ones get the hover shade.
         Emphasis::Normal if enabled => button,
         _ => button.fill(fill),
     };
-    let response = ui.add_enabled(enabled, button);
+    let add = |ui: &mut Ui| match icon {
+        Some(icon) => with_icon(ui, icon, icon_color, text, style),
+        None => ui.add(style(control(text))),
+    };
+    let response = ui.add_enabled_ui(enabled, add).inner;
     outer_ring(ui, &response, theme::RADIUS);
     response
+}
+
+/// A button with the usual shape.
+fn control(content: impl egui::IntoAtoms<'static>) -> Button<'static> {
+    Button::new(content)
+        .corner_radius(theme::RADIUS)
+        .min_size(vec2(0.0, theme::CONTROL_HEIGHT))
+}
+
+/// Adds a button with an icon at its left.
+pub fn with_icon(
+    ui: &mut Ui,
+    icon: Icon,
+    color: Color32,
+    text: RichText,
+    style: impl FnOnce(Button<'static>) -> Button<'static>,
+) -> Response {
+    const PADDING: f32 = 13.0;
+    const SIZE: f32 = 16.0;
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = PADDING;
+        ui.spacing_mut().icon_spacing = 8.0;
+        let room = egui::Atom::custom(egui::Id::new("icon"), Vec2::splat(SIZE));
+        let response = ui.add(style(control((room, text))));
+        let center = pos2(
+            response.rect.left() + PADDING + SIZE / 2.0,
+            response.rect.center().y,
+        );
+        let rect = Rect::from_center_size(center, Vec2::splat(SIZE));
+        paint_icon(ui, rect, icon, color);
+        response
+    })
+    .inner
 }
 
 /// Marks the keyboard focus around filled controls.
@@ -244,44 +300,19 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool, label: &str) -> Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A button with an icon in front of the text.
-pub fn labelled_icon_button(
-    ui: &mut Ui,
-    icon: Icon,
-    text: &str,
-    emphasis: Emphasis,
-    enabled: bool,
-) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding.x = 14.0;
-        // Leaves room for the icon.
-        let response = button(ui, &format!("      {text}"), emphasis, enabled);
-        let center = pos2(response.rect.left() + 21.0, response.rect.center().y);
-        let color = match emphasis {
-            _ if !enabled => theme::FAINT,
-            Emphasis::Primary => theme::ON_ACCENT,
-            Emphasis::Normal => theme::ACCENT,
-        };
-        paint_icon(
-            ui,
-            Rect::from_center_size(center, Vec2::splat(16.0)),
-            icon,
-            color,
-        );
-        response
-    })
-    .inner
-}
-
-/// A horizontal slider from 0 to 1 in percent steps. The wheel scrolls the page.
-pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
-    const HANDLE: f32 = 10.0;
-    let size = vec2(ui.available_width(), 24.0);
-    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    let track = rect.shrink2(vec2(HANDLE / 2.0, 0.0));
+/// Moves the value of a horizontal slider with the pointer and the arrow keys.
+/// `snap` keeps it at allowed values.
+fn slide(
+    ui: &Ui,
+    response: &mut Response,
+    value: &mut f32,
+    (track, range): (Rect, &RangeInclusive<f32>),
+    step: f32,
+    snap: impl Fn(f32) -> f32,
+) {
     let before = *value;
     if let Some(pointer) = response.interact_pointer_pos() {
-        *value = (pointer.x - track.left()) / track.width();
+        *value = egui::remap(pointer.x, track.x_range(), range.clone());
     }
     if response.has_focus() {
         let filter = egui::EventFilter {
@@ -290,14 +321,31 @@ pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
         ui.input(|i| {
-            *value += i.num_presses(egui::Key::ArrowRight) as f32 * 0.05;
-            *value -= i.num_presses(egui::Key::ArrowLeft) as f32 * 0.05;
+            let presses = |key| i.num_presses(key) as f32;
+            *value += (presses(egui::Key::ArrowRight) - presses(egui::Key::ArrowLeft)) * step;
         });
     }
     if *value != before {
-        *value = (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        *value = snap(*value);
         response.mark_changed();
     }
+}
+
+/// A horizontal slider from 0 to 1 in percent steps. The wheel scrolls the page.
+pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
+    const HANDLE: f32 = 10.0;
+    let size = vec2(ui.available_width(), 24.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let track = rect.shrink2(vec2(HANDLE / 2.0, 0.0));
+    let percent = |value: f32| (value.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+    slide(
+        ui,
+        &mut response,
+        value,
+        (track, &(0.0..=1.0)),
+        0.05,
+        percent,
+    );
     response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *value as f64, label));
 
     let color = if on { theme::ACCENT } else { theme::FAINT };
@@ -327,25 +375,8 @@ pub fn threshold_slider(
     let size = vec2(ui.available_width(), 24.0);
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - HANDLE, 8.0));
-    let before = *value;
-    if let Some(pointer) = response.interact_pointer_pos() {
-        *value = egui::remap(pointer.x, track.x_range(), range.clone());
-    }
-    if response.has_focus() {
-        let filter = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-        ui.input(|i| {
-            *value += i.num_presses(egui::Key::ArrowRight) as f32;
-            *value -= i.num_presses(egui::Key::ArrowLeft) as f32;
-        });
-    }
-    if *value != before {
-        *value = value.round().clamp(*range.start(), *range.end());
-        response.mark_changed();
-    }
+    let whole = |value: f32| value.round().clamp(*range.start(), *range.end());
+    slide(ui, &mut response, value, (track, range), 1.0, whole);
     response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *value as f64, label));
 
     let painter = ui.painter();

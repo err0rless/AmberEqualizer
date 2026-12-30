@@ -105,13 +105,15 @@ pub struct App {
     newly_set_up: Vec<String>,
 
     page: Page,
+    /// The one of the previous frame.
+    last_page: Page,
     test: Test,
     enrollment: Option<Enrollment>,
     enroll_error: Option<String>,
     /// The current recording has reached the plugin.
     mic_reached: bool,
-    /// The last one did not although the plugin is set up.
-    mic_unreached: bool,
+    /// Id of the microphone whose last one did not although the plugin is set up.
+    mic_unreached: Option<String>,
     autostart: bool,
 
     applied: Option<Applied>,
@@ -176,11 +178,12 @@ impl App {
             seen_without_apo: Vec::new(),
             newly_set_up: Vec::new(),
             page: Page::Sound,
+            last_page: Page::Sound,
             test: Test::default(),
             enrollment: None,
             enroll_error: None,
             mic_reached: false,
-            mic_unreached: false,
+            mic_unreached: None,
             autostart: backend.autostart(),
             apo_error: None,
             verify_at: 0.0,
@@ -222,6 +225,23 @@ impl App {
     /// eframe shows the window after the first frame, whatever it was before.
     pub fn start_hidden(&mut self) {
         self.hide_in = Some(2);
+    }
+
+    /// Ends what only makes sense on a page after the user has left it.
+    fn leave_page(&mut self) {
+        let left = std::mem::replace(&mut self.last_page, self.page);
+        if left == self.page {
+            return;
+        }
+        match left {
+            // It would play the recording without a way to stop it.
+            Page::Microphone => self.test.stop(),
+            // What was found may no longer be true later.
+            Page::Settings => {
+                self.check = Check::Idle;
+            }
+            Page::Sound | Page::Volume | Page::Games => {}
+        }
     }
 
     // --- Actions ---------------------------------------------------------
@@ -438,7 +458,7 @@ impl App {
             status: &self.status,
             apo_installed: self.backend.apo_installed(),
             microphone: self.microphone(),
-            needs_reboot: self.mic_unreached,
+            needs_reboot: self.needs_reboot(),
             newly_set_up: &self.newly_set_up,
             enrollment: self.enrollment.as_ref(),
             enroll_error: self.enroll_error.as_deref(),
@@ -475,9 +495,22 @@ impl App {
             }
             Outcome::Hide => self.hide(),
             Outcome::SaveAs(name, profile) => {
+                let session = &self.model.session;
+                let game = session.games.active();
+                let game = game.filter(|g| session.preset_id.as_ref() == Some(&g.preset));
+                let game = game.map(|g| g.name.clone());
                 let result = self.step(|m| m.add_preset(&name, profile));
+                // Who tunes the sound of a game wants to have it the next time.
+                let session = &mut self.model.session;
+                if let (Some(_), Some(id)) = (&game, &session.preset_id) {
+                    session.games.set_active_preset(id);
+                }
                 if self.report(ctx, "저장하지 못했습니다", result) {
-                    self.notify(ctx, "새 프리셋을 저장했습니다", None);
+                    let text = match game {
+                        Some(game) => format!("새 프리셋을 저장하고 {game}에 지정했습니다"),
+                        None => "새 프리셋을 저장했습니다".into(),
+                    };
+                    self.notify(ctx, text, None);
                 }
             }
             Outcome::Rename { id, name } => {
@@ -517,17 +550,19 @@ impl App {
         self.update_recordings(ctx);
         self.update_check();
         self.update_measuring(ctx);
-        if hidden {
-            // The button that would end it is not drawn.
-            self.comparing = false;
+        if !self.visible {
             // Messages wait until someone can see them.
             let until = ctx.input(|i| i.time) + TOAST_SECONDS;
             if let Some(toast) = &mut self.toast {
                 toast.until = toast.until.max(until);
             }
+        }
+        if hidden {
+            self.comparing = false;
         } else {
             self.draw(ctx);
         }
+        self.leave_page();
         self.settle(ctx);
         self.confirm_changes(ctx, hidden);
         self.sync_audio(ctx);
@@ -535,6 +570,8 @@ impl App {
     }
 
     fn draw(&mut self, ctx: &Context) {
+        // Only the button says otherwise, and it is not on every page.
+        self.comparing = false;
         self.shortcuts(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {

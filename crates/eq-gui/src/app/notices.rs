@@ -150,7 +150,7 @@ impl App {
                 "소음 제거를 시작하지 못해 마이크 소리가 그대로 전달됩니다. 앱을 다시 시작하세요.",
             );
         }
-        if self.mic_unreached {
+        if self.needs_reboot() {
             return notice(
                 Remedy::ShowSetup(Page::Microphone),
                 "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.",
@@ -159,11 +159,17 @@ impl App {
         None
     }
 
+    /// Windows has not loaded the plugin for the current microphone yet.
+    pub(super) fn needs_reboot(&self) -> bool {
+        let device = self.microphone().map(|d| &d.id);
+        device.is_some() && device == self.mic_unreached.as_ref()
+    }
+
     fn apo_notice(&self) -> Option<Notice> {
         let (reason, _) = self.apo_error.as_ref()?;
         notice(
             Remedy::Retry,
-            format!("설정을 저장하지 못해 적용되지 않았습니다: {reason}"),
+            format!("설정을 모두 적용하지 못했습니다: {reason}"),
         )
     }
 }
