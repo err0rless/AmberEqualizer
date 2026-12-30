@@ -9,11 +9,11 @@ use eq_bridge::shared::{Memory, now};
 
 use super::recording::{explain, record};
 use super::{MicStatus, VoiceFilter};
+use crate::RATE;
 use crate::rates::Rates;
 use crate::sync::{Meter, Task, lock};
 use crate::wasapi::ProAudio;
 
-pub(super) const FILTER_RATE: u32 = 48_000;
 const RETRY: Duration = Duration::from_millis(400);
 
 type Samples = Arc<Mutex<Vec<f32>>>;
@@ -237,7 +237,7 @@ impl Channel {
         let rate = receiver.sample_rate();
         Some(Self {
             filter: factory(),
-            rates: (rate != FILTER_RATE).then(|| Rates::new(rate, FILTER_RATE)),
+            rates: (rate != RATE).then(|| Rates::new(rate, RATE)),
             receiver,
             input: Vec::new(),
             output: Vec::new(),

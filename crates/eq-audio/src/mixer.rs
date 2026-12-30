@@ -10,16 +10,15 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionManager2, ISimpleAudioVolume, eCapture, eRender,
+    AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, ISimpleAudioVolume,
+    eCapture,
 };
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
-use windows::core::{HSTRING, Interface, PWSTR, Result};
+use windows::core::{HSTRING, Interface, Result};
 
-use crate::programs::{Program, running, sessions};
+use crate::programs::{Program, running, sessions, uses};
 use crate::sync::lock;
-use crate::wasapi::{Com, Enumerator};
+use crate::wasapi::{Com, Enumerator, take_string};
 use crate::{Channel, Level, MixerStatus, Pace, SYSTEM_SOUNDS};
 
 /// Time between two looks for new programs.
@@ -112,12 +111,12 @@ impl Drop for Mixer {
 }
 
 fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
-    let com = Com::init();
-    let enumerator = com.as_ref().ok().and_then(|com| Enumerator::new(com).ok());
+    let Ok(com) = Com::init() else { return };
     let mut pace = Pace::Off;
     let mut found = Vec::new();
     let mut recording = Vec::new();
     let mut refreshed: Option<Instant> = None;
+    let mut is_known = false;
     let mut done = 0;
     loop {
         let first = match pace {
@@ -136,10 +135,8 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
                 }
                 Command::Set(id, level) => {
                     done += 1;
-                    if found.is_empty()
-                        && let Some(enumerator) = &enumerator
-                    {
-                        found = find(enumerator, &running(), ignored);
+                    if found.is_empty() {
+                        found = look(&com, ignored).map_or_else(|_| Vec::new(), |(found, _)| found);
                     }
                     let own = found.iter().filter(|s: &&Session| s.id == id);
                     own.for_each(|session| session.set(level));
@@ -153,21 +150,42 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
             lock(shared).done = done;
             continue;
         }
-        if refreshed.is_none_or(|at| at.elapsed() >= REFRESH)
-            && let Some(enumerator) = &enumerator
-        {
-            let programs = running();
-            found = find(enumerator, &programs, ignored);
-            recording = recorders(enumerator, &programs);
+        if refreshed.is_none_or(|at| at.elapsed() >= REFRESH) {
+            let seen = look(&com, ignored);
+            is_known = seen.is_ok();
+            (found, recording) = seen.unwrap_or_default();
             refreshed = Some(Instant::now());
         }
         let status = MixerStatus {
-            channels: channels(&found),
+            channels: merge(found.iter().filter_map(Session::read)),
             recording: recording.clone(),
-            is_settled: true,
+            is_settled: is_known,
         };
         *lock(shared) = Shared { status, done };
     }
+}
+
+/// Finds what plays, and the names of the programs that use a microphone.
+fn look(com: &Com, ignored: &str) -> Result<(Vec<Session>, Vec<String>)> {
+    // A new one each time, the audio service may have been restarted.
+    let enumerator = Enumerator::new(com)?;
+    let programs = running();
+    let mut found = Vec::new();
+    for device in enumerator.outputs()? {
+        // A device may vanish at any time.
+        let controls = sessions(&enumerator, &device.id).unwrap_or_default();
+        let sessions = controls
+            .into_iter()
+            .filter_map(|control| Session::new(control, &device.id, &programs, ignored));
+        found.extend(sessions);
+    }
+    let mut recording: Vec<_> = uses(&enumerator, eCapture, &programs)?
+        .into_iter()
+        .map(|found| found.program)
+        .collect();
+    recording.sort();
+    recording.dedup();
+    Ok((found, recording))
 }
 
 /// What one program plays on one device.
@@ -182,6 +200,37 @@ struct Session {
 }
 
 impl Session {
+    /// Returns `None` for programs that are not shown and for a session that Windows
+    /// cannot describe.
+    fn new(
+        control: IAudioSessionControl2,
+        device: &str,
+        programs: &[Program],
+        ignored: &str,
+    ) -> Option<Self> {
+        // SAFETY: plain COM calls. The string is new and only used here.
+        let (program, path) = unsafe {
+            if control.IsSystemSoundsSession() == S_OK {
+                (SYSTEM_SOUNDS.to_string(), None)
+            } else {
+                let id = control.GetProcessId().ok()?;
+                let program = programs.iter().find(|p| p.id == id && p.name != ignored)?;
+                let identifier = control.GetSessionIdentifier().and_then(|s| take_string(s));
+                let path = identifier.ok().and_then(|text| dos_path(file_in(&text)?));
+                (program.name.clone(), path)
+            }
+        };
+        Some(Self {
+            // File names cannot contain the separator.
+            id: format!("{program}|{device}"),
+            program,
+            path,
+            volume: control.cast().ok()?,
+            meter: control.cast().ok()?,
+            control,
+        })
+    }
+
     fn set(&self, level: Level) {
         // SAFETY: plain COM calls. A session that has ended returns an error.
         unsafe {
@@ -191,129 +240,58 @@ impl Session {
         }
     }
 
-    /// Level, peak and whether something plays, unless the session has ended.
-    fn read(&self) -> Option<(Level, f32, bool)> {
+    /// The current state, unless the session has ended.
+    fn read(&self) -> Option<Channel> {
         // SAFETY: plain COM calls.
         unsafe {
             let state = self.control.GetState().ok()?;
             if state == AudioSessionStateExpired {
                 return None;
             }
-            let level = Level {
-                volume: self.volume.GetMasterVolume().ok()?,
-                muted: self.volume.GetMute().ok()?.as_bool(),
-            };
-            let peak = self.meter.GetPeakValue().unwrap_or(0.0);
-            Some((level, peak, state == AudioSessionStateActive))
+            Some(Channel {
+                id: self.id.clone(),
+                program: self.program.clone(),
+                path: self.path.clone(),
+                level: Level {
+                    volume: self.volume.GetMasterVolume().ok()?,
+                    muted: self.volume.GetMute().ok()?.as_bool(),
+                },
+                peak: self.meter.GetPeakValue().unwrap_or(0.0),
+                is_active: state == AudioSessionStateActive,
+            })
         }
     }
 }
 
-/// One channel for each program and device, in the order of their names.
-fn channels(sessions: &[Session]) -> Vec<Channel> {
+/// One channel for each program and device, in the order of their names. A program
+/// can have several sessions.
+fn merge(sessions: impl Iterator<Item = Channel>) -> Vec<Channel> {
     let mut channels: Vec<Channel> = Vec::new();
     for session in sessions {
-        let Some((level, peak, is_active)) = session.read() else {
+        let Some(channel) = channels.iter_mut().find(|c| c.id == session.id) else {
+            channels.push(session);
             continue;
         };
         // The volume of what plays counts, if they differ.
-        match channels.iter_mut().find(|c| c.id == session.id) {
-            Some(channel) => {
-                if is_active && !channel.is_active {
-                    channel.level = level;
-                }
-                channel.is_active |= is_active;
-                channel.peak = channel.peak.max(peak);
-            }
-            None => channels.push(Channel {
-                id: session.id.clone(),
-                program: session.program.clone(),
-                path: session.path.clone(),
-                level,
-                peak,
-                is_active,
-            }),
+        if session.is_active && !channel.is_active {
+            channel.level = session.level;
         }
+        channel.is_active |= session.is_active;
+        channel.peak = channel.peak.max(session.peak);
     }
     channels.sort_by_key(|c| c.program.to_lowercase());
     channels
 }
 
-fn find(enumerator: &Enumerator, programs: &[Program], ignored: &str) -> Vec<Session> {
-    let devices = enumerator.devices(eRender).unwrap_or_default();
-    // A device may vanish at any time.
-    let found = devices
-        .iter()
-        .filter_map(|d| on_device(enumerator, &d.id, programs, ignored).ok());
-    found.flatten().collect()
-}
-
-fn on_device(
-    enumerator: &Enumerator,
-    device: &str,
-    programs: &[Program],
-    ignored: &str,
-) -> Result<Vec<Session>> {
-    let mut found = Vec::new();
-    // SAFETY: plain COM calls, indices stay below `GetCount`.
-    unsafe {
-        let manager: IAudioSessionManager2 =
-            enumerator.device(device)?.Activate(CLSCTX_ALL, None)?;
-        let sessions = manager.GetSessionEnumerator()?;
-        for i in 0..sessions.GetCount()? {
-            let control: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
-            let (program, path) = if control.IsSystemSoundsSession() == S_OK {
-                (SYSTEM_SOUNDS.to_string(), None)
-            } else {
-                let id = control.GetProcessId().unwrap_or(0);
-                let program = programs.iter().find(|p| p.id == id && p.name != ignored);
-                let Some(program) = program else {
-                    continue;
-                };
-                let path = control.GetSessionIdentifier().ok().and_then(path_in);
-                (program.name.clone(), path)
-            };
-            found.push(Session {
-                // File names cannot contain the separator.
-                id: format!("{program}|{device}"),
-                program,
-                path,
-                volume: control.cast()?,
-                meter: control.cast()?,
-                control,
-            });
-        }
-    }
-    Ok(found)
-}
-
-/// Names of the programs that use a microphone.
-fn recorders(enumerator: &Enumerator, programs: &[Program]) -> Vec<String> {
-    let mut names = Vec::new();
-    for device in enumerator.devices(eCapture).unwrap_or_default() {
-        let ids = sessions(enumerator, &device.id, |s| s == AudioSessionStateActive);
-        for id in ids.unwrap_or_default() {
-            if let Some(program) = programs.iter().find(|p| p.id == id)
-                && !names.contains(&program.name)
-            {
-                names.push(program.name.clone());
-            }
-        }
-    }
-    names
-}
-
-/// Finds the file of the program in the identifier of a session, which looks like
+/// The file of the program in the identifier of a session, which looks like
 /// `{device}|\Device\HarddiskVolume3\Games\game.exe%b{guid}`. So the program does
-/// not have to be asked. Takes over the string.
-fn path_in(identifier: PWSTR) -> Option<PathBuf> {
-    // SAFETY: the string is valid until it is freed here, nobody else has it.
-    let text = unsafe {
-        let text = identifier.to_string();
-        CoTaskMemFree(Some(identifier.0.cast()));
-        text.ok()?
-    };
-    let path = text.split_once('|')?.1.rsplit_once("%b")?.0;
+/// not have to be asked.
+fn file_in(identifier: &str) -> Option<&str> {
+    Some(identifier.split_once('|')?.1.rsplit_once("%b")?.0)
+}
+
+/// Replaces the name of the volume by its drive letter.
+fn dos_path(path: &str) -> Option<PathBuf> {
     ('A'..='Z').find_map(|letter| {
         let drive = format!("{letter}:");
         let mut target = [0u16; 512];
@@ -330,6 +308,40 @@ fn path_in(identifier: PWSTR) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_of_a_program_are_one_channel() {
+        let session = |program: &str, volume, peak, is_active| Channel {
+            id: format!("{program}|speaker"),
+            program: program.into(),
+            path: None,
+            level: Level {
+                volume,
+                muted: false,
+            },
+            peak,
+            is_active,
+        };
+        let merged = merge(
+            [
+                session("game.exe", 1.0, 0.0, false),
+                session("Browser.exe", 0.5, 0.1, true),
+                session("game.exe", 0.3, 0.2, true),
+                session("game.exe", 0.9, 0.4, true),
+            ]
+            .into_iter(),
+        );
+        let game = session("game.exe", 0.3, 0.4, true);
+        assert_eq!(merged, [session("Browser.exe", 0.5, 0.1, true), game]);
+    }
+
+    #[test]
+    fn the_file_is_found_in_the_identifier() {
+        let text = r"{0.0.0.00000000}.{guid}|\Device\HarddiskVolume3\100%b\game.exe%b{00-00}";
+        let path = r"\Device\HarddiskVolume3\100%b\game.exe";
+        assert_eq!(file_in(text), Some(path));
+        assert_eq!(file_in("#"), None);
+    }
 
     /// Only changes the volume of the test itself.
     #[test]

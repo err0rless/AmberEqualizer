@@ -1,6 +1,5 @@
 //! Thin safe wrappers around the parts of WASAPI the engine needs.
 
-use std::io;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::slice;
@@ -33,8 +32,6 @@ use windows::Win32::System::Threading::{
     WaitForSingleObject,
 };
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, w};
 
 use crate::Device;
@@ -45,27 +42,6 @@ const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const FRAME_BYTES: u16 = 8;
 /// In units of 100 ns.
 const RECORD_BUFFER: i64 = 2_000_000;
-
-pub fn shell_open(target: &str) -> io::Result<()> {
-    let target = HSTRING::from(target);
-    // SAFETY: all pointers are valid for the duration of the call.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &target,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    // Documented quirk: values above 32 mean success.
-    if result.0 as usize > 32 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
 
 /// COM initialisation of the current thread.
 pub struct Com(PhantomData<*const ()>);
@@ -191,7 +167,7 @@ fn friendly_name(device: &IMMDevice) -> Result<String> {
 
 /// # Safety
 /// `text` must be a valid string allocated with `CoTaskMemAlloc`.
-unsafe fn take_string(text: PWSTR) -> Result<String> {
+pub unsafe fn take_string(text: PWSTR) -> Result<String> {
     // SAFETY: guaranteed by the caller.
     unsafe {
         let result = text.to_string();

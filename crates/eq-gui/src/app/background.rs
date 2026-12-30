@@ -53,6 +53,7 @@ impl App {
                 TrayCommand::Microphone => self.model.session.microphone.enabled ^= true,
                 TrayCommand::Preset(id) => self.preset_action(ctx, Action::Select(id)),
                 TrayCommand::Quit => self.ask_to_quit(ctx),
+                TrayCommand::EndNow => self.outcome(ctx, Outcome::Quit),
             }
         }
     }

@@ -18,6 +18,8 @@ mod mic;
 #[cfg(windows)]
 mod mixer;
 #[cfg(windows)]
+mod player;
+#[cfg(windows)]
 pub mod programs;
 #[cfg(any(windows, test))]
 mod rates;
@@ -31,12 +33,17 @@ pub use engine::Engine;
 #[cfg(windows)]
 pub use facts::gather;
 #[cfg(windows)]
-pub use mic::{Factory, MicEngine, play};
+pub use mic::{Factory, MicEngine};
 pub use mic::{MicStatus, VoiceFilter};
 #[cfg(windows)]
 pub use mixer::Mixer;
 #[cfg(windows)]
+pub use player::play;
+#[cfg(windows)]
 pub use sync::Task;
+
+/// Rate of all recordings and of the voice filter in Hz.
+pub const RATE: u32 = 48_000;
 
 /// An active playback or recording device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,16 +168,4 @@ pub enum Pace {
     Slow,
     /// Often enough for a level display.
     Fast,
-}
-
-/// Opens the Windows sound settings page.
-#[cfg(windows)]
-pub fn open_sound_settings() -> std::io::Result<()> {
-    wasapi::shell_open("ms-settings:sound")
-}
-
-/// Opens the Equalizer APO project page in the browser.
-#[cfg(windows)]
-pub fn open_apo_website() -> std::io::Result<()> {
-    wasapi::shell_open("https://sourceforge.net/projects/equalizerapo/")
 }

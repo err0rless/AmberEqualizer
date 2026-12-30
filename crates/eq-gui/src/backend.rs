@@ -44,6 +44,8 @@ pub enum TrayCommand {
     Microphone,
     Preset(String),
     Quit,
+    /// Windows shuts down, so there is no time for questions.
+    EndNow,
 }
 
 /// A program with a window.
@@ -130,7 +132,7 @@ pub use system::SystemBackend;
 #[cfg(windows)]
 mod system {
     use super::*;
-    use crate::platform::{self, MainWindow};
+    use crate::platform::{self, MainWindow, shell_open};
     use crate::tray::Tray;
     use crate::voice::Live;
     use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
@@ -265,18 +267,17 @@ mod system {
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
-            match &self.apo {
-                Some(apo) => apo.open_device_selector(),
-                None => Err(io::ErrorKind::NotFound.into()),
-            }
+            // Windows asks for administrator rights.
+            let tool = self.apo.as_ref().and_then(Apo::device_selector);
+            shell_open(&tool.ok_or(io::ErrorKind::NotFound)?.to_string_lossy())
         }
 
         fn open_apo_website(&self) -> io::Result<()> {
-            eq_audio::open_apo_website()
+            shell_open("https://sourceforge.net/projects/equalizerapo/")
         }
 
         fn open_sound_settings(&self) -> io::Result<()> {
-            eq_audio::open_sound_settings()
+            shell_open("ms-settings:sound")
         }
 
         fn microphones(&self) -> Vec<Device> {
@@ -422,6 +423,7 @@ pub mod demo {
         pub autostart: bool,
         /// Lets writing the Equalizer APO setup fail.
         pub broken: bool,
+        pub verified: usize,
         pub opened: Vec<&'static str>,
         pub hidden: bool,
         pub tray: TrayMenu,
@@ -571,7 +573,12 @@ pub mod demo {
         }
 
         fn verify_apo(&mut self) -> io::Result<usize> {
-            Ok(self.log.borrow().foreign)
+            let mut log = self.log.borrow_mut();
+            log.verified += 1;
+            if log.broken {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(log.foreign)
         }
 
         fn last_check(&self) -> u64 {

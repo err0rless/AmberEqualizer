@@ -1,6 +1,5 @@
-//! Records the microphone and plays recordings.
+//! Records the microphone.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,9 +8,10 @@ use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_NOT_FOUND, ERROR_TIMEOUT}
 use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
 use windows::core::{Error, Result};
 
-use super::service::{FILTER_RATE, Shared};
-use crate::sync::{Task, lock};
-use crate::wasapi::{Com, Enumerator, Playback, Recorder};
+use super::service::Shared;
+use crate::RATE;
+use crate::sync::lock;
+use crate::wasapi::{Com, Enumerator, Recorder};
 
 /// Records unprocessed mono audio at 48 kHz until `sink` returns false. It is
 /// called every few milliseconds with the audio since the last call.
@@ -29,7 +29,7 @@ pub(super) fn record(
     const SILENT: Duration = Duration::from_secs(2);
     let tap = shared.tap();
     let com = Com::init()?;
-    let recorder = Recorder::microphone(&Enumerator::new(&com)?, device, FILTER_RATE)?;
+    let recorder = Recorder::microphone(&Enumerator::new(&com)?, device, RATE)?;
     let mut last_audio = Instant::now();
     // Since when the engine should deliver audio but does not, if it should.
     let mut waiting: Option<Instant> = None;
@@ -80,40 +80,4 @@ pub(super) fn explain(error: Error) -> String {
         return format!("마이크를 열지 못했습니다: {}", error.message());
     }
     .into()
-}
-
-/// Plays mono 48 kHz audio on the default output in the background.
-pub fn play(audio: Arc<Vec<f32>>) -> std::io::Result<Task> {
-    Task::start("eq-player", move |quit| {
-        play_until(&audio, quit).map_err(|e| {
-            if e.code() == ERROR_NOT_FOUND.to_hresult() {
-                "소리를 재생할 장치가 없습니다.".into()
-            } else {
-                format!("재생하지 못했습니다: {}", e.message())
-            }
-        })
-    })
-}
-
-fn play_until(audio: &[f32], quit: &AtomicBool) -> Result<()> {
-    let com = Com::init()?;
-    let enumerator = Enumerator::new(&com)?;
-    let Some(output) = enumerator.outputs()?.into_iter().find(|d| d.is_default) else {
-        return Err(ERROR_NOT_FOUND.into());
-    };
-    let playback = Playback::open(&enumerator, &output.id, FILTER_RATE)?;
-    let mut rest = audio;
-    while !rest.is_empty() && !quit.load(Relaxed) {
-        playback.wait(200);
-        playback.write(|out| {
-            let frames = rest.len().min(out.len() / 2);
-            for (frame, x) in out.chunks_exact_mut(2).zip(rest) {
-                frame.fill(*x);
-            }
-            rest = &rest[frames..];
-        })?;
-    }
-    // Let the buffer run out.
-    thread::sleep(Duration::from_millis(50));
-    Ok(())
 }

@@ -1,0 +1,49 @@
+//! Plays sounds of the app.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread;
+use std::time::Duration;
+
+use windows::Win32::Foundation::ERROR_NOT_FOUND;
+use windows::core::Result;
+
+use crate::RATE;
+use crate::sync::Task;
+use crate::wasapi::{Com, Enumerator, Playback};
+
+/// Plays mono 48 kHz audio on the default output in the background.
+pub fn play(audio: Arc<Vec<f32>>) -> std::io::Result<Task> {
+    Task::start("eq-player", move |quit| {
+        play_until(&audio, quit).map_err(|e| {
+            if e.code() == ERROR_NOT_FOUND.to_hresult() {
+                "소리를 재생할 장치가 없습니다.".into()
+            } else {
+                format!("재생하지 못했습니다: {}", e.message())
+            }
+        })
+    })
+}
+
+fn play_until(audio: &[f32], quit: &AtomicBool) -> Result<()> {
+    let com = Com::init()?;
+    let enumerator = Enumerator::new(&com)?;
+    let Some(output) = enumerator.outputs()?.into_iter().find(|d| d.is_default) else {
+        return Err(ERROR_NOT_FOUND.into());
+    };
+    let playback = Playback::open(&enumerator, &output.id, RATE)?;
+    let mut rest = audio;
+    while !rest.is_empty() && !quit.load(Relaxed) {
+        playback.wait(200);
+        playback.write(|out| {
+            let frames = rest.len().min(out.len() / 2);
+            for (frame, x) in out.chunks_exact_mut(2).zip(rest) {
+                frame.fill(*x);
+            }
+            rest = &rest[frames..];
+        })?;
+    }
+    // Let the buffer run out.
+    thread::sleep(Duration::from_millis(50));
+    Ok(())
+}

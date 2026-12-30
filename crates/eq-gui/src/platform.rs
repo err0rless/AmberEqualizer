@@ -20,13 +20,14 @@ use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIcon, DestroyIcon, EnumWindows, FindWindowW, GetIconInfo, GetWindowTextW,
     GetWindowThreadProcessId, HICON, ICONINFO, IsIconic, IsWindowVisible, MB_ICONERROR,
-    MessageBoxW, PostMessageW, PrivateExtractIconsW, SW_HIDE, SW_RESTORE, SW_SHOW,
+    MessageBoxW, PostMessageW, PrivateExtractIconsW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     SetForegroundWindow, ShowWindow, WM_PAINT,
 };
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
@@ -42,7 +43,14 @@ impl SingleInstance {
     pub fn acquire(title: &str) -> Option<Self> {
         // SAFETY: plain calls with valid strings.
         unsafe {
-            let mutex = CreateMutexW(None, false, w!("Local\\rust-eq-instance")).ok()?;
+            let Ok(mutex) = CreateMutexW(None, false, w!("Local\\rust-eq-instance")) else {
+                // Windows also keeps us from showing the window of that one.
+                show_error(
+                    title,
+                    "이미 관리자 권한으로 실행 중입니다. 알림 영역의 아이콘을 눌러 여세요.",
+                );
+                return None;
+            };
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 return Some(Self(mutex));
             }
@@ -65,6 +73,28 @@ pub fn show_error(title: &str, text: &str) {
             &HSTRING::from(title),
             MB_ICONERROR,
         );
+    }
+}
+
+/// Opens a program, a website or a page of the Windows settings.
+pub fn shell_open(target: &str) -> io::Result<()> {
+    let target = HSTRING::from(target);
+    // SAFETY: all pointers are valid for the duration of the call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &target,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Documented quirk: values above 32 mean success.
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 

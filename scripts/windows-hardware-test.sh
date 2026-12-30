@@ -12,7 +12,7 @@ dir=$(wslpath "$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')
 mkdir -p "$dir"
 cp "$exe" "$dir/eq-audio-tests.exe"
 scripts/windows-cargo.sh build -p eq-bridge --release
-cp target/windows/x86_64-pc-windows-msvc/release/eq_bridge.dll "$dir/"
+cp "${CARGO_TARGET_DIR:-target/windows}/x86_64-pc-windows-msvc/release/eq_bridge.dll" "$dir/"
 cd "$dir"
 export RUST_EQ_PLUGIN=eq_bridge.dll RUST_EQ_BRIDGE_TEST=1
 export WSLENV=RUST_EQ_PLUGIN:RUST_EQ_BRIDGE_TEST

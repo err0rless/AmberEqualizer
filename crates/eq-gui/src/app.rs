@@ -43,6 +43,8 @@ const APPLY_INTERVAL: f64 = 0.04;
 const TOAST_SECONDS: f64 = 6.0;
 /// Pause before a failed setup is tried again.
 const RETRY_AFTER: f64 = 3.0;
+/// Seconds between two looks at the files of Equalizer APO.
+const VERIFY_INTERVAL: f64 = 5.0;
 
 /// Settings the audio path was last updated with.
 #[derive(Clone, PartialEq)]
@@ -57,6 +59,13 @@ struct Applied {
     check: Option<String>,
     /// Someone can see the spectrum.
     visible: bool,
+}
+
+impl Applied {
+    /// Equalizer APO has something to do.
+    fn uses_apo(&self) -> bool {
+        (self.enabled && self.method == OutputMethod::Apo) || self.microphone.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +118,8 @@ pub struct App {
     applied_at: f64,
     /// Why Equalizer APO could not be set up and when to try again.
     apo_error: Option<(String, f64)>,
+    /// When to look at its setup again.
+    verify_at: f64,
     /// The user holds the button that plays the original sound.
     comparing: bool,
     /// Settings of the running microphone filter.
@@ -172,6 +183,7 @@ impl App {
             mic_unreached: false,
             autostart: backend.autostart(),
             apo_error: None,
+            verify_at: 0.0,
             comparing: false,
             voice: None,
             applied: None,

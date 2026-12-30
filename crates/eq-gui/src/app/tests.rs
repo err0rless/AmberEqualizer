@@ -760,6 +760,28 @@ fn closing_the_window_leaves_the_app_running() {
 }
 
 #[test]
+fn a_shutdown_ends_the_app_without_a_question() {
+    let mut ui = microphone_page("shutdown");
+    ui.click("마이크 소음 제거");
+    ui.log.borrow_mut().hidden = true;
+    command(&mut ui, TrayCommand::EndNow);
+    assert!(ui.app().closing && ui.app().dialog.is_none());
+}
+
+#[test]
+fn the_setup_is_watched_while_it_is_in_use() {
+    let mut ui = Ui::new("watch");
+    ui.harness.run_steps(200);
+    let verified = ui.log.borrow().verified;
+    assert!((1..20).contains(&verified), "{verified}");
+    ui.app().model.session.enabled = false;
+    ui.harness.run_steps(10);
+    let verified = ui.log.borrow().verified;
+    ui.harness.run_steps(200);
+    assert_eq!(ui.log.borrow().verified, verified);
+}
+
+#[test]
 fn quitting_asks_while_the_microphone_is_in_use() {
     let mut ui = microphone_page("quit");
     ui.click("마이크 소음 제거");

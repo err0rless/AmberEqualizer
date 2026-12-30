@@ -46,6 +46,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let retry = self.apo_error.as_ref().is_some_and(|(_, at)| now >= *at);
         if self.applied.as_ref() == Some(&wanted) && !retry {
+            self.watch_apo(&wanted, now);
             return;
         }
         let wait = self.applied_at + APPLY_INTERVAL - now;
@@ -56,6 +57,20 @@ impl App {
         self.applied_at = now;
         let result = self.apply(wanted);
         self.apo_error = result.err().map(|e| (e.to_string(), now + RETRY_AFTER));
+    }
+
+    /// Other programs may remove what makes Equalizer APO read our setup.
+    fn watch_apo(&mut self, applied: &Applied, now: f64) {
+        if now < self.verify_at || !self.backend.apo_installed() {
+            return;
+        }
+        self.verify_at = now + VERIFY_INTERVAL;
+        if applied.uses_apo()
+            && self.apo_error.is_none()
+            && let Err(e) = self.backend.verify_apo()
+        {
+            self.apo_error = Some((e.to_string(), now + RETRY_AFTER));
+        }
     }
 
     /// What the session asks for.

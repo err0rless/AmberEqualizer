@@ -31,6 +31,8 @@ const WM_EXPLAIN: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
 /// Time between two updates of the app while its window is hidden.
 const PULSE_MS: u32 = 500;
+/// Windows allows five seconds for the end of a program when it shuts down.
+const TIME_TO_END: Duration = Duration::from_secs(4);
 
 pub struct Tray {
     window: Handle,
@@ -196,7 +198,7 @@ unsafe extern "system" fn procedure(
     unsafe {
         let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const State;
         if let Some(state) = state.as_ref()
-            && state.handle(window, message, lparam)
+            && state.handle(window, message, wparam, lparam)
         {
             return LRESULT(0);
         }
@@ -206,7 +208,7 @@ unsafe extern "system" fn procedure(
 
 impl State {
     /// Returns whether the message needs nothing else.
-    fn handle(&self, window: HWND, message: u32, lparam: LPARAM) -> bool {
+    fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
             WM_ICON => match lparam.0 as u32 {
                 WM_LBUTTONUP => self.app.reveal(),
@@ -234,6 +236,13 @@ impl State {
                 if self.app.is_hidden() {
                     self.app.pulse();
                 }
+            }
+            WM_ENDSESSION if wparam.0 != 0 => {
+                // The process is gone as soon as this returns, but it has to save
+                // and to restore the volumes of other programs first.
+                let _ = self.commands.send(TrayCommand::EndNow);
+                self.app.pulse();
+                thread::sleep(TIME_TO_END);
             }
             WM_DESTROY => {
                 self.notify(NIM_DELETE, &self.data(window));
