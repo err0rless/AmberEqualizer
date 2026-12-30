@@ -8,7 +8,7 @@ The settings are `VoiceConfig` in [config.rs](../../crates/eq-voice/src/config.r
 2. **Block other voices** ([lock.rs](../../crates/eq-voice/src/lock.rs)): keeps only the enrolled voice. `extractor` decides at once, and `judge` checks about a second of speech with the speaker network and corrects the decision.
 3. **Tone and volume** ([finisher.rs](../../crates/eq-voice/src/finisher.rs)): evens out both without a delay. What it learned (`Learned`) goes on to the next stream of the same microphone. If the strength of the noise removal changes, it learns the level of the background again.
 
-Work that takes long is done by the `helper` thread. The audio thread passes large memory to it with `Job::Discard` instead of freeing it.
+Work that takes long is done by the `helper` thread. The audio thread passes large memory to it with `Job::Discard` instead of freeing it, and gets the extractor only after it has run once and has all its memory. Tests with `largest_piece` watch over this.
 
 `process_recording` handles a whole recording, for the microphone test and for measuring quality. It waits for the answers of the helper thread, so that the result is the same as live.
 

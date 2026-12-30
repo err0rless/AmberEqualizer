@@ -173,6 +173,16 @@ impl Extractor {
         }
     }
 
+    /// Runs once and forgets it. The first run takes all the memory that the layers
+    /// need, which would hold up the audio thread.
+    pub(crate) fn warm_up(&mut self, voice: &Voice) {
+        let silence = [Complex32::ZERO; Self::BINS];
+        self.run(voice, &silence, &mut silence.clone());
+        for layer in &mut self.layers {
+            layer.state.fill(0.0);
+        }
+    }
+
     pub(crate) fn run(&mut self, voice: &Voice, spectrum: &[Complex32], out: &mut [Complex32]) {
         self.look_up(voice, spectrum);
         let mut start = 0;
@@ -315,6 +325,29 @@ mod tests {
         signals,
         stft::{Stft, hann},
     };
+
+    #[test]
+    fn warming_up_leaves_no_trace() {
+        let weights = Weights::new(models::EXTRACTOR);
+        let phrase = Encoder::new(&weights).run(&signals::voice(3.0, 16_000.0));
+        let voice = Voice::new(std::iter::once(&phrase));
+        let mut cold = Extractor::new(&weights);
+        let mut warm = Extractor::new(&weights);
+        warm.warm_up(&voice);
+        let noise = signals::noise(2 * Extractor::BINS);
+        let input: Vec<_> = noise
+            .chunks_exact(2)
+            .map(|x| Complex32::new(x[0], x[1]))
+            .collect();
+        for _ in 0..3 {
+            let [cold, warm] = [&mut cold, &mut warm].map(|extractor| {
+                let mut out = vec![Complex32::ZERO; Extractor::BINS];
+                extractor.run(&voice, &input, &mut out);
+                out
+            });
+            assert_eq!(cold, warm);
+        }
+    }
 
     #[test]
     fn works_like_the_original() {

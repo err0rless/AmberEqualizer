@@ -26,6 +26,8 @@ mod highpass;
 mod judge;
 mod level;
 mod lock;
+#[cfg(test)]
+mod memory;
 mod models;
 mod nn;
 mod print;

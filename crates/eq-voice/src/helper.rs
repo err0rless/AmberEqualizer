@@ -85,8 +85,10 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
         let outcome = match job {
             Job::Prepare(print) => {
                 let user = user.insert(User::new(&print, &speaker));
-                let extractor = Extractor::new(&Weights::new(models::EXTRACTOR));
-                let follower = Follower::new(extractor, user.voice());
+                let voice = user.voice();
+                let mut extractor = Extractor::new(&Weights::new(models::EXTRACTOR));
+                extractor.warm_up(&voice);
+                let follower = Follower::new(extractor, voice);
                 Some(Outcome::Ready(Box::new(Lock::new(
                     follower,
                     user.fingerprint.clone(),

@@ -257,6 +257,7 @@ mod tests {
     use crate::{
         Enroller, VoicePrint,
         follower::Follower,
+        memory::largest_piece,
         signals::{CHILD, MAN, noise, speech, voice},
     };
 
@@ -425,6 +426,38 @@ mod tests {
             let change = level(locked) - level(free);
             assert!(change.abs() < 1.0, "{change} in frame {i}");
         }
+    }
+
+    /// What the audio thread may ask for or free at once. Messages for the helper
+    /// need a little.
+    const SMALL: usize = 8 << 10;
+
+    /// Has been running for a second, and its lock knows `MAN`.
+    fn with_new_lock() -> (VoiceProcessor, VoiceConfig) {
+        let mut enroller = Enroller::new();
+        enroller.push(&speech(MAN, 15.0, 48_000.0));
+        let mut config = VoiceConfig {
+            print: Some(enroller.finish().unwrap()),
+            ..VoiceConfig::default()
+        };
+        let mut p = VoiceProcessor::new(&config).unwrap();
+        run(&mut p, &noise(48_000));
+        config.lock = true;
+        p.set_config(&config);
+        (p, config)
+    }
+
+    #[test]
+    fn the_lock_starts_without_large_memory_on_the_audio_thread() {
+        let (mut p, _) = with_new_lock();
+        let input = speech(MAN, 0.2, 48_000.0);
+        let mut out = Vec::with_capacity(input.len());
+        let largest = largest_piece(|| {
+            p.wait();
+            input.chunks(480).for_each(|x| p.process(x, &mut out));
+        });
+        assert!(p.lock.is_some());
+        assert!(largest < SMALL, "{largest} bytes");
     }
 
     #[test]
