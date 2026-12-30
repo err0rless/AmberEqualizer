@@ -5,6 +5,7 @@ mod background;
 mod check;
 mod dialogs;
 mod games;
+mod installation;
 mod microphone;
 mod notices;
 mod presets;
@@ -130,6 +131,7 @@ pub struct App {
     applied_at: f64,
     /// Why Equalizer APO could not be set up and when to try again.
     apo_error: Option<(String, f64)>,
+    installing: installation::Installing,
     /// When to look at its setup again.
     verify_at: f64,
     /// The user holds the button that plays the original sound.
@@ -199,6 +201,7 @@ impl App {
             mic: MicState::default(),
             autostart: backend.autostart(),
             apo_error: None,
+            installing: installation::Installing::default(),
             verify_at: 0.0,
             comparing: false,
             voice: None,
@@ -362,6 +365,7 @@ impl App {
         self.visible = !hidden && ctx.input(|i| i.viewport().minimized) != Some(true);
         self.poll_tray(ctx);
         self.poll_audio(ctx, hidden);
+        self.update_installation(ctx);
         self.handle_close(ctx);
         self.follow_output(ctx);
         self.follow_games(ctx);

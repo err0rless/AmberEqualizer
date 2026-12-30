@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, Context, CornerRadius, Frame, Id, Key, LayerId, Layout, Margin,
     Modal, Order, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
 };
-use eq_audio::{Device, State, Status};
+use eq_audio::{Device, InstallStep, State, Status};
 use eq_core::{Profile, tr};
 use eq_voice::Enroller;
 
@@ -61,6 +61,7 @@ pub enum Outcome {
         name: String,
     },
     Quit,
+    InstallApo,
     OpenDeviceSelector,
     OpenApoWebsite,
     OpenSoundSettings,
@@ -76,6 +77,7 @@ impl Outcome {
     pub fn keeps_open(&self) -> bool {
         match self {
             Self::Open
+            | Self::InstallApo
             | Self::OpenDeviceSelector
             | Self::OpenApoWebsite
             | Self::OpenSoundSettings
@@ -93,6 +95,9 @@ pub struct System<'a> {
     pub output: Option<&'a Device>,
     pub status: &'a Status,
     pub apo_installed: bool,
+    /// Set while the installation runs.
+    pub installing: Option<InstallStep>,
+    pub install_error: Option<&'a str>,
     pub microphone: Option<&'a Device>,
     /// The microphone is set up, but Windows has not picked it up yet.
     pub needs_reboot: bool,
@@ -100,6 +105,13 @@ pub struct System<'a> {
     pub newly_set_up: &'a [String],
     pub enrollment: Option<&'a Enrollment>,
     pub enroll_error: Option<&'a str>,
+}
+
+impl System<'_> {
+    /// Equalizer APO is missing or not completely installed.
+    fn lacks_apo(&self) -> bool {
+        !self.apo_installed || self.installing.is_some()
+    }
 }
 
 /// Darkens everything behind a dialog.
@@ -368,15 +380,8 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
     if closable_title(ui, tr("마이크에 적용하기", "Set up the microphone")) {
         return Outcome::Close;
     }
-    if !system.apo_installed {
-        return install_apo(
-            ui,
-            tr(
-                "마이크는 Capture devices 탭에서",
-                "Check your microphone on the Capture devices tab",
-            ),
-        )
-        .unwrap_or(Outcome::Open);
+    if system.lacks_apo() {
+        return install_apo(ui, system).unwrap_or(Outcome::Open);
     }
     let Some(device) = system.microphone else {
         muted(
@@ -419,7 +424,7 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
     );
     select_device(
         ui,
-        tr("Capture devices 탭에서", "On the Capture devices tab"),
+        tr("Capture devices 아래에서", "Under Capture devices"),
         device,
     )
     .unwrap_or(Outcome::Open)
@@ -436,7 +441,7 @@ fn select_device(ui: &mut Ui, place: &str, device: &Device) -> Option<Outcome> {
                 "Press 'Start setup' and allow administrator access.",
             ),
             &tr!(
-                "{place} {} 항목을 체크하고 확인을 누릅니다.",
+                "{place} {} 항목을 체크하고 OK를 누릅니다.",
                 "{place}, check {} and press OK.",
                 device.name
             ),
@@ -668,7 +673,7 @@ fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
                 "Go back to the default way without delay",
             ),
         )
-    } else if !works && system.devices.len() > 1 {
+    } else if !works && system.installing.is_none() && system.devices.len() > 1 {
         (
             OutputMethod::Relay,
             tr(
@@ -753,7 +758,35 @@ fn steps(ui: &mut Ui, steps: &[&str]) {
     }
 }
 
-fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
+/// Installs Equalizer APO, which needs the user only to choose the devices.
+fn install_apo(ui: &mut Ui, system: &System) -> Option<Outcome> {
+    match system.installing {
+        Some(InstallStep::Downloading(t)) => {
+            muted(
+                ui,
+                tr(
+                    "Equalizer APO를 받는 중입니다. 다 받으면 Windows가 관리자 권한을 묻습니다.",
+                    "Downloading Equalizer APO. Windows then asks for administrator access.",
+                ),
+            );
+            ui.add_space(8.0);
+            progress(ui, t, theme::ACCENT);
+            let cancel = [(tr("취소", "Cancel"), Emphasis::Normal, true)];
+            return footer(ui, &cancel).map(|_| Outcome::Close);
+        }
+        Some(InstallStep::ChoosingDevices) => {
+            muted(
+                ui,
+                tr(
+                    "관리자 권한을 허용하면 잠시 뒤 장치 목록이 열립니다. 아래 장치를 체크하고 OK를 누르세요. 창이 보이지 않으면 작업 표시줄에서 찾으세요.",
+                    "Allow administrator access, and a list of devices opens shortly. Check these and press OK. If you don't see the window, look for it on the taskbar.",
+                ),
+            );
+            to_check(ui, system);
+            return None;
+        }
+        None => {}
+    }
     muted(
         ui,
         tr(
@@ -766,31 +799,59 @@ fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
         ui,
         &[
             tr(
-                "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
-                "Download Equalizer APO and install it.",
-            ),
-            &tr!(
-                "설치 중에 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다. {what} 체크하세요.",
-                "When a list of devices appears, check the headphones or speakers you use. {what}."
+                "'설치'를 누르고 관리자 권한을 허용합니다. 공식 배포처에서 12MB를 받습니다.",
+                "Press 'Install' and allow administrator access. This downloads 12 MB from the official site.",
             ),
             tr(
-                "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
-                "Restart your PC and open this app again.",
+                "장치 목록이 열리면 아래 장치를 체크하고 OK를 누릅니다.",
+                "When a list of devices opens, check these and press OK.",
+            ),
+            tr(
+                "이어지는 시험이 끝나면 OK를 누릅니다. 그동안 소리가 잠깐 끊깁니다. 재부팅하라고 나올 때만 재부팅합니다.",
+                "Press OK after the test that follows. Sound stops for a moment meanwhile. Only restart your PC if you are asked to.",
             ),
         ],
     );
-    main_button(ui, tr("다운로드 페이지", "Download page")).then_some(Outcome::OpenApoWebsite)
+    to_check(ui, system);
+    if let Some(problem) = system.install_error {
+        ui.add_space(4.0);
+        ui.label(RichText::new(problem).color(theme::WARNING));
+    }
+    let install = main_button(ui, tr("설치", "Install"));
+    ui.add_space(4.0);
+    let by_hand = tr("직접 받아 설치하기", "Download it yourself");
+    let link = ui.link(RichText::new(by_hand).color(theme::ACCENT));
+    if install {
+        Some(Outcome::InstallApo)
+    } else {
+        link.clicked().then_some(Outcome::OpenApoWebsite)
+    }
+}
+
+/// What to check in the tool of Equalizer APO, below its headings, which are not
+/// translated to Korean.
+fn to_check(ui: &mut Ui, system: &System) {
+    let output = system.devices.iter().find(|d| d.is_default);
+    let devices = [
+        ("Playback devices", output),
+        ("Capture devices", system.microphone),
+    ];
+    ui.add_space(4.0);
+    well(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (heading, device) in devices {
+            let Some(device) = device else {
+                continue;
+            };
+            ui.label(RichText::new(heading).color(theme::MUTED).size(13.0));
+            ui.add(egui::Label::new(&device.name).truncate());
+        }
+    });
 }
 
 fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
-    if !system.apo_installed {
-        return install_apo(
-            ui,
-            tr(
-                "마이크 소음을 지우려면 Capture devices 탭의 마이크도",
-                "To remove microphone noise, also check your microphone on the Capture devices tab",
-            ),
-        );
+    if system.lacks_apo() {
+        return install_apo(ui, system);
     }
     let device = system.devices.iter().find(|d| d.is_default)?;
     if device.has_apo {

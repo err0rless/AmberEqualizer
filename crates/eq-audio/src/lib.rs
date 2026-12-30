@@ -18,6 +18,8 @@ mod effects;
 mod engine;
 #[cfg(windows)]
 mod facts;
+#[cfg(windows)]
+mod installer;
 mod mic;
 #[cfg(windows)]
 mod mixer;
@@ -38,6 +40,8 @@ pub use default_device::set_default_device;
 pub use engine::Engine;
 #[cfg(windows)]
 pub use facts::gather;
+#[cfg(windows)]
+pub use installer::Installation;
 #[cfg(windows)]
 pub use mic::{Factory, MicEngine};
 pub use mic::{MicStatus, VoiceFilter};
@@ -174,6 +178,16 @@ pub struct MixerStatus {
     pub recording: Vec<String>,
     /// Everything here is new enough to contain all changes.
     pub is_settled: bool,
+}
+
+/// What an installation of Equalizer APO is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InstallStep {
+    /// The finished part, from 0 to 1.
+    Downloading(f32),
+    /// Windows asks for administrator rights, then the user chooses devices in the tool of
+    /// Equalizer APO.
+    ChoosingDevices,
 }
 
 /// How often [`MixerStatus`] is renewed.

@@ -32,6 +32,11 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     devices.for_each(|d| d.has_apo = true);
                 }
                 "missing" => b.apo_installed = false,
+                // These show once 'Install' was clicked.
+                "downloading" => {
+                    b.log.borrow_mut().install_step = Some(InstallStep::Downloading(0.4));
+                }
+                "choosing" => b.log.borrow_mut().install_step = Some(InstallStep::ChoosingDevices),
                 "english" => {}
                 "broken" => b.log.borrow_mut().broken = true,
                 "long" => {

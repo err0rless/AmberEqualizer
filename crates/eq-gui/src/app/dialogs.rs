@@ -7,6 +7,7 @@ impl App {
     pub(super) fn open(&mut self, dialog: Dialog) {
         // It would go on behind another dialog.
         self.mic.enrollment = None;
+        self.cancel_download();
         self.dialog = Some(dialog);
         self.dialog_is_new = true;
     }
@@ -27,6 +28,8 @@ impl App {
             output: self.output(),
             status: &self.status,
             apo_installed: self.backend.apo_installed(),
+            installing: self.installing.running.as_ref().map(|i| i.step()),
+            install_error: self.installing.error.as_deref(),
             microphone: self.microphone(),
             needs_reboot: self.needs_reboot(),
             newly_set_up: &self.newly_set_up,
@@ -47,7 +50,11 @@ impl App {
     fn outcome(&mut self, ctx: &Context, outcome: Outcome) {
         match outcome {
             Outcome::Open => {}
-            Outcome::Close => self.mic.enrollment = None,
+            Outcome::Close => {
+                self.mic.enrollment = None;
+                self.cancel_download();
+            }
+            Outcome::InstallApo => self.start_installation(),
             Outcome::StartEnrollment => {
                 self.mic.test.stop();
                 self.mic.enroll_error = None;

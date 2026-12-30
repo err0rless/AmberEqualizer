@@ -43,6 +43,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | `eq-audio` | [engine.rs](../crates/eq-audio/src/engine.rs) | Captures the output for the spectrum, or relays it |
 | `eq-devices` | [engine.rs](../crates/eq-audio/src/engine.rs) | Looks for devices every second |
 | `eq-record`, `eq-program`, `eq-player` | [sync.rs](../crates/eq-audio/src/sync.rs) (`Task`) | Record the microphone or a program, and play sounds of the app. They only exist meanwhile |
+| `eq-install` | [installer.rs](../crates/eq-audio/src/installer.rs) | Downloads and runs the installer of Equalizer APO. Only exists meanwhile |
 | Voice helper | [helper.rs](../crates/eq-voice/src/helper.rs) | Work that would block the audio thread, such as preparing an enrollment or comparing voices |
 
 The real-time path (`Processor::process`, `process` in the plugin, `VoiceProcessor::process`) never waits for another thread and never reads or writes files.
@@ -75,6 +76,7 @@ While the window is hidden, everything except `draw` runs. Never put work into `
 | `%APPDATA%\rust-eq\session.json` | `Session` |
 | `%APPDATA%\rust-eq\presets.json` | The user's presets |
 | `%ProgramData%\rust-eq\eq-bridge-<hash>.dll` | The plugin. A loaded DLL is locked, so new contents get a new name |
+| `%TEMP%\rust-eq-setup` | The installer of Equalizer APO while it is used |
 | `rust-eq.txt` in the config folder of Equalizer APO | The only APO file that the app owns |
 | `config.txt` in the same folder | Only gets the line `Include: rust-eq.txt`. Backed up as `config.txt.rust-eq.bak` before the first change |
 

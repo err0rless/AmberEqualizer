@@ -50,6 +50,12 @@ pub struct Log {
     pub needs_reboot: bool,
     pub mixer: MixerStatus,
     pub pace: Pace,
+    /// What the installation of Equalizer APO is doing. It has ended without one.
+    pub install_step: Option<InstallStep>,
+    /// Why it will fail.
+    pub install_error: Option<String>,
+    /// Someone has installed Equalizer APO since the start.
+    pub apo_appeared: bool,
 }
 
 pub struct DemoBackend {
@@ -59,6 +65,25 @@ pub struct DemoBackend {
     pub apo_installed: bool,
     pub import: Option<PathBuf>,
     phase: usize,
+}
+
+struct DemoInstallation(Rc<RefCell<Log>>);
+
+impl Job for DemoInstallation {
+    fn is_finished(&self) -> bool {
+        self.0.borrow().install_step.is_none()
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        self.0.borrow_mut().install_error.take().map_or(Ok(()), Err)
+    }
+}
+
+impl Installation for DemoInstallation {
+    fn step(&self) -> InstallStep {
+        let step = self.0.borrow().install_step;
+        step.unwrap_or(InstallStep::ChoosingDevices)
+    }
 }
 
 struct DemoJob(std::thread::JoinHandle<Result<(), String>>);
@@ -196,6 +221,16 @@ impl Backend for DemoBackend {
 
     fn apo_installed(&self) -> bool {
         self.apo_installed
+    }
+
+    fn look_for_apo(&mut self) -> bool {
+        self.apo_installed |= self.log.borrow().apo_appeared;
+        self.apo_installed
+    }
+
+    fn install_apo(&mut self) -> io::Result<Box<dyn Installation>> {
+        self.log.borrow_mut().opened.push("installer");
+        Ok(Box::new(DemoInstallation(self.log.clone())))
     }
 
     fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {

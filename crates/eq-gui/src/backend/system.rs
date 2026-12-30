@@ -60,6 +60,22 @@ impl Job for Task {
     }
 }
 
+impl Job for eq_audio::Installation {
+    fn is_finished(&self) -> bool {
+        eq_audio::Installation::is_finished(self)
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        eq_audio::Installation::finish(*self)
+    }
+}
+
+impl Installation for eq_audio::Installation {
+    fn step(&self) -> InstallStep {
+        eq_audio::Installation::step(self)
+    }
+}
+
 /// The audio service runs as another user, so it has to be a shared place.
 fn plugin_dir() -> PathBuf {
     let base = [crate::DATA, "ProgramData"]
@@ -91,6 +107,17 @@ impl Backend for SystemBackend {
 
     fn apo_installed(&self) -> bool {
         self.apo.is_some()
+    }
+
+    fn look_for_apo(&mut self) -> bool {
+        if self.apo.is_none() {
+            self.apo = Apo::detect();
+        }
+        self.apo.is_some()
+    }
+
+    fn install_apo(&mut self) -> io::Result<Box<dyn Installation>> {
+        Ok(Box::new(eq_audio::Installation::start()?))
     }
 
     fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {

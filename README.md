@@ -34,7 +34,7 @@ Average of 188 noisy English recordings. Higher is better.
 - **Evens out your voice.** Corrects a muffled or thin tone and keeps your volume steady.
 - **Light or best quality.** The light mode uses about a third of the CPU for noise removal and sounds nearly the same.
 - **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
-- **Stays on your PC.** The app has no code that sends data over the network, and recordings are never written to a file. If you enroll your voice, a voice print is stored on your PC until you delete it.
+- **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file. It only goes online to download Equalizer APO, when you press **Install**. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
 Processing adds about 40 ms on a 48 kHz microphone.
 
@@ -68,13 +68,13 @@ AmberEQ doesn't open game processes or read their memory. Whether a game's publi
 **You need**
 
 - Windows 10 or 11. Measuring a game needs Windows 10 version 2004 or later.
-- [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), which is free.
+- [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), which is free. The app can install it for you.
 
 **Steps**
 
 1. Download `rust-eq.exe` from the [latest release](https://github.com/err0rless/AmberEqualizer/releases/latest), or [build](#building) it yourself.
 2. Put it in a folder where it can stay, and run it. It is a single file with no installer. It isn't signed, so Windows may show a warning. If you want to run it anyway, choose **More info**, then **Run anyway**.
-3. Follow the app to install Equalizer APO, and check your output device and microphone in its list. Restart your PC if you are asked to.
+3. Press **Install** to get Equalizer APO. When its list of devices opens, check your output device and microphone. Restart your PC if you are asked to.
 4. Turn on noise removal on the **Mic** page, and turn off noise suppression in Discord. Using both can blur your voice.
 5. Pick a preset on the **Sound** page. If nothing changes, go to **Settings** and press **Check**.
 

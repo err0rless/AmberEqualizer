@@ -59,6 +59,11 @@ impl Task {
             None => Ok(()),
         }
     }
+
+    /// Stops it like dropping does, but does not wait until it has ended.
+    pub(crate) fn abandon(mut self) {
+        self.thread = None;
+    }
 }
 
 impl Drop for Task {

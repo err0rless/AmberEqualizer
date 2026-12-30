@@ -5,6 +5,20 @@
 - **Apo (default):** Needs Equalizer APO and adds no delay. Each device has to be set up once with `DeviceSelector.exe`, which may require a restart.
 - **Relay:** Captures the default output and plays it on another device, without Equalizer APO. It adds a delay and needs two output devices. If the app is closed, nothing is heard on the device the user listens to, so it asks before quitting.
 
+## Installing Equalizer APO
+
+If it is missing, the output and microphone dialogs offer 'Install' ([installer.rs](../../crates/eq-audio/src/installer.rs), [app/installation.rs](../../crates/eq-gui/src/app/installation.rs)). This is the only connection to the internet that the app makes, and only after this click.
+
+1. Downloads the official installer from SourceForge. The version, size and SHA-256 are fixed in `installer.rs`, so a changed file is refused. For a new version, update all of them and run the hardware test `the_official_installer`.
+2. Checks the file while nobody else can write to it, and runs it as administrator with `/S`, which skips its pages.
+3. The installer opens `DeviceSelector.exe`, where the user has to check the devices. It has no option to choose them, and as it runs as administrator, the app can't operate it. The dialog therefore names the devices to check. Writing its registry keys ourselves would mean to copy its logic for drivers, backups and access rights.
+4. The tool restarts the audio service and tests the devices. It only asks for a restart of the PC if that wasn't enough.
+
+- The app doesn't look for Equalizer APO until the installer has ended, as the registry names it earlier. Otherwise it looks every 2 seconds while it is missing, so an installation by hand is noticed as well.
+- Closing the dialog stops the download, but not an installer that already runs.
+- On processors other than x64 the app only links to the download page. The plugin doesn't work there either.
+- The file isn't part of the app, because Equalizer APO is under the GPL.
+
 ## A sound for each device
 
 The rules are in `Outputs` in [outputs.rs](../../crates/eq-gui/src/outputs.rs). At first all devices share one sound. Only devices with 'Own sound for this device' turned on in the output dialog have their own.

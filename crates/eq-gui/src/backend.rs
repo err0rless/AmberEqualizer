@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui::{ColorImage, Vec2};
 use eq_audio::apo::Setup;
-use eq_audio::{Device, Facts, Level, MicStatus, MixerStatus, Mode, Pace, Status};
+use eq_audio::{Device, Facts, InstallStep, Level, MicStatus, MixerStatus, Mode, Pace, Status};
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
@@ -21,6 +21,11 @@ pub trait Job {
     fn is_finished(&self) -> bool;
     /// Waits for the end and tells what went wrong.
     fn finish(self: Box<Self>) -> Result<(), String>;
+}
+
+/// Equalizer APO is being installed. Dropping it stops the download.
+pub trait Installation: Job {
+    fn step(&self) -> InstallStep;
 }
 
 /// From the icon in the notification area and its menu.
@@ -77,6 +82,10 @@ pub trait Backend {
     fn set_profile(&mut self, profile: &Profile, enabled: bool);
 
     fn apo_installed(&self) -> bool;
+    /// Looks for Equalizer APO again, returns whether it is there now.
+    fn look_for_apo(&mut self) -> bool;
+    /// Downloads and runs its installer.
+    fn install_apo(&mut self) -> io::Result<Box<dyn Installation>>;
     /// Hands the setup to Equalizer APO, which does nothing on its own when it is
     /// empty. The backend knows the plugin.
     fn apply_apo(&mut self, setup: Setup) -> io::Result<()>;

@@ -39,10 +39,70 @@ fn a_long_name_does_not_hide_which_output_is_the_default() {
 }
 
 #[test]
-fn missing_apo_leads_to_the_download() {
+fn missing_apo_can_be_installed_by_hand() {
     let mut ui = Ui::with("missing", |b| b.apo_installed = false);
-    ui.click("다운로드 페이지");
+    ui.click("직접 받아 설치하기");
     assert_eq!(ui.log.borrow().opened, ["website"]);
+    assert!(ui.log.borrow().apo.is_none());
+    // The app notices it without a restart.
+    ui.log.borrow_mut().apo_appeared = true;
+    ui.harness.run_steps(200);
+    assert!(matches!(ui.log.borrow().apo, Some(Some(_))));
+    ui.harness.get_by_label("설정 시작");
+}
+
+#[test]
+fn the_app_installs_apo_and_goes_on_without_a_restart() {
+    let mut ui = Ui::with("install", |b| b.apo_installed = false);
+    // What to check is known before the tool opens.
+    ui.harness.get_by_label("Capture devices");
+    ui.log.borrow_mut().install_step = Some(InstallStep::Downloading(0.4));
+    ui.click("설치");
+    assert_eq!(ui.log.borrow().opened, ["installer"]);
+    assert!(ui.harness.query_by_label("설치").is_none());
+
+    // The registry has it before the user has chosen the devices.
+    ui.log.borrow_mut().install_step = Some(InstallStep::ChoosingDevices);
+    ui.log.borrow_mut().apo_appeared = true;
+    ui.harness.run_steps(200);
+    ui.harness.get_by_label("Capture devices");
+    assert!(ui.harness.query_by_label("설정 시작").is_none());
+    assert!(ui.log.borrow().apo.is_none());
+
+    ui.log.borrow_mut().install_step = None;
+    ui.run();
+    assert!(matches!(ui.log.borrow().apo, Some(Some(_))));
+    ui.harness.get_by_label("설정 시작");
+}
+
+#[test]
+fn a_failed_installation_gives_the_reason_and_can_be_repeated() {
+    let mut ui = Ui::with("install-fails", |b| b.apo_installed = false);
+    ui.log.borrow_mut().install_error = Some("no permission".into());
+    ui.click("설치");
+    ui.harness.get_by_label("no permission");
+    // Without a reason, but also without a result.
+    ui.click("설치");
+    ui.harness
+        .get_by_label("설치가 끝나지 않았습니다. 다시 시도하세요.");
+    ui.log.borrow_mut().apo_appeared = true;
+    ui.click("설치");
+    ui.harness.get_by_label("설정 시작");
+}
+
+#[test]
+fn closing_the_dialog_stops_the_download_but_not_the_installer() {
+    let mut ui = Ui::with("install-cancel", |b| b.apo_installed = false);
+    ui.log.borrow_mut().install_step = Some(InstallStep::Downloading(0.4));
+    ui.click("설치");
+    ui.click("취소");
+    assert!(ui.app().installing.running.is_none());
+    ui.click("설정하기");
+    ui.click("설치");
+    ui.log.borrow_mut().install_step = Some(InstallStep::ChoosingDevices);
+    ui.run();
+    ui.click("닫기");
+    assert!(ui.app().installing.running.is_some());
 }
 
 #[test]

@@ -8,6 +8,7 @@ These were only covered by automatic tests and the separate instance.
 
 - Switching, volumes and the results of measuring inside real games (Overwatch, PUBG)
 - The microphone during real Discord calls, and 'Lower during calls'
+- Installing Equalizer APO from the app. The download and its checksum were tested on Windows, but not running the installer with `/S` from the app, nor what follows on a PC without Equalizer APO.
 - Dynamic points inside the real Equalizer APO
 - A sound for each device inside the real Equalizer APO. The conditions were evaluated with the same math library (muparserx).
 - Shutting down a real PC. Only the messages of a shutdown were sent.
