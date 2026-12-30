@@ -3,7 +3,7 @@
 ## Processing (eq-core)
 
 - A `Profile` has an output gain (`preamp_db`, `auto_preamp`), boosting of quiet sounds (`leveling`) and up to 20 `Band`s.
-- `auto_preamp` lowers the gain by the highest point of the curve to prevent clipping. Points that **cut** dynamically don't count, points that **boost** dynamically do: they are still boosting at the moment a loud sound starts.
+- `auto_preamp` lowers the gain by the highest point of the curve to prevent clipping. Points that **cut** dynamically don't count, points that **boost** dynamically do: they are still boosting at the moment a loud sound starts. A shelf with a high Q rises above its own gain beside its frequency; the search looks there as well (`Band::overshoot_freq`).
 - `Processor` does everything when relaying. `Dynamics` only does the dynamic points, in the plugin.
 - Every change has to be smooth, without clicks. `remove_invalid` stops bad input such as `NaN`.
 

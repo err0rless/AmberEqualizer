@@ -47,7 +47,11 @@ impl FilterKind {
     ];
 
     pub fn has_gain(self) -> bool {
-        matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
+        self == Self::Peak || self.is_shelf()
+    }
+
+    pub(crate) fn is_shelf(self) -> bool {
+        matches!(self, Self::LowShelf | Self::HighShelf)
     }
 }
 
@@ -138,6 +142,21 @@ impl Band {
         !self.is_dynamic() || self.gain_db > 0.0
     }
 
+    /// Where a shelf with a high Q rises above its gain: at the resonance of its
+    /// poles, which the gain moves away from the frequency of the band.
+    fn overshoot_freq(&self, sample_rate: f32) -> Option<f32> {
+        let direction = match self.kind {
+            FilterKind::LowShelf => -1.0,
+            FilterKind::HighShelf => 1.0,
+            _ => return None,
+        };
+        let shift = 10f32.powf(direction * self.gain_db / 80.0);
+        // The filter is designed on a warped frequency axis.
+        let per_hz = std::f32::consts::PI / sample_rate;
+        let corner = (self.freq.min(sample_rate * 0.49) * per_hz).tan();
+        Some((corner * shift).atan() / per_hz)
+    }
+
     /// Clamps every parameter into its range; non finite values become neutral.
     pub fn sanitized(mut self) -> Self {
         self.freq = ranges::limit(self.freq, ranges::FREQ, 1000.0);
@@ -209,10 +228,11 @@ impl Profile {
 
     /// Highest point the curve can have while the sound is loud, never below 0 dB.
     fn peak_gain_db(&self, sample_rate: f32) -> f32 {
+        let counts = |b: &&Band| b.is_active() && b.needs_headroom();
         let active: Vec<Coeffs> = self
             .bands
             .iter()
-            .filter(|b| b.is_active() && b.needs_headroom())
+            .filter(counts)
             .map(|b| Coeffs::new(b, sample_rate))
             .collect();
         if active.is_empty() {
@@ -223,7 +243,18 @@ impl Profile {
         let top = (sample_rate * 0.49).min(20_000.0);
         let grid = (0..=240).map(|i| 20.0 * (top / 20.0).powf(i as f32 / 240.0));
         let centres = self.bands.iter().map(|b| b.freq.min(top));
-        grid.chain(centres).map(at).fold(0.0, f32::max)
+        // Narrow shelves overshoot beside their frequency, too sharply for the grid.
+        let overshoots = self
+            .bands
+            .iter()
+            .filter(counts)
+            .filter_map(|b| b.overshoot_freq(sample_rate))
+            .flat_map(|f| (-12..=12).map(move |i| f * 2f32.powf(i as f32 / 120.0)))
+            .map(|f| f.clamp(20.0, top));
+        grid.chain(centres)
+            .chain(overshoots)
+            .map(at)
+            .fold(0.0, f32::max)
     }
 
     /// Whether the profile changes anything apart from the volume.
@@ -273,6 +304,27 @@ mod tests {
         p.auto_preamp = false;
         p.preamp_db = -4.0;
         assert_eq!(p.effective_preamp_db(), -4.0);
+    }
+
+    #[test]
+    fn auto_preamp_finds_the_overshoot_of_narrow_shelves() {
+        for (kind, freq, gain, q) in [
+            (FilterKind::HighShelf, 16_000.0, 12.0, 12.0),
+            (FilterKind::HighShelf, 14_681.0, 12.0, 5.0),
+            (FilterKind::HighShelf, 12_000.0, 15.0, 12.0),
+            (FilterKind::LowShelf, 105.0, 15.0, 12.0),
+            (FilterKind::LowShelf, 12_000.0, -15.0, 12.0),
+        ] {
+            let p = Profile {
+                bands: vec![Band::new(kind, freq, gain, q)],
+                ..Profile::flat()
+            };
+            let highest = (0..=20_000)
+                .map(|i| p.response_db(20.0 * 1000f32.powf(i as f32 / 20_000.0), 48_000.0))
+                .fold(0.0, f32::max);
+            let left = highest + p.effective_preamp_db();
+            assert!(left < 0.05, "{kind:?} {freq} {gain} {q}: {left}");
+        }
     }
 
     #[test]

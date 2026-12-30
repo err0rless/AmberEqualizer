@@ -249,10 +249,10 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
         _ => return Parsed::Unsupported,
     };
     let mut q = value("Q");
-    if let (Some(octaves), false) = (bandwidth, is_shelf(kind)) {
+    if let (Some(octaves), false) = (bandwidth, kind.is_shelf()) {
         q = Some(0.5 / (std::f32::consts::LN_2 / 2.0 * octaves).sinh());
     }
-    if is_shelf(kind) {
+    if kind.is_shelf() {
         let slope = slope(rest, comma_decimals);
         // How far the slope is from the steepest one without a bump.
         let a = 10f32.powf(gain / 40.0);
@@ -282,10 +282,6 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
     band.enabled = state.eq_ignore_ascii_case("on");
     let is_limited = (kind.has_gain() && band.gain_db != gain) || band.q != q || band.freq != freq;
     Parsed::Band(band, is_limited)
-}
-
-fn is_shelf(kind: FilterKind) -> bool {
-    matches!(kind, FilterKind::LowShelf | FilterKind::HighShelf)
 }
 
 /// The slope in dB per octave that may follow the filter type: "6dB" or "6 dB".
