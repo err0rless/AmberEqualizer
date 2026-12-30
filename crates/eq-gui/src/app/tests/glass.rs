@@ -63,6 +63,27 @@ fn contrast(text: Color32, below: Color32) -> f32 {
 const LOOKS: [Look; 4] = [Look::BAR, Look::PANEL, Look::SHEET, Look::MENU];
 
 #[test]
+fn glass_is_back_after_the_window_was_minimized() {
+    let Some(screen) = Screen::new([SIDE as u32; 2]) else {
+        return eprintln!("skipped, there is no EGL");
+    };
+    let mut harness = Harness::builder()
+        .with_size([SIDE; 2])
+        .renderer(screen.clone())
+        .build(|ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                glass::capture(ui.painter());
+                glass::panel(ui.painter(), ui.max_rect().shrink(40.0), Look::PANEL);
+            });
+        });
+    let glass = Glass::install(&harness.ctx, ViewportId::ROOT, &screen.gl()).unwrap();
+    harness.run_steps(2);
+    screen.draw_minimized(&harness.ctx, harness.output());
+    screen.draw(&harness.ctx, harness.output());
+    assert!(glass.works());
+}
+
+#[test]
 fn text_stays_readable_on_glass() {
     for look in LOOKS {
         for behind in [Color32::WHITE, theme::ACCENT, theme::KNOB, theme::CANVAS] {

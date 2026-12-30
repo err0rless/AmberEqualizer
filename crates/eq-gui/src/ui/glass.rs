@@ -157,7 +157,7 @@ pub fn capture(painter: &Painter) {
             // The whole window. A callback without a size would not run.
             rect: painter.ctx().content_rect(),
             callback: Arc::new(CallbackFn::new(move |info, painter| {
-                glass.run(|parts| parts.capture(&info, painter));
+                glass.run(&info, |parts| parts.capture(&info, painter));
             })),
         });
     }
@@ -305,6 +305,11 @@ impl Glass {
         Id::new(("glass", window))
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn works(&self) -> bool {
+        !self.is_broken.load(Ordering::Relaxed)
+    }
+
     /// Frees everything. Panels are plain from now on.
     pub fn destroy(&self, gl: &glow::Context) {
         self.is_broken.store(true, Ordering::Relaxed);
@@ -313,7 +318,11 @@ impl Glass {
         }
     }
 
-    fn run(&self, paint: impl FnOnce(&mut Parts) -> Result<(), String>) {
+    fn run(&self, info: &PaintCallbackInfo, paint: impl FnOnce(&mut Parts) -> Result<(), String>) {
+        // A minimized window has no size, and there is nothing to see then.
+        if info.screen_size_px.contains(&0) {
+            return;
+        }
         let result = lock(&self.parts).as_mut().map(paint);
         if !matches!(result, Some(Ok(()))) {
             self.is_broken.store(true, Ordering::Relaxed);
@@ -331,7 +340,7 @@ impl Glass {
                 let rect = info.viewport.shrink(margin * scale);
                 let mut look = look;
                 look.radius *= scale;
-                self.run(|parts| {
+                self.run(&info, |parts| {
                     if is_lens {
                         parts.look_closely(&info, painter, rect.expand(look.bend + 2.0))?;
                     }

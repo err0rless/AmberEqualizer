@@ -121,6 +121,14 @@ impl Screen {
         self.0.borrow().painter.gl().clone()
     }
 
+    /// What eframe does while the window is minimized.
+    pub fn draw_minimized(&self, ctx: &Context, output: &FullOutput) {
+        let scale = output.pixels_per_point;
+        let shapes = ctx.tessellate(output.shapes.clone(), scale);
+        let painter = &mut self.0.borrow_mut().painter;
+        painter.paint_primitives([0; 2], scale, &shapes);
+    }
+
     /// Draws a frame, returns rows of RGBA from top to bottom.
     pub fn draw(&self, ctx: &Context, output: &FullOutput) -> Vec<u8> {
         let State {
