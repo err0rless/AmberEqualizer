@@ -13,6 +13,8 @@ pub mod apo;
 #[cfg(windows)]
 mod default_device;
 #[cfg(windows)]
+mod effects;
+#[cfg(windows)]
 mod engine;
 #[cfg(windows)]
 mod facts;

@@ -308,23 +308,6 @@ fn foreign_commands(config: &str) -> usize {
         .count()
 }
 
-/// Whether Equalizer APO processes this device.
-#[cfg(windows)]
-pub(crate) fn is_attached(device: &crate::Device, capture: bool) -> bool {
-    // Class ids of the pre-mix and post-mix effects.
-    const CLASS_IDS: [&str; 2] = [
-        "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}",
-        "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}",
-    ];
-    let Some(key) = crate::facts::effects(device, capture) else {
-        return false;
-    };
-    key.enum_values().flatten().any(|(_, value)| {
-        let text = value.to_string().to_ascii_uppercase();
-        CLASS_IDS.iter().any(|id| text.contains(id))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

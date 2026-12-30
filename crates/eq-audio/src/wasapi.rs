@@ -37,7 +37,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, w};
 
-use crate::Device;
+use crate::{Device, effects};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const FRAME_BYTES: u16 = 8;
@@ -140,7 +140,7 @@ impl<'a> Enumerator<'a> {
                     id,
                     name,
                 };
-                device.has_apo = crate::apo::is_attached(&device, flow == eCapture);
+                device.has_apo = effects::has_apo(&device, flow == eCapture);
                 devices.push(device);
             }
         }
