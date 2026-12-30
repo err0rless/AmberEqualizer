@@ -9,7 +9,7 @@
 
 use realfft::num_complex::Complex32;
 
-use crate::nn::{BiRnn, Cell, Grouped, Gru, Linear, Norm, Weights, kernels};
+use crate::nn::{Aligned, BiRnn, Cell, Columns, Grouped, Gru, Linear, Norm, Weights, kernels};
 
 const CHANNELS: usize = 64;
 /// Frequencies that enter the gain branch and the filter branch.
@@ -152,16 +152,6 @@ impl Entry {
     }
 }
 
-/// The rows around `row`, empty beyond the edges.
-fn neighbours(x: &[f32], row: usize) -> [&[f32]; 3] {
-    let get = |row: usize| x.get(row * CHANNELS..(row + 1) * CHANNELS).unwrap_or(&[]);
-    [
-        row.checked_sub(1).map_or(&[][..], get),
-        get(row),
-        get(row + 1),
-    ]
-}
-
 /// Convolution over three neighbouring rows that keeps every `stride`th row.
 struct Down {
     depthwise: Vec<f32>,
@@ -183,9 +173,7 @@ impl Down {
     }
 
     fn run(&mut self, x: &[f32]) {
-        for (row, y) in self.between.chunks_exact_mut(CHANNELS).enumerate() {
-            kernels::depthwise(y, neighbours(x, row * self.stride), &self.depthwise);
-        }
+        kernels::depthwise(&mut self.between, x, self.stride, 1, &self.depthwise);
         self.pointwise.run(&self.between, &mut self.out);
         kernels::relu(&mut self.out);
     }
@@ -382,7 +370,9 @@ struct Up {
     skip_scale: Vec<f32>,
     skip_bias: Vec<f32>,
     skip: Vec<f32>,
-    depthwise: Vec<Vec<f32>>,
+    factor: usize,
+    /// Three rows for each of the `factor` new ones.
+    depthwise: Vec<f32>,
     pointwise: Linear,
     between: Vec<f32>,
 }
@@ -393,8 +383,9 @@ impl Up {
             skip_scale: weights.get(&format!("mask.skip{stage}.w")),
             skip_bias: weights.get(&format!("mask.skip{stage}.b")),
             skip: Vec::new(),
+            factor,
             depthwise: (0..factor)
-                .map(|part| weights.get(&format!("mask.up{stage}.d{part}")))
+                .flat_map(|part| weights.get(&format!("mask.up{stage}.d{part}")))
                 .collect(),
             pointwise: weights.linear(&format!("mask.up{stage}")),
             between: vec![0.0; rows * factor * CHANNELS],
@@ -410,11 +401,7 @@ impl Up {
             &self.skip_bias,
             &mut self.skip,
         );
-        for (row, y) in self.between.chunks_exact_mut(CHANNELS).enumerate() {
-            let factor = self.depthwise.len();
-            let weights = &self.depthwise[row % factor];
-            kernels::depthwise(y, neighbours(x, row / factor), weights);
-        }
+        kernels::depthwise(&mut self.between, x, 1, self.factor, &self.depthwise);
         x.resize(self.between.len(), 0.0);
         self.pointwise.run(&self.between, x);
         kernels::relu(x);
@@ -424,9 +411,7 @@ impl Up {
 fn add_skip(x: &mut [f32], encoder: &[f32], scale: &[f32], bias: &[f32], skip: &mut Vec<f32>) {
     skip.clear();
     skip.extend_from_slice(encoder);
-    for row in skip.chunks_exact_mut(CHANNELS) {
-        kernels::scale_and_shift(row, scale, bias);
-    }
+    kernels::scale_and_shift(skip, scale, bias);
     kernels::relu(skip);
     kernels::add(x, skip);
 }
@@ -482,11 +467,9 @@ impl GainDecoder {
             &mut self.skip,
         );
         self.padded[CHANNELS..(WIDE + 1) * CHANNELS].copy_from_slice(&self.rows);
-        for (f, gain) in self.gains[..WIDE].iter_mut().enumerate() {
-            let around = &self.padded[f * CHANNELS..(f + 3) * CHANNELS];
-            kernels::dot(gain, around, &self.last);
-            *gain += self.last_bias;
-        }
+        let gains = &mut self.gains[..WIDE];
+        kernels::dots(gains, &self.padded, CHANNELS, &self.last);
+        gains.iter_mut().for_each(|gain| *gain += self.last_bias);
         kernels::sigmoid(&mut self.gains[..WIDE]);
         // The highest frequency has no gain of its own.
         self.gains[WIDE] = self.gains[WIDE - 2];
@@ -497,11 +480,14 @@ struct FilterDecoder {
     core: Core,
     skip: Grouped,
     skipped: Vec<f32>,
-    history: [Vec<f32>; TAPS],
-    paths: [Linear; 2],
-    path: Linear,
-    rows: Vec<f32>,
-    halves: [Vec<f32>; 2],
+    /// What the encoder found in the last frames, oldest first: one row of
+    /// frequencies for each channel.
+    history: [Aligned<f32>; TAPS],
+    paths: [Columns; 2],
+    path: Columns,
+    /// The results of both paths and of what follows, again in rows of frequencies.
+    halves: Aligned<f32>,
+    joined: Aligned<f32>,
     direct: Vec<f32>,
     /// `TAPS` complex numbers for every frequency.
     taps: Vec<f32>,
@@ -514,11 +500,11 @@ impl FilterDecoder {
             core: Core::new(weights, "filter", &["filter.gru0", "filter.gru1"]),
             skipped: vec![0.0; skip.outputs()],
             skip,
-            history: std::array::from_fn(|_| vec![0.0; LOW * CHANNELS]),
-            paths: ["filter.path0", "filter.path1"].map(|name| weights.linear(name)),
-            path: weights.linear("filter.path"),
-            rows: Vec::with_capacity(LOW * TAPS * CHANNELS / 2),
-            halves: std::array::from_fn(|_| vec![0.0; LOW * TAPS]),
+            history: std::array::from_fn(|_| Aligned::zeroed(LOW * CHANNELS)),
+            paths: ["filter.path0", "filter.path1"].map(|name| Columns::new(weights, name)),
+            path: Columns::new(weights, "filter.path"),
+            halves: Aligned::zeroed(LOW * TAPS * 2),
+            joined: Aligned::zeroed(LOW * TAPS * 2),
             direct: vec![0.0; LOW * TAPS * 2],
             taps: vec![0.0; LOW * TAPS * 2],
         }
@@ -532,27 +518,17 @@ impl FilterDecoder {
         kernels::tanh(&mut self.taps);
 
         self.history.rotate_left(1);
-        self.history[TAPS - 1].copy_from_slice(&encoder.low_first);
-        let half = CHANNELS / 2;
-        for (part, (layer, out)) in self.paths.iter().zip(&mut self.halves).enumerate() {
-            self.rows.clear();
-            for f in 0..LOW {
-                for frame in &self.history {
-                    let start = f * CHANNELS + part * half;
-                    self.rows.extend_from_slice(&frame[start..start + half]);
-                }
-            }
-            layer.run(&self.rows, out);
+        kernels::transpose(&encoder.low_first, CHANNELS, &mut self.history[TAPS - 1]);
+        // Each path sees one half of the channels.
+        const HALF: usize = LOW * CHANNELS / 2;
+        let halves = self.halves.chunks_exact_mut(LOW * TAPS);
+        for (part, (path, out)) in self.paths.iter().zip(halves).enumerate() {
+            let channels = self.history.iter().map(|x| &x[part * HALF..][..HALF]);
+            path.run(LOW, channels, out);
         }
-        self.rows.clear();
-        let halves = self.halves[0]
-            .chunks_exact(TAPS)
-            .zip(self.halves[1].chunks_exact(TAPS));
-        for (a, b) in halves {
-            self.rows.extend_from_slice(a);
-            self.rows.extend_from_slice(b);
-        }
-        self.path.run(&self.rows, &mut self.direct);
+        let halves = std::iter::once(&self.halves[..]);
+        self.path.run(LOW, halves, &mut self.joined);
+        kernels::transpose(&self.joined, LOW, &mut self.direct);
         kernels::relu(&mut self.direct);
         kernels::add(&mut self.taps, &self.direct);
     }

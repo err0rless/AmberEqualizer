@@ -6,7 +6,7 @@
 
 use realfft::num_complex::Complex32;
 
-use crate::nn::{BiRnn, Cell, Linear, Lstm, Norm, Weights, kernels};
+use crate::nn::{Aligned, BiRnn, Cell, Linear, Lstm, Norm, Weights, kernels, pad};
 
 const CHANNELS: usize = 64;
 /// Widths of the bands from low to high frequencies. There are 15, 10, 5, 1 and 1
@@ -25,6 +25,7 @@ pub(crate) struct Extractor {
     /// Real part, imaginary part and the similar part of the enrolled voice.
     input: [Vec<f32>; 3],
     magnitude: Vec<f32>,
+    found: Aligned<f32>,
     scores: Vec<f32>,
     rows: Vec<f32>,
     queries: Vec<f32>,
@@ -35,12 +36,12 @@ pub(crate) struct Extractor {
 /// What the network knows about the enrolled voice.
 pub(crate) struct Voice {
     /// Spectra of the enrolled speech with unit length, for the lookup by
-    /// similarity and as rows.
+    /// similarity and as rows of `PADDED`.
     similarity: Linear,
-    spectra: Vec<f32>,
-    /// For every band and head: one key per frame, and one value per frame.
+    spectra: Aligned<f32>,
+    /// For every band and head one key per frame, and one value per frame.
     keys: Vec<Linear>,
-    values: Vec<Vec<f32>>,
+    values: Aligned<f32>,
 }
 
 /// A few seconds of the enrolled voice.
@@ -64,7 +65,7 @@ impl Voice {
                 .collect()
         };
         let mut keys = Vec::new();
-        let mut values: Vec<Vec<f32>> = Vec::new();
+        let mut values: Vec<f32> = Vec::new();
         // Neighbouring frames are nearly the same. Their mean gives the same result
         // with a fraction of the work.
         const MERGED: usize = 3;
@@ -83,18 +84,13 @@ impl Voice {
                 .collect();
             let frames = all.len() / HEAD;
             keys.push(Linear::new(HEAD, frames, &all, &vec![0.0; frames]));
-            values.push(
-                phrases
-                    .clone()
-                    .flat_map(|p| mean(head(&p.values[row], h)))
-                    .collect(),
-            );
+            values.extend(phrases.clone().flat_map(|p| mean(head(&p.values[row], h))));
         }
         Self {
             similarity: Linear::new(Extractor::BINS, frames, &spectra, &vec![0.0; frames]),
-            spectra,
+            spectra: pad(&spectra, Extractor::BINS),
             keys,
-            values,
+            values: Aligned::new(&values),
         }
     }
 }
@@ -127,6 +123,7 @@ struct Layer {
 impl Extractor {
     /// Bins of a spectrum: 32 ms frames at 16 kHz.
     pub(crate) const BINS: usize = 257;
+    const PADDED: usize = Self::BINS.next_multiple_of(16);
     const EPSILON: f32 = 1.192_092_9e-7;
 
     pub(crate) fn new(weights: &Weights) -> Self {
@@ -166,6 +163,7 @@ impl Extractor {
             leave,
             input: std::array::from_fn(|_| vec![0.0; Self::BINS]),
             magnitude: vec![0.0; Self::BINS],
+            found: Aligned::zeroed(Self::PADDED),
             scores: Vec::new(),
             rows: vec![0.0; ROWS * CHANNELS],
             queries: vec![0.0; ROWS * CHANNELS],
@@ -219,37 +217,40 @@ impl Extractor {
         let scale = 1.0 / power.sqrt().max(1e-12);
         self.magnitude.copy_from_slice(similar);
         similar.iter_mut().for_each(|x| *x *= scale);
-        self.scores.resize(voice.spectra.len() / Self::BINS, 0.0);
+        self.scores.resize(voice.similarity.outputs(), 0.0);
         voice.similarity.run(similar, &mut self.scores);
         kernels::softmax(&mut self.scores);
-        similar.fill(0.0);
-        for (score, x) in self
-            .scores
-            .iter()
-            .zip(voice.spectra.chunks_exact(Self::BINS))
-        {
-            kernels::axpy(similar, *score, x);
-        }
-        let mut length = 0.0;
-        kernels::dot(&mut length, similar, similar);
-        let mut projection = 0.0;
-        kernels::dot(&mut projection, similar, &self.magnitude);
-        let scale = projection / length.max(1e-24);
+        self.found.fill(0.0);
+        kernels::add_weighted(&mut self.found, Self::PADDED, &self.scores, &voice.spectra);
+        similar.copy_from_slice(&self.found[..Self::BINS]);
+        let dot = |y: &[f32]| {
+            let mut sum = [0.0];
+            kernels::dots(&mut sum, similar, 1, y);
+            sum[0]
+        };
+        let scale = dot(&self.magnitude) / dot(similar).max(1e-24);
         similar.iter_mut().for_each(|x| *x *= scale);
     }
 
     /// Scales every channel by what the enrolled speech says about it.
     fn attend(&mut self, voice: &Voice) {
         self.query.run(&self.rows, &mut self.queries);
-        let queries = self.queries.chunks_exact(HEAD);
-        let context = self.context.chunks_exact_mut(HEAD);
-        for (((query, context), keys), values) in
-            queries.zip(context).zip(&voice.keys).zip(&voice.values)
-        {
-            self.scores.resize(keys.outputs(), 0.0);
-            keys.run(query, &mut self.scores);
-            kernels::softmax(&mut self.scores);
-            kernels::weighted_sum(context, &self.scores, values);
+        // Heads that are computed side by side.
+        const GROUP: usize = 4;
+        let frames = voice.keys[0].outputs();
+        self.scores.resize(GROUP * frames, 0.0);
+        self.context.fill(0.0);
+        let queries = self.queries.chunks_exact(GROUP * HEAD);
+        let context = self.context.chunks_exact_mut(GROUP * HEAD);
+        let keys = voice.keys.chunks_exact(GROUP);
+        let values = voice.values.chunks_exact(GROUP * HEAD * frames);
+        for (((queries, context), keys), values) in queries.zip(context).zip(keys).zip(values) {
+            let scores = self.scores.chunks_exact_mut(frames);
+            for ((query, keys), scores) in queries.chunks_exact(HEAD).zip(keys).zip(scores) {
+                keys.run(query, scores);
+                kernels::softmax(scores);
+            }
+            kernels::add_weighted(context, HEAD, &self.scores, values);
         }
         self.fuse.run(&self.context, &mut self.fused);
         kernels::multiply(&mut self.rows, &self.fused);

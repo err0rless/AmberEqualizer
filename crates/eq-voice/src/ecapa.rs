@@ -141,9 +141,7 @@ impl Convolution {
             self.layer.run(&rows, &mut y);
         }
         kernels::relu(&mut y);
-        for y in y.chunks_exact_mut(self.scale.len()) {
-            kernels::scale_and_shift(y, &self.scale, &self.bias);
-        }
+        kernels::scale_and_shift(&mut y, &self.scale, &self.bias);
         y
     }
 }
