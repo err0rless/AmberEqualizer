@@ -185,15 +185,20 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, text: &str) {
     });
 }
 
-/// Something keeps the page from doing what it says. Returns whether the button that
-/// helps was clicked.
-pub fn notice(ui: &mut Ui, text: &str, remedy: &str) -> bool {
+/// Whether something works, with a button for what helps. Returns whether that was
+/// clicked.
+pub fn state(ui: &mut Ui, is_good: bool, text: &str, remedy: Option<&str>) -> bool {
     let size = vec2(ui.available_width(), theme::CONTROL_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-        let clicked = button(ui, remedy, Emphasis::Normal, true).clicked();
+        let clicked = remedy.is_some_and(|name| button(ui, name, Emphasis::Normal, true).clicked());
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            paint_icon(ui.painter(), rect, Icon::Warning, theme::WARNING);
+            let (icon, color) = if is_good {
+                (Icon::Check, theme::ACCENT)
+            } else {
+                (Icon::Warning, theme::WARNING)
+            };
+            paint_icon(ui.painter(), rect, icon, color);
             ui.add_space(2.0);
             ui.add(Label::new(text).wrap());
         });

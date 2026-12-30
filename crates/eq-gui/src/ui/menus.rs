@@ -1,19 +1,20 @@
 //! Menus of glass that grow out of what was clicked.
 
 use eframe::egui::{
-    Color32, CornerRadius, CursorIcon, Frame, Popup, Rect, RectAlign, Response, ScrollArea, Sense,
-    Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, Frame, Popup, Rect, RectAlign, Response, ScrollArea,
+    Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use super::glass::Look;
 use super::icons::{Icon, paint_sized_icon};
 use super::motion;
-use super::widgets::{Touch, elided, elided_text, endless, focus_ring};
+use super::widgets::{Touch, elided, elided_text, endless, focus_ring, whole_on_hover};
 use crate::theme;
 
 const MARGIN: f32 = 6.0;
 const GAP: f32 = 6.0;
 const ITEM_HEIGHT: f32 = 34.0;
+const WIDEST: f32 = 420.0;
 
 /// A menu that a click on the button opens and closes.
 pub fn menu(button: &Response, place: RectAlign, add: impl FnOnce(&mut Ui)) {
@@ -62,33 +63,51 @@ fn longest(window: Rect, from: Rect) -> f32 {
 
 /// Something to do.
 pub fn item(ui: &mut Ui, name: &str) -> Response {
-    entry(ui, name, None, theme::TEXT)
+    entry(ui, name, "", None, theme::TEXT)
 }
 
 /// Something to do that takes something away.
 pub fn danger(ui: &mut Ui, name: &str) -> Response {
-    entry(ui, name, None, theme::DANGER)
+    entry(ui, name, "", None, theme::DANGER)
 }
 
 /// One of several choices.
 pub fn choice(ui: &mut Ui, name: &str, is_chosen: bool) -> Response {
-    entry(ui, name, Some(is_chosen), theme::TEXT)
+    noted_choice(ui, name, "", is_chosen)
 }
 
-fn entry(ui: &mut Ui, name: &str, mark: Option<bool>, color: Color32) -> Response {
+/// One of several choices, with something about it at the end of the line.
+pub fn noted_choice(ui: &mut Ui, name: &str, note: &str, is_chosen: bool) -> Response {
+    entry(ui, name, note, Some(is_chosen), theme::TEXT)
+}
+
+fn entry(ui: &mut Ui, name: &str, note: &str, mark: Option<bool>, color: Color32) -> Response {
     const PADDING: f32 = 12.0;
     const MARK: f32 = 22.0;
-    let galley = elided(ui, name, theme::regular(14.0), 420.0);
+    let label = if note.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({note})")
+    };
+    let note = elided(ui, note, theme::regular(12.5), WIDEST);
+    // A long name makes room for it.
+    let end = if note.is_empty() {
+        0.0
+    } else {
+        note.size().x + PADDING
+    };
+    let galley = elided(ui, name, theme::regular(14.0), WIDEST - end);
+    let is_cut = galley.elided;
     let front = if mark.is_some() { MARK } else { 0.0 };
-    let mut width = galley.size().x + front + 2.0 * PADDING;
+    let mut width = galley.size().x + front + end + 2.0 * PADDING;
     if !ui.is_sizing_pass() {
         width = width.max(ui.available_width());
     }
     let size = vec2(width, ITEM_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| match mark {
-        Some(is_chosen) => WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, name),
-        None => WidgetInfo::labeled(WidgetType::Button, true, name),
+        Some(is_chosen) => WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, &label),
+        None => WidgetInfo::labeled(WidgetType::Button, true, &label),
     });
     let touch = Touch::of(ui, &response);
     let radius = theme::RADIUS + 1.0;
@@ -102,8 +121,11 @@ fn entry(ui: &mut Ui, name: &str, mark: Option<bool>, color: Color32) -> Respons
     }
     let at = pos2(left + front, rect.center().y - galley.size().y / 2.0);
     painter.galley(at, galley, color);
+    let place = rect.right_center() - vec2(PADDING, 0.0);
+    let at = Align2::RIGHT_CENTER.anchor_size(place, note.size()).min;
+    painter.galley(at, note, theme::MUTED);
     focus_ring(ui, &response, rect.shrink(2.0), radius - 2.0);
-    response
+    whole_on_hover(response, is_cut, name)
 }
 
 pub fn separator(ui: &mut Ui) {
@@ -119,7 +141,7 @@ pub fn separator(ui: &mut Ui) {
 
 /// Names the items below.
 pub fn heading(ui: &mut Ui, name: &str) {
-    let galley = elided(ui, name, theme::regular(12.0), 420.0);
+    let galley = elided(ui, name, theme::regular(12.0), WIDEST);
     let size = vec2(galley.size().x + 24.0, 26.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let at = pos2(rect.left() + 12.0, rect.bottom() - galley.size().y - 4.0);
@@ -141,11 +163,12 @@ pub fn picker(ui: &mut Ui, name: &str, chosen: &str, width: f32, add: impl FnOnc
         .rect_filled(rect, CornerRadius::from(radius), touch.fill());
     let left = rect.left_center() + vec2(14.0, 0.0);
     let font = theme::semibold(13.0);
-    elided_text(ui, left, width - 42.0, chosen, font, theme::TEXT);
+    let is_cut = elided_text(ui, left, width - 42.0, chosen, font, theme::TEXT);
     let at = rect.right_center() - vec2(16.0, 0.0);
     paint_sized_icon(ui.painter(), at, 13.0, Icon::Choose, theme::MUTED);
     focus_ring(ui, &response, rect, radius);
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let response = whole_on_hover(response, is_cut, chosen);
     menu(&response, RectAlign::BOTTOM_START, |ui| {
         ui.set_min_width(width - 2.0 * MARGIN);
         add(ui);

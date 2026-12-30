@@ -4,7 +4,7 @@ use eframe::egui::{Align, Layout, RichText, Ui, vec2};
 use eq_voice::{LockState, Tone};
 
 use super::page::{
-    caption, cell, column, findings, group, heading, note, notice, separator, switch_row,
+    caption, cell, column, findings, group, heading, note, separator, state, switch_row,
 };
 use super::widgets::{
     Emphasis, Icon, button, labelled_icon_button, progress, segmented, slider, spinner, switch,
@@ -55,7 +55,7 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
         |ui| {
             if let Some((text, remedy)) = view.notice {
                 let clicked = group(ui, "notice", |ui| {
-                    cell(ui, |ui| notice(ui, text, remedy.label()))
+                    cell(ui, |ui| state(ui, false, text, Some(remedy.label())))
                 });
                 if clicked {
                     action = Some(Action::Remedy(remedy));

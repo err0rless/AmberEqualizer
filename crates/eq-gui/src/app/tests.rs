@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use eframe::egui::{
-    Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2, ViewportEvent, ViewportId,
-    pos2, vec2,
+    Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Shape, Vec2, ViewportEvent,
+    ViewportId, pos2, vec2,
 };
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, HarnessBuilder};
@@ -97,6 +97,16 @@ impl Ui {
 
     fn center(&self, label: &str) -> Pos2 {
         self.rect(label).center()
+    }
+
+    /// Where these words are painted, even if they can hardly be seen yet.
+    fn places(&self, words: &str) -> Vec<Rect> {
+        let shapes = self.harness.output().shapes.iter();
+        let texts = shapes.filter(|clipped| match &clipped.shape {
+            Shape::Text(text) => text.galley.text() == words,
+            _ => false,
+        });
+        texts.map(|c| c.shape.visual_bounding_rect()).collect()
     }
 
     /// A row of the preset list, as opposed to the title of the same name.
@@ -342,7 +352,7 @@ fn relay_asks_for_another_default_device() {
     let mut ui = Ui::new("relay");
     ui.click("설정하기");
     ui.click("설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)");
-    ui.click("헤드폰(FiiO K11)  (현재 기본 출력)");
+    ui.click("헤드폰(FiiO K11) (현재 기본 출력)");
     assert_eq!(
         ui.log.borrow().mode,
         Mode::Relay {
@@ -351,6 +361,18 @@ fn relay_asks_for_another_default_device() {
     );
     let dialog_and_banner = ui.harness.get_all_by_label("소리 설정 열기").count();
     assert_eq!(dialog_and_banner, 2);
+}
+
+#[test]
+fn a_long_name_does_not_hide_which_output_is_the_default() {
+    let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
+    let mut ui = Ui::with("relay-long", |b| b.devices[0].name = name.into());
+    ui.click("설정하기");
+    ui.click("설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)");
+    let row = ui.rect(&format!("{name} (현재 기본 출력)"));
+    let notes = ui.places("현재 기본 출력");
+    assert_eq!(notes.len(), 1);
+    assert!(row.contains_rect(notes[0]), "{row:?} {notes:?}");
 }
 
 #[test]
@@ -1270,6 +1292,7 @@ fn long_names_leave_room_for_the_rest() {
     let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
     let mut ui = Ui::with("long", |b| {
         b.devices[0].name = name.into();
+        b.devices[0].has_apo = true;
         b.microphones[0].name = name.into();
     });
     ui.harness.set_size(vec2(980.0, 640.0));
@@ -1296,6 +1319,15 @@ fn long_names_leave_room_for_the_rest() {
     ui.run();
     let note = ui.harness.get_by_label("수정됨").rect();
     assert!(note.width() > 30.0, "{note:?}");
+
+    // A dialog does not grow with the name in it.
+    ui.app().dialog = Some(Dialog::Output);
+    ui.run();
+    let (close, wide) = (ui.rect("닫기"), ui.rect("소리 설정 열기"));
+    assert!(
+        (close.right() - wide.right()).abs() < 1.0,
+        "{close:?} {wide:?}"
+    );
 }
 
 #[test]

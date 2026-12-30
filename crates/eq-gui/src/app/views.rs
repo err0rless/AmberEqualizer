@@ -226,7 +226,7 @@ impl App {
             };
             let frame = Frame::NONE.inner_margin(margin);
             frame.show(ui, |ui| {
-                page::notice(ui, &notice.text, notice.remedy.label())
+                page::state(ui, false, &notice.text, Some(notice.remedy.label()))
             })
         });
         let rect = shown.response.rect;

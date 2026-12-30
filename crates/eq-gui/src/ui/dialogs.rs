@@ -1,21 +1,18 @@
 //! Modal dialogs.
 
 use eframe::egui::{
-    self, Align, Color32, Context, CornerRadius, Frame, Id, Key, LayerId, Layout, Margin, Modal,
-    Order, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
+    self, Align, Align2, Color32, Context, CornerRadius, Frame, Id, Key, LayerId, Layout, Margin,
+    Modal, Order, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
 use eq_core::Profile;
 use eq_voice::Enroller;
 
 use super::glass::Look;
-use super::menus::choice;
+use super::menus::noted_choice;
 use super::motion::{self, Spring};
 use super::page;
-use super::widgets::{
-    Emphasis, Icon, button, close_button, focus_ring, paint_icon, progress, switch, text,
-    wide_button,
-};
+use super::widgets::{Emphasis, close_button, focus_ring, progress, switch, text, wide_button};
 use crate::model::{OutputMethod, Session};
 use crate::theme;
 use crate::voice::Enrollment;
@@ -319,7 +316,7 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
     if device.has_apo {
         ui.add_space(4.0);
         if system.needs_reboot {
-            check(ui, false, "PC를 재부팅하면 적용됩니다", None);
+            page::state(ui, false, "PC를 재부팅하면 적용됩니다", None);
         } else {
             set_up(ui, device, system);
         }
@@ -356,10 +353,10 @@ fn select_device(ui: &mut Ui, place: &str, device: &Device) -> Option<Outcome> {
 /// Tells that Equalizer APO is installed on the device.
 fn set_up(ui: &mut Ui, device: &Device, system: &System) {
     if system.newly_set_up.contains(&device.id) {
-        check(ui, true, &format!("{}에 설정했습니다", device.name), None);
+        page::state(ui, true, &format!("{}에 설정했습니다", device.name), None);
         muted(ui, "소리에 변화가 없으면 PC를 재부팅하세요.");
     } else {
-        check(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+        page::state(ui, true, &format!("{}에 적용 중입니다", device.name), None);
     }
 }
 
@@ -552,7 +549,7 @@ fn steps(ui: &mut Ui, steps: &[&str]) {
             text(
                 painter,
                 rect.center(),
-                egui::Align2::CENTER_CENTER,
+                Align2::CENTER_CENTER,
                 i + 1,
                 theme::semibold(12.0),
                 theme::TEXT,
@@ -560,26 +557,6 @@ fn steps(ui: &mut Ui, steps: &[&str]) {
             ui.add(egui::Label::new(*step).wrap());
         });
     }
-}
-
-/// One line of the setup check list.
-fn check(ui: &mut Ui, ok: bool, text: &str, action: Option<&str>) -> bool {
-    ui.horizontal(|ui| {
-        ui.set_min_height(theme::CONTROL_HEIGHT);
-        let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-        let (icon, color) = if ok {
-            (Icon::Check, theme::ACCENT)
-        } else {
-            (Icon::Warning, theme::WARNING)
-        };
-        paint_icon(ui.painter(), rect, icon, color);
-        ui.label(text);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            action.is_some_and(|label| button(ui, label, Emphasis::Normal, true).clicked())
-        })
-        .inner
-    })
-    .inner
 }
 
 fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
@@ -639,12 +616,12 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
         ui.spacing_mut().item_spacing.y = 0.0;
         for device in system.devices {
             let selected = output.as_ref() == Some(&device.id);
-            let label = if device.is_default {
-                format!("{}  (현재 기본 출력)", device.name)
+            let note = if device.is_default {
+                "현재 기본 출력"
             } else {
-                device.name.clone()
+                ""
             };
-            if choice(ui, &label, selected).clicked() {
+            if noted_choice(ui, &device.name, note, selected).clicked() {
                 *output = Some(device.id.clone());
             }
         }
@@ -653,7 +630,7 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
     let default = system.devices.iter().find(|d| d.is_default);
     match (&system.status.state, default) {
         (State::Relaying, Some(source)) => {
-            check(
+            page::state(
                 ui,
                 true,
                 &format!(
@@ -665,11 +642,11 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
             None
         }
         (State::SameDevice, _) if system.devices.len() < 2 => {
-            check(ui, false, "출력 장치가 하나뿐이라 중계할 수 없습니다", None);
+            page::state(ui, false, "출력 장치가 하나뿐이라 중계할 수 없습니다", None);
             None
         }
         (State::SameDevice, _) => {
-            let open = check(
+            let open = page::state(
                 ui,
                 false,
                 "Windows 기본 출력을 다른 장치로 바꾸세요",
@@ -682,11 +659,11 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
             open.then_some(Outcome::OpenSoundSettings)
         }
         (State::NoOutput, _) => {
-            check(ui, false, "듣는 장치를 선택하세요", None);
+            page::state(ui, false, "듣는 장치를 선택하세요", None);
             None
         }
         (State::Failed(reason), _) => {
-            check(ui, false, &format!("재시도 중입니다: {reason}"), None);
+            page::state(ui, false, &format!("재시도 중입니다: {reason}"), None);
             None
         }
         _ => None,

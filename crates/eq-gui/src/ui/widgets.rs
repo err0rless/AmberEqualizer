@@ -146,7 +146,8 @@ pub fn elided(ui: &Ui, text: &str, font: FontId, width: f32) -> std::sync::Arc<G
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// Paints such a line from `left` on, centred at that height.
+/// Paints such a line from `left` on, centred at that height. Returns whether something
+/// did not fit.
 pub fn elided_text(
     ui: &Ui,
     left: Pos2,
@@ -154,11 +155,20 @@ pub fn elided_text(
     text: &str,
     font: FontId,
     color: Color32,
-) -> Rect {
+) -> bool {
     let galley = elided(ui, text, font, width);
+    let is_cut = galley.elided;
     let rect = Align2::LEFT_CENTER.anchor_size(left, galley.size());
     ui.painter().galley(rect.min, galley, color);
-    rect
+    is_cut
+}
+
+/// Shows the whole text at the pointer if something of it did not fit.
+pub fn whole_on_hover(response: Response, is_cut: bool, text: &str) -> Response {
+    if is_cut {
+        return response.on_hover_text(text);
+    }
+    response
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -384,6 +394,7 @@ pub fn chip(ui: &mut Ui, name: &str, on: bool, label: &str) -> Response {
     const PADDING: f32 = 13.0;
     const MARK: f32 = 19.0;
     let galley = elided(ui, name, theme::semibold(13.0), 240.0);
+    let is_cut = galley.elided;
     let size = vec2(
         galley.size().x + MARK + 2.0 * PADDING,
         theme::CONTROL_HEIGHT - 2.0,
@@ -414,7 +425,8 @@ pub fn chip(ui: &mut Ui, name: &str, on: bool, label: &str) -> Response {
         painter.galley(at, galley, theme::TEXT.lerp_to_gamma(theme::ACCENT, t));
     });
     focus_ring(ui, &response, rect, rect.height() / 2.0);
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    whole_on_hover(response, is_cut, name)
 }
 
 /// The user moves the control at this moment, so it must not lag behind.

@@ -185,16 +185,6 @@ fn what_fades_away_is_in_nobodys_way() {
     assert!(ui.harness.query_by_label("오픈 소스 정보").is_none());
 }
 
-/// Where these words are painted, even if they can hardly be seen yet.
-fn places(ui: &Ui, words: &str) -> Vec<Rect> {
-    let shapes = ui.harness.output().shapes.iter();
-    let texts = shapes.filter(|clipped| match &clipped.shape {
-        Shape::Text(text) => text.galley.text() == words,
-        _ => false,
-    });
-    texts.map(|c| c.shape.visual_bounding_rect()).collect()
-}
-
 #[test]
 fn a_menu_shrinks_back_however_it_is_closed() {
     const ITEM: &str = "음성 채팅";
@@ -221,7 +211,7 @@ fn a_menu_shrinks_back_however_it_is_closed() {
         settle(&mut ui, "a menu");
         let row = ui.center(ITEM);
         let is_there = |place: Rect| place.distance_to_pos(row) < 50.0;
-        let is_painted = |ui: &Ui| places(ui, ITEM).into_iter().any(is_there);
+        let is_painted = |ui: &Ui| ui.places(ITEM).into_iter().any(is_there);
         let is_open = |ui: &Ui| {
             let scale = ui.harness.ctx.pixels_per_point();
             let mut items = ui.harness.query_all_by_label(ITEM);
@@ -234,7 +224,7 @@ fn a_menu_shrinks_back_however_it_is_closed() {
         assert!(is_painted(&ui), "{what} takes it away at once");
         ui.key(Modifiers::NONE, Key::Escape);
         settle(&mut ui, what);
-        assert!(places(&ui, ITEM).is_empty(), "{what} leaves something");
+        assert!(ui.places(ITEM).is_empty(), "{what} leaves something");
     }
 }
 
@@ -245,7 +235,7 @@ fn a_dialog_turns_around_where_it_is() {
     settle(&mut ui, "the page");
     let row = ui.center("오픈 소스 정보");
     let place = |ui: &Ui| {
-        let places = places(ui, "DPDFNet · 소음 제거");
+        let places = ui.places("DPDFNet · 소음 제거");
         places.first().map(Rect::center)
     };
     tap(&mut ui, row);
@@ -284,7 +274,7 @@ fn a_menu_that_is_opened_again_does_not_start_over() {
     ui.app().page = Page::Games;
     settle(&mut ui, "the page");
     let button = ui.center("배틀그라운드 프리셋");
-    let height = |ui: &Ui| places(ui, "음성 채팅").first().map(|place| place.top());
+    let height = |ui: &Ui| ui.places("음성 채팅").first().map(|place| place.top());
     tap(&mut ui, button);
     while height(&ui).is_none() {
         ui.harness.step();
