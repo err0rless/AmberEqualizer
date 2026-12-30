@@ -66,7 +66,8 @@ impl App {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
-            profile: if self.comparing {
+            // Whatever a recording gets of the equalizer, it has to be the same.
+            profile: if self.comparing || self.is_measuring() {
                 without_bands(&session.profile)
             } else {
                 session.profile.clone()
@@ -187,6 +188,20 @@ impl App {
             if !self.report(ctx, "설정을 저장하지 못했습니다", result) {
                 self.save_at = now + SAVE_RETRY;
             }
+        }
+    }
+
+    pub(super) fn is_measuring(&self) -> bool {
+        self.measuring.as_ref().is_some_and(Measuring::is_running)
+    }
+
+    pub(super) fn update_measuring(&mut self, ctx: &Context) {
+        let games = &self.model.session.games;
+        self.measuring.take_if(|m| !games.has(&m.program));
+        if self.measuring.as_mut().is_some_and(Measuring::update) {
+            // The player comes back later, so a message would be gone.
+            self.page = Page::Games;
+            self.notify(ctx, "게임 소리 측정이 끝났습니다", None);
         }
     }
 

@@ -274,6 +274,12 @@ impl Model {
         self.add_preset(name, self.session.profile.clone())
     }
 
+    /// Stores a new preset without selecting it, returns its id.
+    pub fn store_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<String> {
+        let id = self.library.add(name, profile);
+        self.save_library().map(|()| id)
+    }
+
     /// Stores a new preset and selects it.
     pub fn add_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<()> {
         let id = self.library.add(name, profile);

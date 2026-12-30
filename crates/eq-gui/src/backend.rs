@@ -11,7 +11,7 @@ use eq_voice::VoiceConfig;
 
 use crate::voice::VoiceStatus;
 
-/// Receives mono 48 kHz audio on another thread until it returns false.
+/// Receives 48 kHz audio on another thread until it returns false.
 pub type Sink = Box<dyn FnMut(&[f32]) -> bool + Send>;
 
 /// A recording or playback in the background. Dropping it stops it.
@@ -78,6 +78,8 @@ pub trait Backend {
     fn set_voice(&mut self, config: Option<&VoiceConfig>);
     /// Records the unprocessed microphone with the given endpoint id.
     fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
+    /// Records what a program plays as interleaved stereo at 48 kHz.
+    fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
     /// Plays mono 48 kHz audio.
     fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>>;
 
@@ -283,6 +285,10 @@ mod system {
             Ok(Box::new(self.microphone.record(device.into(), sink)?))
         }
 
+        fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
+            Ok(Box::new(eq_audio::programs::record(name, sink)?))
+        }
+
         fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
             Ok(Box::new(eq_audio::play(audio)?))
         }
@@ -360,6 +366,7 @@ mod system {
 #[cfg(any(test, not(windows)))]
 pub mod demo {
     use super::*;
+    use crate::measuring::Stage;
     use eq_audio::State;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -401,7 +408,7 @@ pub mod demo {
         phase: usize,
     }
 
-    struct DemoJob(std::thread::JoinHandle<()>);
+    struct DemoJob(std::thread::JoinHandle<Result<(), String>>);
 
     impl Job for DemoJob {
         fn is_finished(&self) -> bool {
@@ -409,7 +416,7 @@ pub mod demo {
         }
 
         fn finish(self: Box<Self>) -> Result<(), String> {
-            self.0.join().map_err(|_| "panic".into())
+            self.0.join().map_err(|_| "panic".to_string())?
         }
     }
 
@@ -550,15 +557,43 @@ pub mod demo {
             Ok(Box::new(DemoJob(std::thread::spawn(move || {
                 for block in speech.chunks(eq_voice::FRAME).cycle() {
                     if !sink(block) {
-                        return;
+                        break;
                     }
                 }
+                Ok(())
+            }))))
+        }
+
+        /// High steps and low shots whenever they are asked for.
+        fn record_program(&mut self, name: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
+            let is_running = self.log.borrow().running.iter().any(|p| p == name);
+            Ok(Box::new(DemoJob(std::thread::spawn(move || {
+                if !is_running {
+                    return Err("게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.".into());
+                }
+                let mut samples = Vec::new();
+                for i in 0.. {
+                    let t = i as f32 / 48_000.0;
+                    let (freq, level) = match crate::measuring::stage_at(t).0 {
+                        Stage::Lead | Stage::Idle => (300.0, 0.001),
+                        Stage::Steps => (2000.0, 0.02),
+                        Stage::Shots => (250.0, 0.5),
+                    };
+                    samples.extend([(std::f32::consts::TAU * freq * t).sin() * level; 2]);
+                    if samples.len() == 960 {
+                        if !sink(&samples) {
+                            break;
+                        }
+                        samples.clear();
+                    }
+                }
+                Ok(())
             }))))
         }
 
         fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
             self.log.borrow_mut().played += 1;
-            Ok(Box::new(DemoJob(std::thread::spawn(|| {}))))
+            Ok(Box::new(DemoJob(std::thread::spawn(|| Ok(())))))
         }
 
         fn autostart(&self) -> bool {

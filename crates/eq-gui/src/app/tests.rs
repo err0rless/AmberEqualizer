@@ -836,6 +836,87 @@ fn closing_the_window_ends_what_only_a_held_button_does() {
 }
 
 #[test]
+fn a_game_can_be_measured() {
+    let mut ui = Ui::new("measure");
+    ui.click("록");
+    let normal = ui.log.borrow().apo.clone().unwrap().unwrap();
+    ui.app().page = Page::Games;
+    ui.run();
+
+    // It has to be running.
+    ui.click("오버워치 소리 측정");
+    ui.click("측정 시작");
+    wait_until(&mut ui, "failure", |app| !app.is_measuring());
+    ui.run();
+    ui.harness.get_by_label("측정하지 못했습니다");
+    ui.click("닫기");
+
+    ui.app().model.session.games.list[0].preset = "factory.flat".into();
+    ui.log.borrow_mut().running = vec!["Overwatch.exe".into()];
+    ui.click("오버워치 소리 측정");
+    ui.harness.get_by_label("측정 시작").click();
+    ui.harness.run_steps(2);
+    if ui.app().is_measuring() {
+        // Without the equalizer.
+        let during = ui.log.borrow().apo.clone().unwrap().unwrap();
+        assert!(during.bands.is_empty());
+    }
+    wait_until(&mut ui, "measurement", |app| !app.is_measuring());
+    ui.run();
+    ui.harness
+        .get_by_label("발소리를 더 잘 들리게 할 수 있습니다");
+    ui.click("저장하고 사용");
+    ui.harness.run_steps(200);
+    let model = &ui.app().model;
+    let preset = model.preset().unwrap();
+    assert_eq!(preset.name, "오버워치 측정");
+    assert_eq!(model.session.games.list[0].preset, preset.id);
+    let gain = |freq: f32| {
+        let bands = &model.session.profile.bands;
+        bands.iter().find(|b| b.freq == freq).unwrap().gain_db
+    };
+    assert!(gain(2000.0) > gain(250.0));
+
+    // Afterwards the usual sound is back.
+    run_programs(&mut ui, &[]);
+    assert_eq!(selected(&mut ui), "factory.rock");
+    assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+}
+
+#[test]
+fn quitting_while_measuring_restores_the_profile() {
+    let mut ui = Ui::new("measure-quit");
+    ui.click("베이스 부스트");
+    let normal = ui.log.borrow().apo.clone();
+    ui.app().model.session.games.enabled = false;
+    ui.log.borrow_mut().running = vec!["Overwatch.exe".into()];
+    ui.app().measuring = Some(Measuring::new("Overwatch.exe".into()));
+    let app = ui.app();
+    app.measuring
+        .as_mut()
+        .unwrap()
+        .start(&mut *app.backend)
+        .unwrap();
+    let wanted = app.wanted();
+    assert!(wanted.profile.bands.is_empty());
+    app.apply(wanted).unwrap();
+    assert_ne!(ui.log.borrow().apo, normal);
+    eframe::App::on_exit(ui.app(), None);
+    assert_eq!(ui.log.borrow().apo, normal);
+}
+
+#[test]
+fn a_measurement_ends_with_its_game() {
+    let mut ui = Ui::new("measure-end");
+    ui.app().page = Page::Games;
+    ui.run();
+    ui.click("배틀그라운드 소리 측정");
+    ui.harness.get_by_label("게임 소리 측정");
+    ui.click("배틀그라운드 빼기");
+    assert!(ui.app().measuring.is_none());
+}
+
+#[test]
 fn games_can_be_added_and_removed() {
     let mut ui = Ui::new("games");
     ui.app().page = Page::Games;

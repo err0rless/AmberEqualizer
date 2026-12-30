@@ -38,16 +38,25 @@ impl Cue {
         if let Self::Equalizer(false) | Self::Microphone(false) = self {
             notes.reverse();
         }
-        tones(&notes)
+        tones(&notes, 0.1, 0.09)
     }
 }
 
-fn tones(notes: &[f32]) -> Vec<f32> {
-    const LEVEL: f32 = 0.1;
-    const SPACING: f32 = 0.09;
+/// That many notes, loud enough for a game.
+pub fn count(notes: usize) -> Vec<f32> {
+    tones(&vec![1046.5; notes], 0.25, 0.22)
+}
+
+/// Falling notes.
+pub fn end() -> Vec<f32> {
+    tones(&[1046.5, 784.0, 523.3], 0.25, 0.15)
+}
+
+/// Notes that start `spacing` seconds apart.
+fn tones(notes: &[f32], level: f32, spacing: f32) -> Vec<f32> {
     const LENGTH: f32 = 0.25;
     let rate = SAMPLE_RATE as f32;
-    let spacing = (SPACING * rate) as usize;
+    let spacing = (spacing * rate) as usize;
     let length = (LENGTH * rate) as usize;
     let mut sound = vec![0.0; (notes.len() - 1) * spacing + length];
     for (i, freq) in notes.iter().enumerate() {
@@ -55,7 +64,7 @@ fn tones(notes: &[f32]) -> Vec<f32> {
             let t = n as f32 / rate;
             let envelope = (t / 0.004).min(1.0) * (-t / 0.05).exp() * (1.0 - t / LENGTH);
             let wave = (TAU * freq * t).sin() + 0.2 * (TAU * 2.0 * freq * t).sin();
-            *sample += LEVEL * envelope * wave;
+            *sample += level * envelope * wave;
         }
     }
     sound

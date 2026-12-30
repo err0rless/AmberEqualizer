@@ -21,6 +21,7 @@ use eq_voice::VoiceConfig;
 
 use crate::backend::{Backend, Job, OpenProgram};
 use crate::cue::Cue;
+use crate::measuring::Measuring;
 use crate::model::{Model, OutputMethod};
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
@@ -136,6 +137,8 @@ pub struct App {
     games_at: f64,
     /// Offered for adding a game.
     programs: Vec<OpenProgram>,
+    /// Finds out how a game sounds.
+    measuring: Option<Measuring>,
     check: Check,
     audible: Audible,
     /// The sound that is confirming a change.
@@ -188,6 +191,7 @@ impl App {
             visible: true,
             games_at: 0.0,
             programs: Vec::new(),
+            measuring: None,
             check: Check::default(),
             audible: Audible::of(&model),
             cue: None,
@@ -492,6 +496,7 @@ impl App {
         self.follow_games(ctx);
         self.update_recordings(ctx);
         self.update_check();
+        self.update_measuring(ctx);
         if hidden {
             // The button that would end it is not drawn.
             self.comparing = false;
@@ -592,6 +597,7 @@ impl eframe::App for App {
         let _ = self.model.save_session();
         // Equalizer APO keeps the last setup, so it has to be the final one.
         self.comparing = false;
+        self.measuring = None;
         self.check = Check::Idle;
         let wanted = self.wanted();
         if self.applied.as_ref().is_some_and(|a| *a != wanted) {

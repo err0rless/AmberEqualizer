@@ -264,12 +264,27 @@ impl App {
             presets: presets.iter().map(|(i, n)| (&**i, &**n)).collect(),
             programs: &self.programs,
             is_bypassed: !self.model.session.enabled,
+            measuring: self.measuring.as_ref().map(|m| (&*m.program, m.view())),
+            profile: &|id| self.model.library().get(id).map(|p| p.profile.clone()),
         };
-        let action = games::show(ui, &mut self.model.session.games, &view);
+        let mut games = self.model.session.games.clone();
+        let action = games::show(ui, &mut games, &view);
+        self.model.session.games = games;
         match action {
             None => {}
             Some(games::Action::ListPrograms) => self.programs = self.backend.open_programs(),
             Some(games::Action::Add(program)) => self.add_game(program.title, program.name),
+            Some(games::Action::OpenMeasuring(program)) => {
+                self.measuring = Some(Measuring::new(program));
+            }
+            Some(games::Action::CloseMeasuring) => self.measuring = None,
+            Some(games::Action::Measure) => {
+                if let Some(measuring) = &mut self.measuring {
+                    let result = measuring.start(&mut *self.backend);
+                    self.report(ui.ctx(), "측정을 시작하지 못했습니다", result);
+                }
+            }
+            Some(games::Action::UseSuggestion(profile)) => self.use_suggestion(ui.ctx(), profile),
             Some(games::Action::Browse) => {
                 if let Some(path) = self.backend.pick_program() {
                     let part = |part: Option<&std::ffi::OsStr>| {
@@ -278,6 +293,32 @@ impl App {
                     self.add_game(part(path.file_stem()), part(path.file_name()));
                 }
             }
+        }
+    }
+
+    /// Makes a measured profile the preset of its game.
+    fn use_suggestion(&mut self, ctx: &Context, profile: Profile) {
+        let Some(program) = self.measuring.take().map(|m| m.program) else {
+            return;
+        };
+        let games = &self.model.session.games;
+        let Some(index) = games.list.iter().position(|g| g.program == program) else {
+            return;
+        };
+        let (name, enabled) = (games.list[index].name.clone(), games.enabled);
+        match self.model.store_preset(&format!("{name} 측정"), profile) {
+            Ok(id) => {
+                let preset = self.model.library().get(&id).map(|p| p.name.clone());
+                let preset = preset.unwrap_or_default();
+                self.model.session.games.list[index].preset = id;
+                let text = if enabled {
+                    format!("'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 사용합니다.")
+                } else {
+                    format!("'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고르세요.")
+                };
+                self.notify(ctx, text, None);
+            }
+            Err(e) => self.notify(ctx, format!("프리셋을 저장하지 못했습니다: {e}"), None),
         }
     }
 
