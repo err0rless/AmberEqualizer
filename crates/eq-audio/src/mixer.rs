@@ -1,4 +1,4 @@
-//! Volumes of single programs, as in the volume mixer of Windows.
+//! Volumes of single programs and of the default output, as in the volume mixer of Windows.
 
 use std::path::PathBuf;
 use std::ptr;
@@ -8,18 +8,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::S_OK;
-use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
     AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, ISimpleAudioVolume,
     eCapture,
 };
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::core::{HSTRING, Interface, Result};
 
 use crate::programs::{Program, running, sessions, uses};
 use crate::sync::lock;
 use crate::wasapi::{Com, Enumerator, take_string};
-use crate::{Channel, Level, MixerStatus, Pace, SYSTEM_SOUNDS};
+use crate::{Channel, Device, Level, Master, MixerStatus, Pace, SYSTEM_SOUNDS};
 
 /// Time between two looks for new programs.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -27,6 +28,7 @@ const REFRESH: Duration = Duration::from_secs(1);
 enum Command {
     Pace(Pace),
     Set(String, Level),
+    SetMaster(Level),
 }
 
 /// Watches and changes the volumes. It only talks to the audio service of Windows
@@ -94,6 +96,12 @@ impl Mixer {
         self.send(Command::Set(id.into(), level));
     }
 
+    /// Changes the volume of the default output.
+    pub fn set_master(&mut self, level: Level) {
+        self.sent += 1;
+        self.send(Command::SetMaster(level));
+    }
+
     fn send(&self, command: Command) {
         if let Some(commands) = &self.commands {
             let _ = commands.send(command);
@@ -113,8 +121,7 @@ impl Drop for Mixer {
 fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
     let Ok(com) = Com::init() else { return };
     let mut pace = Pace::Off;
-    let mut found = Vec::new();
-    let mut recording = Vec::new();
+    let mut seen = Seen::default();
     let mut refreshed: Option<Instant> = None;
     let mut is_known = false;
     let mut done = 0;
@@ -135,43 +142,65 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
                 }
                 Command::Set(id, level) => {
                     done += 1;
-                    if found.is_empty() {
-                        found = look(&com, ignored).map_or_else(|_| Vec::new(), |(found, _)| found);
+                    if seen.sessions.is_empty() {
+                        seen = look(&com, ignored).unwrap_or_default();
                     }
-                    let own = found.iter().filter(|s: &&Session| s.id == id);
+                    let own = seen.sessions.iter().filter(|s| s.id == id);
                     own.for_each(|session| session.set(level));
+                }
+                Command::SetMaster(level) => {
+                    done += 1;
+                    if seen.output.is_none() {
+                        seen = look(&com, ignored).unwrap_or_default();
+                    }
+                    if let Some(output) = &seen.output {
+                        output.set(level);
+                    }
                 }
             }
         }
         if pace == Pace::Off {
             // Sessions keep parts of the audio service alive.
-            found.clear();
+            seen = Seen::default();
             refreshed = None;
             lock(shared).done = done;
             continue;
         }
         if refreshed.is_none_or(|at| at.elapsed() >= REFRESH) {
-            let seen = look(&com, ignored);
-            is_known = seen.is_ok();
-            (found, recording) = seen.unwrap_or_default();
+            let new = look(&com, ignored);
+            is_known = new.is_ok();
+            seen = new.unwrap_or_default();
             refreshed = Some(Instant::now());
         }
         let status = MixerStatus {
-            channels: merge(found.iter().filter_map(Session::read)),
-            recording: recording.clone(),
+            channels: merge(seen.sessions.iter().filter_map(Session::read)),
+            master: seen.output.as_ref().and_then(Output::read),
+            recording: seen.recording.clone(),
             is_settled: is_known,
         };
         *lock(shared) = Shared { status, done };
     }
 }
 
-/// Finds what plays, and the names of the programs that use a microphone.
-fn look(com: &Com, ignored: &str) -> Result<(Vec<Session>, Vec<String>)> {
+#[derive(Default)]
+struct Seen {
+    sessions: Vec<Session>,
+    /// The default one.
+    output: Option<Output>,
+    /// Names of the programs that use a microphone.
+    recording: Vec<String>,
+}
+
+fn look(com: &Com, ignored: &str) -> Result<Seen> {
     // A new one each time, the audio service may have been restarted.
     let enumerator = Enumerator::new(com)?;
     let programs = running();
     let mut found = Vec::new();
+    let mut output = None;
     for device in enumerator.outputs()? {
+        if device.is_default {
+            output = Output::new(&enumerator, &device).ok();
+        }
         // A device may vanish at any time.
         let controls = sessions(&enumerator, &device.id).unwrap_or_default();
         let sessions = controls
@@ -185,7 +214,50 @@ fn look(com: &Com, ignored: &str) -> Result<(Vec<Session>, Vec<String>)> {
         .collect();
     recording.sort();
     recording.dedup();
-    Ok((found, recording))
+    Ok(Seen {
+        sessions: found,
+        output,
+        recording,
+    })
+}
+
+struct Output {
+    name: String,
+    volume: IAudioEndpointVolume,
+}
+
+impl Output {
+    fn new(enumerator: &Enumerator, device: &Device) -> Result<Self> {
+        // SAFETY: plain COM call.
+        let volume = unsafe { enumerator.device(&device.id)?.Activate(CLSCTX_ALL, None)? };
+        Ok(Self {
+            name: device.name.clone(),
+            volume,
+        })
+    }
+
+    fn set(&self, level: Level) {
+        // SAFETY: plain COM calls. A device that is gone returns an error.
+        unsafe {
+            let volume = level.volume.clamp(0.0, 1.0);
+            let _ = self.volume.SetMasterVolumeLevelScalar(volume, ptr::null());
+            let _ = self.volume.SetMute(level.muted, ptr::null());
+        }
+    }
+
+    fn read(&self) -> Option<Master> {
+        // SAFETY: plain COM calls.
+        let level = unsafe {
+            Level {
+                volume: self.volume.GetMasterVolumeLevelScalar().ok()?,
+                muted: self.volume.GetMute().ok()?.as_bool(),
+            }
+        };
+        Some(Master {
+            device: self.name.clone(),
+            level,
+        })
+    }
 }
 
 /// What one program plays on one device.
@@ -341,6 +413,37 @@ mod tests {
         let path = r"\Device\HarddiskVolume3\100%b\game.exe";
         assert_eq!(file_in(text), Some(path));
         assert_eq!(file_in("#"), None);
+    }
+
+    /// Writes what is there already, so nothing can be heard of it.
+    #[test]
+    #[ignore = "needs an output"]
+    fn the_volume_of_the_output_is_read_and_written() {
+        let mut mixer = Mixer::with(String::new()).unwrap();
+        mixer.set_pace(Pace::Fast);
+        let wait = |mixer: &Mixer| {
+            let start = Instant::now();
+            loop {
+                thread::sleep(Duration::from_millis(50));
+                let status = mixer.status();
+                if let Some(master) = status.master.filter(|_| status.is_settled) {
+                    return master;
+                }
+                assert!(start.elapsed() < Duration::from_secs(4));
+            }
+        };
+        let before = wait(&mixer);
+        println!("{before:?}");
+        assert!((0.0..=1.0).contains(&before.level.volume) && !before.device.is_empty());
+        mixer.set_master(before.level);
+        let after = wait(&mixer);
+        assert!((after.level.volume - before.level.volume).abs() < 0.005);
+        assert_eq!(after.level.muted, before.level.muted);
+        // Without a look before, too.
+        mixer.set_pace(Pace::Off);
+        mixer.set_master(before.level);
+        mixer.set_pace(Pace::Fast);
+        assert_eq!(wait(&mixer).device, before.device);
     }
 
     /// Only changes the volume of the test itself.

@@ -1,4 +1,4 @@
-//! Volumes of single programs.
+//! Volumes of Windows and of single programs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +24,7 @@ pub(super) struct Mixing {
     known: BTreeSet<String>,
     /// Moved by the user, but Windows has not confirmed it yet.
     moved: Volumes,
+    moved_master: Option<Level>,
     faces: BTreeMap<String, Face>,
     /// Peaks that fall slowly, for the display.
     peaks: BTreeMap<String, f32>,
@@ -74,6 +75,7 @@ impl App {
             .peaks
             .retain(|program, _| channels.iter().any(|c| c.program == *program));
         mixing.moved.clear();
+        mixing.moved_master = None;
         // A program that starts again gets its volume again.
         mixing
             .applied
@@ -227,7 +229,12 @@ impl App {
                 quiet.push((program.clone(), name_of(program), true));
             }
         }
+        let mut master = status.master.clone();
+        if let (Some(master), Some(level)) = (&mut master, self.mixing.moved_master) {
+            master.level = level;
+        }
         volume::View {
+            master,
             rows,
             quiet,
             game: active.map(|g| &*g.name),
@@ -240,6 +247,11 @@ impl App {
         self.look_at_programs(ui.ctx());
         match volume::show(ui, &self.describe_volumes()) {
             None => {}
+            // Windows remembers it for each device, so games have no part in it.
+            Some(volume::Action::Master(level)) => {
+                self.mixing.moved_master = Some(level);
+                self.backend.set_master(level);
+            }
             Some(volume::Action::Set(program, level)) => self.choose_volume(&program, level),
             Some(volume::Action::Quiet(program, on)) => {
                 let quiet = &mut self.model.session.mixer.quiet;

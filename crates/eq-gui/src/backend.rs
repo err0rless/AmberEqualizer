@@ -98,6 +98,8 @@ pub trait Backend {
     fn set_mixer_pace(&mut self, pace: Pace);
     /// Takes the id of the channel.
     fn set_volume(&mut self, channel: &str, level: Level);
+    /// Changes the volume of the default output.
+    fn set_master(&mut self, level: Level);
     /// Reads name and icon from the file of a program.
     fn look_at(&self, path: &Path) -> Look;
 

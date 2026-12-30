@@ -151,9 +151,19 @@ pub struct Channel {
     pub is_active: bool,
 }
 
+/// The volume of everything on the default output, which the keys of the keyboard change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Master {
+    /// Name of the device.
+    pub device: String,
+    pub level: Level,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MixerStatus {
     pub channels: Vec<Channel>,
+    /// There is none without an output.
+    pub master: Option<Master>,
     /// Programs that use a microphone.
     pub recording: Vec<String>,
     /// Everything here is new enough to contain all changes.

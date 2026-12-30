@@ -1184,6 +1184,41 @@ fn volumes_belong_to_the_running_game() {
 }
 
 #[test]
+fn the_volume_of_windows_can_be_changed() {
+    let mut ui = Ui::new("master");
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    ui.app().page = Page::Volume;
+    ui.run();
+    let level = |ui: &Ui| ui.log.borrow().mixer.master.clone().unwrap().level;
+    let slider = ui.harness.get_by_label("Windows 전체 음량").rect();
+    let from = slider.center();
+    ui.drag(from, vec2((slider.width() - 28.0) * 0.2, 0.0));
+    assert_eq!(level(&ui).volume, 0.7);
+    ui.click("Windows 전체 음소거");
+    assert!(level(&ui).muted);
+    ui.click("Windows 전체 음소거 해제");
+    assert!(!level(&ui).muted);
+    // It is no volume of the game, which would be taken back.
+    run_programs(&mut ui, &[]);
+    assert_eq!(level(&ui).volume, 0.7);
+
+    // The keyboard changes it as well.
+    ui.log
+        .borrow_mut()
+        .mixer
+        .master
+        .as_mut()
+        .unwrap()
+        .level
+        .volume = 0.3;
+    ui.run();
+    assert!(ui.harness.query_by_label("Windows 음량").is_some());
+    ui.log.borrow_mut().mixer.master = None;
+    ui.run();
+    assert!(ui.harness.query_by_label("Windows 음량").is_none());
+}
+
+#[test]
 fn music_gets_quieter_during_calls() {
     let mut ui = Ui::new("call");
     ui.app().page = Page::Volume;

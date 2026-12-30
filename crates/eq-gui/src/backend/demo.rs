@@ -95,6 +95,13 @@ impl DemoBackend {
                     channel("Overwatch.exe", 1.0, 0.4),
                     channel("Spotify.exe", 0.5, 0.3),
                 ],
+                master: Some(eq_audio::Master {
+                    device: "헤드폰(FiiO K11)".into(),
+                    level: Level {
+                        volume: 0.5,
+                        muted: false,
+                    },
+                }),
                 recording: Vec::new(),
                 is_settled: true,
             },
@@ -297,6 +304,12 @@ impl Backend for DemoBackend {
         let channels = &mut self.log.borrow_mut().mixer.channels;
         let own = channels.iter_mut().filter(|c| c.id == channel);
         own.for_each(|c| c.level = level);
+    }
+
+    fn set_master(&mut self, level: Level) {
+        if let Some(master) = &mut self.log.borrow_mut().mixer.master {
+            master.level = level;
+        }
     }
 
     fn look_at(&self, _: &Path) -> Look {

@@ -1,17 +1,20 @@
-//! The page with the volumes of single programs.
+//! The page with the volumes of Windows and of single programs.
 
 use eframe::egui::{
     Align, Align2, CornerRadius, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2,
     vec2,
 };
-use eq_audio::{Level, SYSTEM_SOUNDS};
+use eq_audio::{Level, Master, SYSTEM_SOUNDS};
 
 use super::page::{caption, cell, column, footnote, group, heading, note, separator};
-use super::widgets::{Emphasis, Icon, button, chip, icon_button, level_bar, slider, text};
+use super::widgets::{
+    Emphasis, Icon, button, chip, icon_button, level_bar, paint_icon, slider, text,
+};
 use crate::mixer::DURING_CALLS;
 use crate::theme;
 
 pub enum Action {
+    Master(Level),
     Set(String, Level),
     /// Whether a program gets quieter during calls.
     Quiet(String, bool),
@@ -34,6 +37,7 @@ pub struct Row<'a> {
 }
 
 pub struct View<'a> {
+    pub master: Option<Master>,
     pub rows: Vec<Row<'a>>,
     /// Files and names of programs, and whether they get quieter during calls.
     pub quiet: Vec<(String, String, bool)>,
@@ -63,6 +67,14 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
         "음량",
         |ui| forget = view.has_own && button(ui, "평소 음량으로", Emphasis::Normal, true).clicked(),
         |ui| {
+            if let Some(master) = &view.master {
+                group(ui, "master", |ui| {
+                    if let Some(level) = fader(ui, &Fader::of_windows(master)) {
+                        action = Some(Action::Master(level));
+                    }
+                });
+                ui.add_space(4.0);
+            }
             let (title, text) = explanation(view);
             caption(ui, &title);
             group(ui, "programs", |ui| {
@@ -78,7 +90,7 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
                     if i > 0 {
                         separator(ui, 42.0);
                     }
-                    if let Some(level) = channel(ui, row) {
+                    if let Some(level) = fader(ui, &Fader::of_program(row)) {
                         action = Some(Action::Set(row.program.into(), level));
                     }
                 }
@@ -114,8 +126,57 @@ fn explanation(view: &View) -> (String, &'static str) {
     }
 }
 
+/// A row with a volume.
+struct Fader<'a> {
+    picture: Picture<'a>,
+    title: &'a str,
+    /// Stands before what a control does.
+    name: &'a str,
+    state: &'a str,
+    level: Level,
+    /// Something may be heard.
+    is_active: bool,
+    /// What plays, if that is known.
+    peak: Option<f32>,
+}
+
+enum Picture<'a> {
+    Icon(Icon),
+    Image(&'a TextureHandle),
+    Letter(char),
+}
+
+impl<'a> Fader<'a> {
+    fn of_windows(master: &'a Master) -> Self {
+        Self {
+            picture: Picture::Icon(Icon::Output),
+            title: "Windows 음량",
+            name: "Windows 전체",
+            state: &master.device,
+            level: master.level,
+            is_active: true,
+            peak: None,
+        }
+    }
+
+    fn of_program(row: &'a Row) -> Self {
+        Self {
+            picture: match row.icon {
+                Some(icon) => Picture::Image(icon),
+                None => Picture::Letter(row.name.chars().next().unwrap_or('?')),
+            },
+            title: &row.name,
+            name: &row.name,
+            state: row.state,
+            level: row.level,
+            is_active: row.is_active,
+            peak: Some(row.peak),
+        }
+    }
+}
+
 /// Returns a new volume.
-fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
+fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
     const HEIGHT: f32 = 60.0;
     const NAME_WIDTH: f32 = 188.0;
     let mut level = row.level;
@@ -124,12 +185,12 @@ fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
         ui.set_min_height(HEIGHT);
         ui.spacing_mut().item_spacing.x = 12.0;
         ui.add_space(14.0);
-        picture(ui, row);
+        picture(ui, &row.picture);
         let size = vec2(NAME_WIDTH, 38.0);
         ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
             ui.set_min_size(size);
             ui.spacing_mut().item_spacing.y = 3.0;
-            ui.add(Label::new(RichText::new(&row.name).font(theme::semibold(14.0))).truncate());
+            ui.add(Label::new(RichText::new(row.title).font(theme::semibold(14.0))).truncate());
             let color = if row.state.starts_with("통화") {
                 theme::ACCENT
             } else {
@@ -166,7 +227,9 @@ fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
             if response.changed() {
                 level.muted = false;
             }
-            meter(ui, response.rect, row.peak * level.volume, level.muted);
+            if let Some(peak) = row.peak {
+                meter(ui, response.rect, peak * level.volume, level.muted);
+            }
         });
     });
     (level != row.level).then_some(level)
@@ -184,22 +247,22 @@ fn meter(ui: &Ui, slider: Rect, peak: f32, muted: bool) {
     level_bar(ui.painter(), track, t, theme::MUTED);
 }
 
-/// The icon of the program, or its first letter.
-fn picture(ui: &mut Ui, row: &Row) {
+fn picture(ui: &mut Ui, picture: &Picture) {
     let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
     let round = CornerRadius::from(theme::RADIUS);
     ui.painter().rect_filled(rect, round, theme::FILL);
-    match row.icon {
-        Some(icon) => {
+    match picture {
+        Picture::Icon(icon) => paint_icon(ui.painter(), rect, *icon, theme::TEXT),
+        Picture::Image(image) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let color = eframe::egui::Color32::WHITE;
-            ui.painter().image(icon.id(), rect.shrink(6.0), uv, color);
+            ui.painter().image(image.id(), rect.shrink(6.0), uv, color);
         }
-        None => {
+        Picture::Letter(letter) => {
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                row.name.chars().next().unwrap_or('?'),
+                letter,
                 theme::semibold(16.0),
                 theme::MUTED,
             );

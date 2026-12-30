@@ -1,9 +1,10 @@
-# 프로그램별 음량
+# 음량
 
 Windows 볼륨 믹서와 같은 값을 바꿉니다. 규칙은 [eq-gui/mixer.rs](../../crates/eq-gui/src/mixer.rs), 화면과의 연결은 [app/volume.rs](../../crates/eq-gui/src/app/volume.rs), Windows 호출은 [eq-audio/mixer.rs](../../crates/eq-audio/src/mixer.rs)에 있습니다.
 
 ## 규칙
 
+- 맨 위의 'Windows 음량'은 기본 출력 장치의 음량입니다. 키보드의 음량 키나 작업 표시줄에서 바꾸는 값과 같습니다. Windows가 장치마다 기억하므로 앱은 저장하거나 되돌리지 않습니다.
 - 평소 음량은 Windows가 기억합니다. 앱은 **달라진 것만** 다룹니다.
 - 게임이 실행 중일 때 바꾼 음량은 그 게임에만 저장하고(`Game::volumes`), 게임이 끝나면 되돌립니다.
 - '통화할 때 줄이기'로 고른 프로그램은 Discord, 카카오톡 같은 통화 프로그램이 마이크를 쓰는 동안 40%로 줄입니다. 통화 프로그램 목록은 `CALLERS`입니다. 게임은 마이크를 늘 열어 두는 경우가 많아 넣지 않습니다.

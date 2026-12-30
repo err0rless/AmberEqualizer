@@ -199,6 +199,10 @@ impl Backend for SystemBackend {
         self.mixer.set(channel, level);
     }
 
+    fn set_master(&mut self, level: Level) {
+        self.mixer.set_master(level);
+    }
+
     fn look_at(&self, path: &Path) -> Look {
         platform::look_at(path)
     }
