@@ -305,7 +305,9 @@ impl Section {
             }
             self.settled &= !moved;
         }
-        if !self.settled {
+        // An idle section settles when a band takes it over. Until then this would
+        // design a filter for nothing in every block.
+        if !self.settled && (self.mix != 0.0 || self.target.enabled) {
             self.coeffs = Coeffs::design(
                 self.kind,
                 self.log_freq.exp(),
