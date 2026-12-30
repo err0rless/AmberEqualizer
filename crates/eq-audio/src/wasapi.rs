@@ -7,7 +7,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, ERROR_TIMEOUT, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_FOUND, ERROR_TIMEOUT, HANDLE, WAIT_OBJECT_0,
+};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -36,8 +38,6 @@ use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref, R
 
 use crate::Device;
 
-/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`
-const E_NOTFOUND: HRESULT = HRESULT(0x8007_0490_u32 as i32);
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const FRAME_BYTES: u16 = 8;
 /// In units of 100 ns.
@@ -109,7 +109,7 @@ impl<'a> Enumerator<'a> {
         // SAFETY: plain COM call.
         match unsafe { self.inner.GetDefaultAudioEndpoint(flow, role) } {
             Ok(device) => device_id(&device).map(Some),
-            Err(e) if e.code() == E_NOTFOUND => Ok(None),
+            Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(None),
             Err(e) => Err(e),
         }
     }

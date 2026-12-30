@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use eq_core::tr;
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_TIMEOUT};
+use windows::Win32::Media::Audio::{eConsole, eRender};
 use windows::core::Result;
 
 use crate::RATE;
@@ -37,10 +38,10 @@ pub fn play(audio: Arc<Vec<f32>>) -> std::io::Result<Task> {
 fn play_until(audio: &[f32], quit: &AtomicBool) -> Result<()> {
     let com = Com::init()?;
     let enumerator = Enumerator::new(&com)?;
-    let Some(output) = enumerator.outputs()?.into_iter().find(|d| d.is_default) else {
-        return Err(ERROR_NOT_FOUND.into());
-    };
-    let playback = Playback::open(&enumerator, &output.id, RATE)?;
+    let output = enumerator
+        .default(eRender, eConsole)?
+        .ok_or(ERROR_NOT_FOUND)?;
+    let playback = Playback::open(&enumerator, &output, RATE)?;
     let mut rest = audio;
     let mut timeouts = 0;
     while !rest.is_empty() && !quit.load(Relaxed) {
