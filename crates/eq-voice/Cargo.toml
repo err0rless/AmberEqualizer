@@ -4,8 +4,7 @@ description = "Keeps the user's voice and removes everything else from a microph
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# The first version with AVX-512.
-rust-version = "1.89"
+rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]

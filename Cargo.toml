@@ -6,7 +6,8 @@ members = ["crates/eq-core", "crates/eq-audio", "crates/eq-bridge", "crates/eq-v
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.88"
+# The first version with AVX-512, which eq-voice uses.
+rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
