@@ -77,6 +77,8 @@ RUST_EQ_SCRIPT="run 60; shot sound; click 음량; run 4; shot turning; run 60; s
 - `RUST_EQ_SCALE`은 배율이고 기본값은 1.5입니다.
 - 같은 파일의 `time_for_a_frame`은 한 프레임을 계산하는 시간을 잽니다. `--release`로 돌립니다.
 
+README의 그림(`docs/images`)도 이 방법으로 그립니다. 화면이 눈에 띄게 바뀌면 `CHROME=크롬경로 scripts/render-screenshots.sh`로 다시 만듭니다.
+
 그래픽 드라이버와 창 테두리는 Windows와 다릅니다. 마지막에는 실제 창에서도 확인합니다.
 
 ## eq-voice 확인

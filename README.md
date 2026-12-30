@@ -1,41 +1,162 @@
+<div align="center">
+
+<img src="crates/eq-gui/assets/logo/gem-large.svg" width="128" alt="AmberEQ logo">
+
 # AmberEQ
 
-Windows용 게임·음악 이퀄라이저입니다. 게임을 켜면 그 게임의 프리셋으로 바꾸고, 게임의 발소리와 총소리를 재서 프리셋 값을 제안합니다. 폭발음처럼 큰 소리가 날 때만 줄이는 필터가 있고, 프로그램별 음량을 게임마다 따로 기억합니다. 헤드폰과 스피커에 서로 다른 소리를 정할 수 있습니다. 마이크 소음 제거와 내 목소리만 전달하는 기능을 포함합니다. 창을 닫으면 작업 표시줄 오른쪽의 아이콘으로 남습니다.
+**A Windows equalizer for games and music**
 
-## 구성
+Start a game and your sound switches to its preset. Close it and your sound is back.<br>
+Per-app volume and microphone noise removal come in the same app.
 
-| 크레이트 | 역할 |
+[Features](#features) · [Getting started](#getting-started) · [How it works](#how-it-works) · [Building](#building) · [Development](#development)
+
+<img src="docs/images/sound.png" alt="The Sound page with the curve and points of the Footsteps preset">
+
+</div>
+
+## Features
+
+| Page | What it does |
 | --- | --- |
-| `eq-core` | 필터, 소리에 따라 바뀌는 필터, 리미터, 작은 소리 키우기, 프리셋, Equalizer APO 텍스트 형식 |
-| `eq-audio` | WASAPI 입출력, Equalizer APO 설정 파일, 마이크 처리 스레드 |
-| `eq-bridge` | Equalizer APO가 오디오 엔진 안에서 불러오는 플러그인 DLL |
-| `eq-voice` | 소음 제거, 화자 구분, 음색·음량 보정, 마이크 상태 판정 |
-| `eq-gui` | 화면 (`rust-eq.exe`) |
+| **Sound** | Up to 20 points, points that react to loudness, 17 built-in presets |
+| **Games** | Automatic presets for each game, presets suggested from the game's own sound |
+| **Volume** | Windows volume and devices, volume for each app, lowering apps during calls |
+| **Microphone** | Noise removal, blocking other voices, tone and volume correction |
 
-소리는 Equalizer APO를 통해 지연 없이 보정합니다. 마이크는 DLL이 공유 메모리로 앱에 넘기고, 앱이 처리한 소리를 되돌려 받습니다. 앱을 종료하면 마이크 소리는 그대로 통과합니다.
+The app speaks English and Korean. It follows Windows until you choose a language in the settings.
 
-## 빌드 (WSL)
+### Equalizer
 
-Visual Studio C++ 도구와 Windows SDK가 Windows에 설치되어 있어야 합니다.
+Drag the points on the curve to shape the sound.
+
+- **Points that react to loudness:** Lower the bass only while something explodes and leave it alone otherwise. It works the other way around too, boosting only what is quiet.
+- **Boost quiet sounds:** Makes footsteps and other quiet sounds louder and leaves loud ones as they are.
+- **Presets:** 5 for games and 12 for music, with values taken from openly licensed projects and from Winamp. None of them is tuned by the makers of a game.
+- **A sound for each device:** Headphones and speakers can have different settings.
+- **Import and export:** Reads and writes the text format of Equalizer APO, including `ParametricEQ.txt` from AutoEq.
+
+### Games
+
+<img src="docs/images/games.png" alt="The Games page with a preset for each game">
+
+- **Automatic switching:** Games are recognized by the file name of the running program. Overwatch and PUBG are listed from the start, and you can add others.
+- **Measuring:** Follow the beeps to stand still, run and shoot. After about 30 seconds, the app suggests a preset that brings out footsteps. If it can't tell footsteps from gunshots, it says why and suggests nothing.
+
+AmberEQ doesn't open game processes or read their memory. Whether a game's publisher allows tools like this is something you have to check yourself.
+
+### Volume
+
+<img src="docs/images/volume.png" alt="The Volume page with the Windows volume, devices and programs">
+
+- **Windows volume and devices:** Change the main volume, the output device and the input device. Click a percentage to type a number.
+- **Remembered for each game:** Volumes you change during a game are kept for that game. Your usual volumes return when it closes.
+- **Lower during calls:** Lowers the apps you choose to 40% while Discord or KakaoTalk uses the microphone.
+
+### Microphone
+
+<img src="docs/images/microphone.png" alt="The Microphone page with noise removal and tone">
+
+- **Noise removal:** Neural networks remove keyboard, mouse and fan noise, and echo.
+- **Block other voices:** Enroll your voice once to block people near you.
+- **Tone and volume:** Fixes a muffled or thin sound and keeps your voice at a similar volume.
+- **Microphone test:** Records for 5 seconds, checks volume and noise, and plays what others hear.
+
+You don't need a virtual audio cable. Keep your usual microphone selected in Discord and games. Processing adds about 40 ms on a 48 kHz microphone.
+
+> [!NOTE]
+> All audio is processed on your PC. The app has no code that sends data over the network, and recordings from your microphone are never written to a file. If you enroll your voice, a voice print is stored on your PC until you delete it.
+
+## Getting started
+
+**You need**
+
+- Windows 10 or 11. Measuring a game needs Windows 10 version 2004 or later.
+- [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), which is free.
+
+**Steps**
+
+1. [Build](#building) `rust-eq.exe`. There are no prebuilt downloads yet.
+2. Run `rust-eq.exe`. It is a single file with no installer.
+3. Follow the app to install Equalizer APO, and check your output device and microphone in its list. Restart your PC if you are asked to.
+4. Pick a preset. If nothing changes, go to **Settings** and press **Check**.
+
+You can also try it without Equalizer APO by relaying the sound. This needs two output devices and adds a slight delay.
+
+> [!IMPORTANT]
+> The equalizer keeps working with its last settings after you quit the app. To get your original sound back, turn the equalizer off before quitting. Microphone processing only works while the app is running.
+
+## How it works
+
+```mermaid
+flowchart LR
+    game["Games, music"] --> apo["Equalizer APO<br>applies the equalizer"] --> out["Headphones, speakers"]
+    mic["Microphone"] --> dll["Equalizer APO<br>with the AmberEQ plugin"] --> call["Discord, games"]
+    app["AmberEQ"] -. "settings file" .-> apo
+    dll <-. "shared memory" .-> app
+```
+
+- **Output:** The app only writes a settings file. Equalizer APO does the processing inside the Windows audio engine, which adds no delay.
+- **Microphone:** The plugin hands the sound to the app and gets the processed sound back. If the app isn't running, your microphone passes through unchanged.
+
+<details>
+<summary><b>Files the app creates</b></summary>
+
+| Location | Contents |
+| --- | --- |
+| `%APPDATA%\rust-eq` | Settings and your presets |
+| `%ProgramData%\rust-eq` | The plugin DLL |
+| `rust-eq.txt` in the config folder of Equalizer APO | The sound in use |
+| `config.txt` in the same folder | Gets `Include: rust-eq.txt` as its first line. A backup is saved as `config.txt.rust-eq.bak` before the first change |
+
+The program and its folders are called `rust-eq`, a name from before the app became AmberEQ.
+
+</details>
+
+## Building
+
+The Windows program is built from WSL. You need Rust 1.88 or later in WSL, and the Visual Studio C++ tools and the Windows SDK on Windows.
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
 scripts/build-windows.sh              # dist/rust-eq.exe
-cargo test                            # 플랫폼과 무관한 테스트
-scripts/windows-hardware-test.sh plugin_exchanges   # 실제 DLL 시험
-scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 ```
 
-## 파일
+To test:
 
-- 설정과 프리셋: `%APPDATA%\rust-eq`
-- 플러그인: `%ProgramData%\rust-eq`
-- Equalizer APO 설정 폴더의 `rust-eq.txt`, 그리고 `config.txt` 첫 줄의 `Include: rust-eq.txt`. 처음 수정하기 전에 `config.txt.rust-eq.bak`으로 백업합니다.
+```sh
+cargo test --workspace                # tests that need no audio device
+scripts/windows-dev-run.sh --fresh    # runs the app apart from your own settings
+```
 
-## 개발 문서
+## Project layout
 
-구조, 시험 방법, 기능별 설명은 [AGENTS.md](AGENTS.md)에서 시작합니다.
+| Crate | Purpose |
+| --- | --- |
+| [`eq-core`](crates/eq-core) | Filters, limiter, presets, the text format of Equalizer APO, analysis of game sound |
+| [`eq-audio`](crates/eq-audio) | WASAPI, the setup of Equalizer APO, volumes and devices |
+| [`eq-bridge`](crates/eq-bridge) | The plugin DLL that Equalizer APO loads |
+| [`eq-voice`](crates/eq-voice) | Noise removal, telling voices apart, tone and volume, with its own neural network inference |
+| [`eq-gui`](crates/eq-gui) | The window, made with [egui](https://github.com/emilk/egui), and the tray icon |
 
-## 오픈 소스
+## Development
 
-음성 처리에는 다른 사람들이 공개한 신경망(DPDFNet, VoxLock Attunz, ECAPA-TDNN)을 변환해 씁니다. 출처와 라이선스는 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md)와 앱의 '오픈 소스 정보'에 있습니다. 기본 프리셋도 널리 쓰이는 값을 옮긴 것이고, 출처는 [docs/features/equalizer.md](docs/features/equalizer.md#기본-프리셋의-출처)에 있습니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다.
+The developer documentation is in Korean. [AGENTS.md](AGENTS.md) is its map, [docs/architecture.md](docs/architecture.md) explains the structure, and [docs/known-issues.md](docs/known-issues.md) lists limits and what hasn't been verified yet.
+
+## Credits and licenses
+
+| Used for | Source | License |
+| --- | --- | --- |
+| Noise removal | [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva | Apache 2.0 |
+| Separating your voice | [VoxLock Attunz](https://huggingface.co/KTrox/VoxLock-Attunz) | Apache 2.0 |
+| Telling voices apart | [ECAPA-TDNN](https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM) by WeSpeaker | CC BY 4.0 |
+| Music presets | [Webamp](https://github.com/captbaritone/webamp), [EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets) | MIT |
+| Game presets | [Fone FPS](https://github.com/unkdevv/fone-fps), [Sound Deck](https://github.com/Pnipper/sound-deck) | MIT |
+| Font | [Pretendard](https://github.com/orioncactus/pretendard) | SIL OFL 1.1 |
+
+[crates/eq-voice/models/README.md](crates/eq-voice/models/README.md) describes how the networks were converted. The source of each preset is listed in [docs/features/equalizer.md](docs/features/equalizer.md#기본-프리셋의-출처).
+
+> [!WARNING]
+> AmberEQ itself has no license yet.
+
+AmberEQ is a personal project and is not affiliated with Equalizer APO, Blizzard Entertainment, KRAFTON or Discord.
