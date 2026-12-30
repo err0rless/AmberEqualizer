@@ -4,6 +4,7 @@ mod clicks;
 #[cfg(target_os = "linux")]
 mod glass;
 mod language;
+mod meanwhile;
 mod motion;
 #[cfg(target_os = "linux")]
 mod pictures;
@@ -680,7 +681,7 @@ fn a_low_manual_preamp_stays_as_it_is() {
         auto_preamp: false,
         ..Profile::flat()
     };
-    ui.app().model.add_preset("조용히", profile).unwrap();
+    ui.app().model.add_preset("조용히", profile).1.unwrap();
     ui.run();
     assert_eq!(ui.app().model.session.profile.preamp_db, -22.0);
     assert!(!ui.app().model.is_modified());
@@ -986,9 +987,40 @@ fn a_new_preset_gets_the_sound_that_the_user_wanted_to_save() {
     run_programs(&mut ui, &["Overwatch.exe"]);
     assert_eq!(selected(&mut ui), "factory.fps");
     ui.click("저장");
+    // The game has nothing to do with it and keeps its sound.
+    assert_eq!(selected(&mut ui), "factory.fps");
+    assert_eq!(preset_of(&mut ui, "Overwatch.exe"), "factory.fps");
+    run_programs(&mut ui, &[]);
     let model = &ui.app().model;
-    assert!(model.preset().unwrap().is_user());
+    assert!(model.preset().unwrap().is_user() && !model.is_modified());
     assert_eq!(model.session.profile.preamp_db, -5.0);
+}
+
+fn preset_of(ui: &mut Ui, program: &str) -> String {
+    let games = &ui.app().model.session.games;
+    games.find(program).unwrap().preset.clone()
+}
+
+#[test]
+fn the_sound_of_a_game_is_saved_for_the_game_even_after_it() {
+    for ends in [false, true] {
+        let mut ui = Ui::new(&format!("game-save-{ends}"));
+        ui.click("록");
+        run_programs(&mut ui, &["Overwatch.exe"]);
+        ui.app().model.session.profile.preamp_db = -5.0;
+        ui.app().ask_for_name();
+        if ends {
+            run_programs(&mut ui, &[]);
+        }
+        ui.run();
+        ui.click("저장");
+        let id = preset_of(&mut ui, "Overwatch.exe");
+        let saved = ui.app().model.library().get(&id).unwrap();
+        assert!(saved.is_user());
+        assert_eq!(saved.profile.preamp_db, -5.0);
+        let now = selected(&mut ui);
+        assert_eq!(now, if ends { "factory.rock" } else { &id });
+    }
 }
 
 #[test]

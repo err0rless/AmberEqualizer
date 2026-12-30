@@ -7,6 +7,7 @@ The rules are in `Games::follow` in [games.rs](../../crates/eq-gui/src/games.rs)
 - When a game starts, the state before it is stored in `Active::before` and the preset of the game is chosen.
 - A game counts as closed once it hasn't been seen for 5 seconds. Some games restart themselves.
 - If the user chose another preset during the game, nothing is brought back afterwards.
+- A preset that is saved while the sound of a game is in use belongs to the game, even if that ends before the name is typed. One from before the game leaves the game alone, and the sound returns to it afterwards (`App::save_new`).
 - `Active` is saved with the session. If the app is closed in between, the next start can still bring the sound back.
 - A game whose preset was deleted still counts as running, because it can have its own volumes. If another game with a preset runs too, that one comes first.
 - A switch is a single undo step.

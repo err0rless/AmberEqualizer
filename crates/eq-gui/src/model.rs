@@ -9,7 +9,7 @@ use eq_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::games::{Games, Switch};
+use crate::games::{Game, Games, Switch};
 use crate::logo::Logo;
 use crate::mixer::Mixer;
 use crate::outputs::Outputs;
@@ -125,6 +125,14 @@ pub struct Model {
     game_seen: f64,
 }
 
+impl Session {
+    /// The game that is running, if the sound is the one it has brought.
+    pub fn game_of_sound(&self) -> Option<&Game> {
+        self.games.before(self.preset_id.as_ref())?;
+        self.games.active()
+    }
+}
+
 impl Model {
     /// Loads the state from `dir`. Problems are returned as messages.
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
@@ -162,7 +170,9 @@ impl Model {
             library.reserve(id);
         }
         session.outputs.sanitize();
-        session.games.replace_retired();
+        session
+            .games
+            .replace_retired(|id| library.get(id).is_some());
         session.profile = session.profile.sanitized();
         session.microphone.voice = session.microphone.voice.sanitized();
         let mut this = Self {
@@ -182,10 +192,6 @@ impl Model {
             revision: 0,
             game_seen: f64::NEG_INFINITY,
         };
-        // One that cannot be read right now is there again after the next start.
-        if this.preset().is_none() && !this.unread.contains(&PRESETS) {
-            this.session.preset_id = None;
-        }
         this.committed = this.snapshot();
         (this, problems)
     }
@@ -388,26 +394,37 @@ impl Model {
 
     #[cfg(test)]
     pub fn save_as(&mut self, name: &str) -> std::io::Result<()> {
-        self.add_preset(name, self.session.profile.clone())
+        self.add_preset(name, self.session.profile.clone()).1
     }
 
     /// Stores a new preset without selecting it. Returns its id, which is valid even
-    /// if the file could not be written yet.
-    pub fn store_preset(&mut self, name: &str, profile: Profile) -> (String, std::io::Result<()>) {
-        let id = self.library.add(name, profile);
+    /// if the file could not be written yet. `is_from_before` tells that the sound is one
+    /// from before the game, which then returns to the preset.
+    pub fn store_preset(
+        &mut self,
+        name: &str,
+        profile: Profile,
+        is_from_before: bool,
+    ) -> (String, std::io::Result<()>) {
+        let id = self.library.add(name, profile.clone());
+        if is_from_before && self.before_game().is_some_and(|b| b.profile == profile) {
+            let preset_id = Some(id.clone());
+            let before = Snapshot { profile, preset_id };
+            self.session.games.set_before(&before, true);
+        }
         (id, self.save_library())
     }
 
-    /// Stores a new preset and selects it.
-    pub fn add_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<()> {
+    /// Stores a new preset and selects it. Returns its id like the others.
+    pub fn add_preset(&mut self, name: &str, profile: Profile) -> (String, std::io::Result<()>) {
         let id = self.library.add(name, profile);
         self.select_preset(&id);
-        self.save_library()
+        (id, self.save_library())
     }
 
     pub fn duplicate_preset(&mut self, id: &str) -> std::io::Result<()> {
         match self.library.get(id).cloned() {
-            Some(preset) => self.add_preset(&preset.name, preset.profile),
+            Some(preset) => self.add_preset(&preset.name, preset.profile).1,
             None => Ok(()),
         }
     }
@@ -657,6 +674,24 @@ mod tests {
         assert!(!m.is_modified());
         m.redo().unwrap();
         assert!(m.preset().is_none());
+    }
+
+    #[test]
+    fn a_game_ends_after_a_restart_even_if_its_preset_is_gone() {
+        let (mut m, dir) = model("game-gone");
+        m.save_as("x").unwrap();
+        let id = m.session.preset_id.clone().unwrap();
+        m.session.games.list[0].preset.clone_from(&id);
+        m.select_preset("factory.rock");
+        let running = [m.session.games.list[0].program.clone()];
+        m.follow_games(&running, 1.0).unwrap();
+        m.save_session().unwrap();
+        std::fs::remove_file(dir.join(PRESETS)).unwrap();
+
+        let mut m = Model::load(&dir).0;
+        assert!(m.preset().is_none());
+        m.follow_games(&[], 1.0).unwrap();
+        assert_eq!(m.session.preset_id.as_deref(), Some("factory.rock"));
     }
 
     #[test]

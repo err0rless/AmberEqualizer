@@ -12,7 +12,8 @@ use crate::ui::volume::{self, Devices, Row};
 
 /// How a program looks like.
 struct Face {
-    name: String,
+    /// As its file says.
+    name: Option<String>,
     icon: Option<TextureHandle>,
 }
 
@@ -151,9 +152,7 @@ impl App {
         let look = look.unwrap_or_default();
         let load = |image| ctx.load_texture(&channel.program, image, TextureOptions::LINEAR);
         let face = Face {
-            name: look
-                .name
-                .unwrap_or_else(|| volume::plain_name(&channel.program)),
+            name: look.name,
             icon: look.icon.map(load),
         };
         mixing.faces.insert(channel.program.clone(), face);
@@ -167,7 +166,7 @@ impl App {
         let calling = self.mixing.is_calling();
         let name_of = |program: &str| {
             let game = session.games.find(program).map(|g| g.title().to_string());
-            let face = self.mixing.faces.get(program).map(|f| f.name.clone());
+            let face = self.mixing.faces.get(program).and_then(|f| f.name.clone());
             game.or(face).unwrap_or_else(|| volume::plain_name(program))
         };
         // A program may have channels on several devices. The one that plays counts.

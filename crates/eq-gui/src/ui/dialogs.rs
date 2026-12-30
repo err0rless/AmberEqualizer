@@ -13,16 +13,29 @@ use super::glass::Look;
 use super::menus::noted_choice;
 use super::motion::{self, Spring};
 use super::page;
-use super::widgets::{Emphasis, close_button, focus_ring, progress, switch, text, wide_button};
+use super::widgets::{
+    Emphasis, close_button, endless, focus_ring, progress, switch, text, wide_button,
+};
 use crate::model::{OutputMethod, Session};
 use crate::theme;
 use crate::voice::Enrollment;
 
+/// What the user wants to save. A game can start or end while the name is typed, and
+/// Windows can use another output, so it has what it belongs to.
+#[derive(Clone)]
+pub struct NewPreset {
+    pub name: String,
+    pub profile: Profile,
+    /// See [`Outputs::owner`](crate::outputs::Outputs::owner).
+    pub output: Option<String>,
+    /// File of the game that has brought the sound.
+    pub game: Option<String>,
+}
+
 pub enum Dialog {
     Output,
-    /// Name for a new preset. A game or the tray can change the sound meanwhile, and
-    /// the user the output, so it has the [`Outputs::owner`](crate::outputs::Outputs).
-    SaveAs(String, Profile, Option<String>),
+    /// Asks for the name.
+    SaveAs(NewPreset),
     Rename {
         id: String,
         name: String,
@@ -42,7 +55,7 @@ pub enum Dialog {
 pub enum Outcome {
     Open,
     Close,
-    SaveAs(String, Profile, Option<String>),
+    SaveAs(NewPreset),
     Rename {
         id: String,
         name: String,
@@ -189,14 +202,14 @@ fn content(
 ) -> Outcome {
     match dialog {
         Dialog::Output => output(ui, session, system),
-        Dialog::SaveAs(name, profile, owner) => {
+        Dialog::SaveAs(new) => {
             match name_form(
                 ui,
                 tr("새 프리셋 저장", "Save new preset"),
-                name,
+                &mut new.name,
                 take_focus,
             ) {
-                Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone()),
+                Form::Submit => Outcome::SaveAs(new.clone()),
                 Form::Cancel => Outcome::Close,
                 Form::Editing => Outcome::Open,
             }
@@ -603,7 +616,7 @@ const LICENSES: [&str; 5] = [
 ];
 
 fn credits(ui: &mut Ui) -> Outcome {
-    const LICENSES_HEIGHT: f32 = 130.0;
+    const LICENSES_HEIGHT: f32 = 90.0;
     if closable_title(ui, tr("오픈 소스 정보", "Open source notices")) {
         return Outcome::Close;
     }
@@ -820,6 +833,8 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
 }
 
 fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> Option<Outcome> {
+    /// The dialog has to fit into the smallest window.
+    const LIST_HEIGHT: f32 = 150.0;
     muted(
         ui,
         tr(
@@ -833,18 +848,21 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
             .font(theme::semibold(13.0)),
     );
     well(4).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for device in system.devices {
-            let selected = output.as_ref() == Some(&device.id);
-            let note = if device.is_default {
-                tr("현재 기본 출력", "Current default output")
-            } else {
-                ""
-            };
-            if noted_choice(ui, &device.name, note, selected).clicked() {
-                *output = Some(device.id.clone());
+        let list = ScrollArea::vertical().max_height(LIST_HEIGHT);
+        endless(ui, list, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for device in system.devices {
+                let selected = output.as_ref() == Some(&device.id);
+                let note = if device.is_default {
+                    tr("현재 기본 출력", "Current default output")
+                } else {
+                    ""
+                };
+                if noted_choice(ui, &device.name, note, selected).clicked() {
+                    *output = Some(device.id.clone());
+                }
             }
-        }
+        });
     });
     ui.add_space(4.0);
     let default = system.devices.iter().find(|d| d.is_default);

@@ -68,7 +68,7 @@ fn a_dialog_stays_open_and_can_be_typed_in() {
     click_twice(&mut ui, plus);
     ui.event(Event::Text("밤".into()));
     let name = match &ui.app().dialog {
-        Some(Dialog::SaveAs(name, ..)) => name.clone(),
+        Some(Dialog::SaveAs(new)) => new.name.clone(),
         _ => panic!("no dialog"),
     };
     assert_eq!(name, "밤");

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use check::Check;
 use eframe::egui::{
     self, CentralPanel, Context, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Order,
-    Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
+    Popup, Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile, tr};
@@ -34,7 +34,7 @@ use crate::outputs::Sounds;
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
 use crate::ui::clicks;
-use crate::ui::dialogs::{self, Dialog, Outcome, System};
+use crate::ui::dialogs::{self, Dialog, NewPreset, Outcome, System};
 use crate::ui::glass::Glass;
 use crate::ui::graph::Graph;
 use crate::ui::motion;
@@ -175,6 +175,8 @@ pub struct App {
     programs: Vec<OpenProgram>,
     /// Finds out how a game sounds.
     measuring: Option<Measuring>,
+    /// Something had the keyboard focus in the last frame.
+    had_focus: bool,
     mixing: volume::Mixing,
     /// The open menu of the icon in the notification area.
     tray: Option<tray::TrayMenu>,
@@ -231,6 +233,7 @@ impl App {
             games_at: 0.0,
             programs: Vec::new(),
             measuring: None,
+            had_focus: false,
             mixing: volume::Mixing::default(),
             tray: None,
             logos: Vec::new(),
@@ -311,9 +314,43 @@ impl App {
     }
 
     fn ask_for_name(&mut self) {
-        let profile = self.model.session.profile.clone();
-        let owner = self.model.session.outputs.owner().map(Into::into);
-        self.open(Dialog::SaveAs(self.model.suggested_name(), profile, owner));
+        let session = &self.model.session;
+        self.open(Dialog::SaveAs(NewPreset {
+            name: self.model.suggested_name(),
+            profile: session.profile.clone(),
+            output: session.outputs.owner().map(Into::into),
+            game: session.game_of_sound().map(|g| g.program.clone()),
+        }));
+    }
+
+    fn save_new(&mut self, ctx: &Context, new: NewPreset) {
+        let name = new.name.trim();
+        let session = &self.model.session;
+        let game = session.game_of_sound().map(|g| &g.program);
+        let is_same_sound = game == new.game.as_ref()
+            && (game.is_some() || session.outputs.owner() == new.output.as_deref());
+        let result = if is_same_sound {
+            self.step(|m| m.add_preset(name, new.profile))
+        } else {
+            self.model
+                .store_preset(name, new.profile, new.game.is_none())
+        };
+        // Who tunes the sound of a game wants to have it the next time.
+        let (id, result) = result;
+        let games = &mut self.model.session.games;
+        let game = new
+            .game
+            .and_then(|program: String| games.assign(&program, &id));
+        let text = match game {
+            Some(game) => tr!(
+                "새 프리셋을 저장하고 {game}에 지정했습니다",
+                "Saved the new preset for {game}"
+            ),
+            None => tr("새 프리셋을 저장했습니다", "Saved the new preset").into(),
+        };
+        if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
+            self.notify(ctx, text, None);
+        }
     }
 
     fn preset_action(&mut self, ctx: &Context, action: Action) {
@@ -356,15 +393,19 @@ impl App {
             Action::Export(id) => self.export(ctx, &id),
             Action::Delete(id) => {
                 let name = self.model.library().get(&id).map(|p| p.name.clone());
-                let result = self.step(|m| m.delete_preset(&id));
-                if self.report(ctx, tr("삭제하지 못했습니다", "Couldn't delete"), result) {
-                    let text = tr!(
-                        "'{}' 프리셋을 삭제했습니다",
-                        "Deleted the preset '{}'",
-                        name.unwrap_or_default()
-                    );
-                    self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
-                }
+                let name = name.unwrap_or_default();
+                let text = match self.step(|m| m.delete_preset(&id)) {
+                    Ok(()) => tr!(
+                        "'{name}' 프리셋을 삭제했습니다",
+                        "Deleted the preset '{name}'"
+                    ),
+                    // It is tried again together with the settings.
+                    Err(e) => tr!(
+                        "'{name}' 프리셋을 삭제했지만 아직 파일에 저장하지 못했습니다: {e}",
+                        "Deleted the preset '{name}', but couldn't save that yet: {e}"
+                    ),
+                };
+                self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
             }
         }
     }
@@ -410,7 +451,7 @@ impl App {
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let count = import.profile.bands.len();
-        let result = self.step(|m| m.add_preset(&name, import.profile));
+        let result = self.step(|m| m.add_preset(&name, import.profile).1);
         if self.report(
             ctx,
             tr("프리셋을 저장하지 못했습니다", "Couldn't save the preset"),
@@ -454,6 +495,11 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
+        // Plain keys belong to the focused widget or an open menu, if there is one. With
+        // Escape it has lost the focus already.
+        let has_focus = ctx.memory(|m| m.focused().is_some());
+        let had_focus = std::mem::replace(&mut self.had_focus, has_focus);
+        let has_other = has_focus || had_focus || Popup::is_any_open(ctx);
         if self.dialog.is_some() {
             return;
         }
@@ -467,7 +513,7 @@ impl App {
             ctx.input(|i| i.events.iter().any(is_space))
         };
         if self.page != Page::Sound {
-            if self.page == Page::Microphone && ctx.memory(|m| m.focused().is_none()) && space() {
+            if self.page == Page::Microphone && !has_other && space() {
                 self.model.session.microphone.enabled ^= true;
             }
             return;
@@ -483,8 +529,7 @@ impl App {
             self.save(ctx);
         }
 
-        // Plain keys belong to the focused widget, if there is one.
-        if ctx.memory(|m| m.focused().is_some()) {
+        if has_other {
             return;
         }
         let pressed = |key| pressed(Modifiers::NONE, key);
@@ -561,41 +606,7 @@ impl App {
             }
             Outcome::SetOwnSound(on) => self.set_own_sound(ctx, on),
             Outcome::Hide => self.hide(),
-            Outcome::SaveAs(name, profile, owner)
-                if self.model.session.outputs.owner() != owner.as_deref() =>
-            {
-                // The output in use has nothing to do with it.
-                let (_, result) = self.model.store_preset(&name, profile);
-                if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-                    self.notify(
-                        ctx,
-                        tr("새 프리셋을 저장했습니다", "Saved the new preset"),
-                        None,
-                    );
-                }
-            }
-            Outcome::SaveAs(name, profile, _) => {
-                let session = &self.model.session;
-                let is_game = session.games.before(session.preset_id.as_ref()).is_some();
-                let game = session.games.active().filter(|_| is_game);
-                let game = game.map(|g| g.title().to_string());
-                let result = self.step(|m| m.add_preset(&name, profile));
-                // Who tunes the sound of a game wants to have it the next time.
-                let session = &mut self.model.session;
-                if let (Some(_), Some(id)) = (&game, &session.preset_id) {
-                    session.games.set_active_preset(id);
-                }
-                if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-                    let text = match game {
-                        Some(game) => tr!(
-                            "새 프리셋을 저장하고 {game}에 지정했습니다",
-                            "Saved the new preset for {game}"
-                        ),
-                        None => tr("새 프리셋을 저장했습니다", "Saved the new preset").into(),
-                    };
-                    self.notify(ctx, text, None);
-                }
-            }
+            Outcome::SaveAs(new) => self.save_new(ctx, new),
             Outcome::Rename { id, name } => {
                 let result = self.model.rename_preset(&id, &name);
                 self.report(

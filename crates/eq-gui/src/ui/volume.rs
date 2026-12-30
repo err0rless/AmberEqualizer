@@ -1,8 +1,8 @@
 //! The page with the volumes of Windows and of single programs.
 
 use eframe::egui::{
-    Align, Align2, CornerRadius, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2,
-    vec2,
+    Align, Align2, CornerRadius, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui,
+    UiBuilder, pos2, vec2,
 };
 use eq_audio::{Device, Level, Master, SYSTEM_SOUNDS};
 use eq_core::tr;
@@ -146,7 +146,10 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
                     if i > 0 {
                         separator(ui, 42.0);
                     }
-                    if let Some(level) = fader(ui, &Fader::of_program(row)) {
+                    // Others can come and go above it while the user drags or types.
+                    let own = UiBuilder::new().id(("volume", row.program));
+                    let shown = ui.scope_builder(own, |ui| fader(ui, &Fader::of_program(row)));
+                    if let Some(level) = shown.inner {
                         action = Some(Action::Set(row.program.into(), level));
                     }
                 }

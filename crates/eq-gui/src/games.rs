@@ -10,9 +10,11 @@ use crate::model::Snapshot;
 pub const FOOTSTEPS: &str = "factory.fps";
 const BATTLE_ROYALE: &str = "factory.battle_royale";
 /// Presets that no longer come with the app, and what the games get instead.
-const RETIRED: [[&str; 2]; 2] = [
+const RETIRED: [[&str; 2]; 4] = [
     ["factory.overwatch", FOOTSTEPS],
     ["factory.battlegrounds", BATTLE_ROYALE],
+    ["factory.night", "factory.explosions"],
+    ["factory.vocal", "factory.voice_chat"],
 ];
 /// A game may be gone for a moment while it restarts itself.
 const GONE_AFTER: f64 = 5.0;
@@ -124,11 +126,13 @@ pub enum Switch {
 }
 
 impl Games {
-    /// Gives games another preset if theirs no longer comes with the app.
-    pub fn replace_retired(&mut self) {
+    /// Gives games another preset if theirs no longer comes with the app. Without one
+    /// that is like it they get that of a new game.
+    pub fn replace_retired(&mut self, exists: impl Fn(&str) -> bool) {
         for game in &mut self.list {
-            if let Some([_, new]) = RETIRED.iter().find(|[old, _]| *old == game.preset) {
-                game.preset = (*new).into();
+            if game.preset.starts_with("factory.") && !exists(&game.preset) {
+                let known = RETIRED.iter().find(|[old, _]| *old == game.preset);
+                game.preset = known.map_or(FOOTSTEPS, |[_, new]| new).into();
             }
         }
     }
@@ -144,14 +148,16 @@ impl Games {
         self.list.iter_mut().find(|g| g.program == *program)
     }
 
-    /// Gives the running game the preset that is already in use.
-    pub fn set_active_preset(&mut self, id: &str) {
-        if let Some(game) = self.active_mut() {
-            game.preset = id.into();
-        }
-        if let Some(active) = &mut self.active {
+    /// Gives a game a new preset, which is already in use if the game is running. Returns
+    /// the name of the game if it is still there.
+    pub fn assign(&mut self, program: &str, id: &str) -> Option<String> {
+        let game = self.list.iter_mut().find(|g| g.program == program)?;
+        game.preset = id.into();
+        let active = self.active.as_mut();
+        if let Some(active) = active.filter(|a| a.program == program) {
             active.preset = id.into();
         }
+        Some(game.title().into())
     }
 
     /// What the sound returns to after the game and whether it was a preset without
@@ -201,19 +207,19 @@ impl Games {
             let game = self.list.iter().find(|g| g.program == active.program);
             let game = game.filter(|_| self.enabled);
             if let Some(game) = game {
-                if game.preset != active.preset && exists(&game.preset) {
+                if is_running(&game) {
+                    *seen = now;
+                }
+                let is_over = now - *seen >= GONE_AFTER;
+                if !is_over && game.preset != active.preset && exists(&game.preset) {
                     active.preset.clone_from(&game.preset);
                     if std::mem::take(&mut active.is_over) {
                         active.before.clone_from(current);
                         active.was_preset = !is_modified;
                     }
-                    *seen = now;
                     return Some(Switch::Preset(game.preset.clone()));
                 }
-                if is_running(&game) {
-                    *seen = now;
-                }
-                if now - *seen < GONE_AFTER {
+                if !is_over {
                     return None;
                 }
             }
@@ -270,11 +276,16 @@ mod tests {
         let wanted = games.clone();
         games.list[0].preset = "factory.overwatch".into();
         games.list[1].preset = "factory.battlegrounds".into();
-        games.replace_retired();
+        let library = eq_core::PresetLibrary::default();
+        let exists = |id: &str| library.get(id).is_some();
+        games.replace_retired(exists);
         assert_eq!(games, wanted);
         games.list[0].preset = "user.3".into();
-        games.replace_retired();
+        games.list[1].preset = "factory.racing".into();
+        games.replace_retired(exists);
         assert_eq!(games.list[0].preset, "user.3");
+        assert_eq!(games.list[1].preset, FOOTSTEPS);
+        assert!(RETIRED.iter().all(|[old, new]| !exists(old) && exists(new)));
     }
 
     #[test]
@@ -326,6 +337,26 @@ mod tests {
         games.enabled = false;
         assert_eq!(at(&mut games, &["Overwatch.exe"], 120.1), back);
         assert_eq!(at(&mut games, &["Overwatch.exe"], 122.0), None);
+    }
+
+    #[test]
+    fn a_game_that_ended_with_the_app_brings_nothing_new() {
+        let mut games = Games::default();
+        let music = Snapshot {
+            profile: Profile::flat(),
+            preset_id: Some("factory.rock".into()),
+        };
+        let programs = running(&["TslGame.exe"]);
+        games.follow(&programs, (&music, false), |_| true, &mut 0.0, 1.0);
+        let in_game = Snapshot {
+            preset_id: Some(BATTLE_ROYALE.into()),
+            ..music.clone()
+        };
+        // An update of the app has replaced it.
+        games.list[1].preset = FOOTSTEPS.into();
+        let mut seen = f64::NEG_INFINITY;
+        let switch = games.follow(&[], (&in_game, false), |_| true, &mut seen, 2.0);
+        assert!(matches!(switch, Some(Switch::Back { to, .. }) if to == music));
     }
 
     #[test]

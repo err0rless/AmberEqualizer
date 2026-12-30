@@ -30,7 +30,7 @@ Add it to `factory_presets()` in [preset.rs](../../crates/eq-core/src/preset.rs)
 
 - Only use [values with a source and an open license](../features/equalizer.md#sources-of-the-built-in-presets), and end the description with ` · source`.
 - Sessions and the list of games store the `factory.*` ids, so never rename one or reuse it with another meaning.
-- When you remove a preset, name its replacement in `RETIRED` in [games.rs](../../crates/eq-gui/src/games.rs), so that games keep switching.
+- When you remove a preset, name its replacement in `RETIRED` in [games.rs](../../crates/eq-gui/src/games.rs), so that games keep switching. Without one they get the preset of a new game.
 - Add the license to `LICENSE-PRESETS.txt` and to 'Open source notices'.
 
 ## Adding a filter parameter

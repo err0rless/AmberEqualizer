@@ -651,7 +651,6 @@ pub fn percent(ui: &mut Ui, level: &mut Level, name: &str) -> Response {
     let shown = DragValue::new(&mut value)
         .range(0.0..=100.0)
         .speed(0.5)
-        .update_while_editing(false)
         .custom_formatter(move |value, _| match muted {
             true => tr("꺼짐", "Off").into(),
             false => format!("{value:.0}%"),
@@ -697,7 +696,8 @@ fn number(
                 state.weak_bg_fill = Color32::TRANSPARENT;
                 state.bg_fill = Color32::TRANSPARENT;
             }
-            ui.add(value)
+            // Escape brings back what was there before.
+            ui.add(value.update_while_editing(false))
         })
         .inner;
     let color = shade(Touch::of(ui, &response));

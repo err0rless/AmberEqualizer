@@ -96,18 +96,15 @@ impl App {
         let device = self.output();
         let name = device.map_or(tr("장치 없음", "No device").into(), |d| d.name.clone());
         let mut label = name.clone();
-        let latency = match (self.model.session.method, device) {
-            (OutputMethod::Relay, Some(_)) if self.status.state == State::Relaying => {
-                tr!(
-                    "  ·  중계 {:.0} ms",
-                    "  ·  relaying, {:.0} ms",
-                    self.status.latency_ms
-                )
+        let is_relay = self.model.session.method == OutputMethod::Relay && device.is_some();
+        let delay = (self.status.state == State::Relaying)
+            .then(|| format!("{:.0} ms", self.status.latency_ms));
+        if is_relay {
+            label += tr("  ·  중계", "  ·  relaying");
+            if let Some(delay) = &delay {
+                label += &format!(" {delay}");
             }
-            (OutputMethod::Relay, Some(_)) => tr("  ·  중계", "  ·  relaying").into(),
-            _ => String::new(),
-        };
-        label += &latency;
+        }
         let is_own = device.is_some_and(|d| self.model.session.outputs.is_own(d));
         if is_own {
             label += tr("  ·  개별 설정", "  ·  own sound");
@@ -121,8 +118,10 @@ impl App {
             (true, false) => tr("이퀄라이저 켜짐", "Equalizer on"),
         }
         .to_string();
-        if enabled && !is_broken {
-            state += &latency;
+        if enabled && !is_broken && is_relay {
+            // There is not much room.
+            state += " · ";
+            state += delay.as_deref().unwrap_or(tr("중계", "relaying"));
         }
         let end = End {
             icon: Icon::Output,
@@ -395,9 +394,9 @@ impl App {
             return;
         };
         let (name, enabled) = (games.list[index].title().to_string(), games.enabled);
-        let (id, result) = self
-            .model
-            .store_preset(&tr!("{name} 측정", "{name} measured"), profile);
+        let (id, result) =
+            self.model
+                .store_preset(&tr!("{name} 측정", "{name} measured"), profile, false);
         let preset = self.model.library().get(&id).map(|p| p.name.clone());
         let preset = preset.unwrap_or_default();
         self.model.session.games.list[index].preset = id;
@@ -461,6 +460,8 @@ impl App {
                 // Written in the other one.
                 self.check = Check::Idle;
                 self.toast = None;
+                self.measuring
+                    .take_if(|m| matches!(m.view(), crate::measuring::View::Failed(_)));
             }
             Some(settings::Action::Credits) => self.open(Dialog::Credits),
         }
@@ -551,7 +552,8 @@ impl App {
 
 /// The text of a message, and the button that takes back what it is about.
 fn message(ui: &mut Ui, toast: &Toast) -> Option<Response> {
-    const WIDEST: f32 = 440.0;
+    /// In the smallest window it leaves the title of every page free.
+    const WIDEST: f32 = 340.0;
     let margin = Margin {
         left: 18,
         right: if toast.undo.is_some() { 5 } else { 18 },

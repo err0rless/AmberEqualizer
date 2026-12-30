@@ -39,6 +39,14 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     b.devices[0].name = name.into();
                     b.microphones[0].name = name.into();
                 }
+                "many" => {
+                    let device = b.devices[1].clone();
+                    b.devices.extend((1..8).map(|i| eq_audio::Device {
+                        id: format!("more {i}"),
+                        name: format!("{} {i}", device.name),
+                        ..device.clone()
+                    }));
+                }
                 "empty" => b.log.borrow_mut().mixer.channels.clear(),
                 "call" => b.log.borrow_mut().mixer.recording = vec!["Discord.exe".into()],
                 "game" => b.log.borrow_mut().running = vec!["Overwatch.exe".into()],
@@ -102,6 +110,10 @@ impl Ui {
                     modifiers: Modifiers::NONE,
                 }),
                 "tray" => super::command(self, TrayCommand::Menu([0, 0])),
+                "say" => {
+                    let ctx = self.harness.ctx.clone();
+                    self.app().notify(&ctx, rest, None);
+                }
                 "text" => self.event(Event::Text(rest.into())),
                 "key" => self.key(Modifiers::NONE, Key::from_name(rest).expect("a key")),
                 "gone" => self.event(Event::PointerGone),
