@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use eq_core::tr;
-use windows::Win32::Foundation::ERROR_NOT_FOUND;
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_TIMEOUT};
 use windows::core::Result;
 
 use crate::RATE;
@@ -42,8 +42,17 @@ fn play_until(audio: &[f32], quit: &AtomicBool) -> Result<()> {
     };
     let playback = Playback::open(&enumerator, &output.id, RATE)?;
     let mut rest = audio;
+    let mut timeouts = 0;
     while !rest.is_empty() && !quit.load(Relaxed) {
-        playback.wait(200);
+        if playback.wait(200) {
+            timeouts = 0;
+        } else {
+            timeouts += 1;
+            if timeouts > 5 {
+                // The device stopped without reporting an error.
+                return Err(ERROR_TIMEOUT.into());
+            }
+        }
         playback.write(|out| {
             let frames = rest.len().min(out.len() / 2);
             for (frame, x) in out.chunks_exact_mut(2).zip(rest) {
