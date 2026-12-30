@@ -101,9 +101,6 @@ impl Stream {
                 Verdict::MoreTime => {
                     let delay = self.lateness.delay() as u64;
                     ready = sender.processed(section, delay, &mut self.wet);
-                    if ready {
-                        self.lateness.recover();
-                    }
                 }
             }
         } else {

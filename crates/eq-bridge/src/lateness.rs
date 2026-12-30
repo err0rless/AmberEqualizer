@@ -37,7 +37,7 @@ pub enum Verdict {
     Fine,
     /// The app is late from now on.
     NewGap,
-    /// The delay has become longer.
+    /// The delay has become longer, and with it the app is in time.
     MoreTime,
 }
 
@@ -83,11 +83,6 @@ impl Lateness {
         self.gap = Gap::No;
     }
 
-    /// The gap is over.
-    pub fn recover(&mut self) {
-        self.gap = Gap::No;
-    }
-
     /// Call it after every block. `ready` tells whether the app is in time and
     /// `arrived` whether it would be with the [`longer`](Self::longer) delay.
     pub fn judge(&mut self, block: usize, ready: bool, arrived: bool, now: u64) -> Verdict {
@@ -117,7 +112,9 @@ impl Lateness {
         if !self.extended {
             return Verdict::Fine;
         }
-        self.allow(block);
+        // Not less if earlier blocks were longer.
+        self.delay = self.longer(block);
+        self.gap = Gap::No;
         Verdict::MoreTime
     }
 }
@@ -159,6 +156,18 @@ mod tests {
         assert_eq!(judge(PATIENCE_MS), (Verdict::Fine, Verdict::Fine, 480));
         let sooner = (Verdict::Fine, Verdict::MoreTime, 960);
         assert_eq!(judge(PATIENCE_MS - 1), sooner);
+    }
+
+    #[test]
+    fn longer_blocks_before_do_not_take_the_time_away() {
+        let mut lateness = Lateness::new(48_000);
+        lateness.allow(1024);
+        lateness.allow(480);
+        lateness.judge(480, true, true, 1000);
+        let verdicts = [(); 3].map(|()| lateness.judge(480, false, true, 1000));
+        let expected = [Verdict::NewGap, Verdict::Fine, Verdict::MoreTime];
+        assert_eq!(verdicts, expected);
+        assert_eq!(lateness.delay(), 1024 + 480);
     }
 
     #[test]
