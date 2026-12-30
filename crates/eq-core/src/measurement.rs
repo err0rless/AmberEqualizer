@@ -1,0 +1,319 @@
+//! Finds out from recordings of a game how to make footsteps stand out.
+
+use realfft::RealFftPlanner;
+
+use crate::Profile;
+
+/// Rate of the recordings in Hz.
+pub const RATE: u32 = 48_000;
+/// Third octaves from 25 Hz to 20 kHz.
+const BANDS: usize = 30;
+/// Octaves of [`Profile::octaves`].
+const OCTAVES: usize = 10;
+/// The ear tells above and behind apart by what is above this, so it stays.
+const HIGHEST: f32 = 5000.0;
+
+/// Interleaved stereo recordings of the same game at the same volume.
+#[derive(Clone, Debug, Default)]
+pub struct Recordings {
+    /// The player does nothing.
+    pub idle: Vec<f32>,
+    pub steps: Vec<f32>,
+    pub shots: Vec<f32>,
+}
+
+/// Why recordings say nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flaw {
+    Silent,
+    /// Nothing is louder than without footsteps.
+    NoSteps,
+    /// Nothing is louder than the footsteps.
+    NoShots,
+}
+
+/// Power per third octave.
+type Levels = [f32; BANDS];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measurement {
+    steps: Levels,
+    shots: Levels,
+}
+
+impl Measurement {
+    pub fn new(recordings: &Recordings) -> Result<Self, Flaw> {
+        const SILENCE_DB: f32 = -75.0;
+        const CLEARLY_DB: f32 = 3.0;
+        let idle = spectra(&recordings.idle);
+        let steps = spectra(&recordings.steps);
+        let shots = spectra(&recordings.shots);
+        // Steps are short, and shots are what covers them.
+        let background = middle(&idle);
+        let with_background = loudest(steps, 0.2);
+        let shots = loudest(shots, 0.4);
+        if loudness(&with_background).max(loudness(&shots)) < SILENCE_DB {
+            return Err(Flaw::Silent);
+        }
+        if loudness(&with_background) < loudness(&background) + CLEARLY_DB {
+            return Err(Flaw::NoSteps);
+        }
+        let steps = std::array::from_fn(|i| (with_background[i] - background[i]).max(0.0));
+        if loudness(&shots) < loudness(&with_background) + CLEARLY_DB {
+            return Err(Flaw::NoShots);
+        }
+        Ok(Self { steps, shots })
+    }
+
+    /// A gentle curve that raises what is special about the steps and lowers what
+    /// only the shots have. The rest is taken from `base`.
+    pub fn suggest(&self, base: &Profile) -> Profile {
+        /// Below this distance to its loudest octave a sound is not heard there.
+        const RANGE_DB: f32 = 20.0;
+        const MOST_BOOST: f32 = 5.0;
+        const MOST_CUT: f32 = -6.0;
+        let steps = octaves(&self.steps);
+        let shots = octaves(&self.shots);
+        // How much each octave matters for a sound, from zero to one. Low sounds
+        // cover higher ones, so they count more than their own loudness. What stays
+        // as it is must not count, or everything else would just get quieter.
+        let relevance = |levels: &[f32; OCTAVES], weight: f32| -> [f32; OCTAVES] {
+            let heard: [f32; OCTAVES] = std::array::from_fn(|i| {
+                if octave(i) > HIGHEST {
+                    return f32::NEG_INFINITY;
+                }
+                levels[i] + weight * a_weight(octave(i))
+            });
+            let top = heard.into_iter().fold(f32::MIN, f32::max);
+            heard.map(|level| (1.0 + (level - top) / RANGE_DB).clamp(0.0, 1.0))
+        };
+        let of_steps = relevance(&steps, 1.0);
+        let of_shots = relevance(&shots, 0.5);
+        let sum: f32 = of_steps.iter().sum();
+        let advantage: [f32; OCTAVES] = std::array::from_fn(|i| steps[i] - shots[i]);
+        let usual = (0..OCTAVES)
+            .map(|i| advantage[i] * of_steps[i])
+            .sum::<f32>()
+            / sum;
+        let gains = std::array::from_fn(|i| {
+            let special = 0.5 * (advantage[i] - usual);
+            let gain = of_steps[i] * special + (1.0 - of_steps[i]) * of_shots[i] * MOST_CUT;
+            // Half decibels are as fine as anyone can hear.
+            // Adding zero turns -0 into 0.
+            (gain.clamp(MOST_CUT, MOST_BOOST) * 2.0).round() / 2.0 + 0.0
+        });
+        Profile {
+            leveling: base.leveling,
+            ..Profile::octaves(gains)
+        }
+    }
+
+    /// By how many decibels the steps get louder compared to the shots.
+    pub fn gain_db(&self, profile: &Profile) -> f32 {
+        let response: [f32; BANDS] = std::array::from_fn(|i| {
+            let db = profile.response_db(third(i), RATE as f32);
+            10f32.powf(db / 10.0)
+        });
+        let change = |levels: &Levels| {
+            let changed = std::array::from_fn(|i| levels[i] * response[i]);
+            loudness(&changed) - loudness(levels)
+        };
+        change(&self.steps) - change(&self.shots)
+    }
+}
+
+/// Centre of a third octave in Hz.
+fn third(index: usize) -> f32 {
+    1000.0 * 2f32.powf((index as f32 - 16.0) / 3.0)
+}
+
+fn octave(index: usize) -> f32 {
+    third(3 * index + 1)
+}
+
+fn octaves(levels: &Levels) -> [f32; OCTAVES] {
+    std::array::from_fn(|i| decibels(levels[3 * i..][..3].iter().sum()))
+}
+
+fn decibels(power: f32) -> f32 {
+    10.0 * power.max(1e-14).log10()
+}
+
+/// How the ear judges a frequency (IEC 61672), in dB.
+fn a_weight(freq: f32) -> f32 {
+    let f = freq * freq;
+    let low = f + 20.6 * 20.6;
+    let middle = ((f + 107.7 * 107.7) * (f + 737.9 * 737.9)).sqrt();
+    let high = f + 12_194.0 * 12_194.0;
+    2.0 + 20.0 * (12_194f32.powi(2) * f / low * f / middle / high).log10()
+}
+
+fn loudness(levels: &Levels) -> f32 {
+    let weighted = levels.iter().enumerate();
+    decibels(
+        weighted
+            .map(|(i, power)| power * 10f32.powf(a_weight(third(i)) / 10.0))
+            .sum(),
+    )
+}
+
+/// The spectrum over time.
+fn spectra(audio: &[f32]) -> Vec<Levels> {
+    const SIZE: usize = 4096;
+    const HOP: usize = SIZE / 4;
+    let fft = RealFftPlanner::new().plan_fft_forward(SIZE);
+    let window: Vec<f32> = (0..SIZE)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos())
+        .collect();
+    // A sine at full scale has the power of one half. Half of the energy of the
+    // window is lost, half of the spectrum is not calculated.
+    let scale = 2.0 / (SIZE as f32).powi(2) / 0.375;
+    let edge = 2f32.powf(1.0 / 6.0);
+    let bins: [_; BANDS] = std::array::from_fn(|i| {
+        let bin = |freq: f32| (freq * SIZE as f32 / RATE as f32).round() as usize;
+        let first = bin(third(i) / edge);
+        first..bin(third(i) * edge).clamp(first + 1, SIZE / 2)
+    });
+    let mut input = fft.make_input_vec();
+    let mut output = fft.make_output_vec();
+    let frames = audio.len() / 2;
+    let starts = (0..frames.saturating_sub(SIZE - 1)).step_by(HOP);
+    let spectrum = |start: usize| {
+        let mut levels = [0.0; BANDS];
+        for channel in 0..2 {
+            let samples = audio[2 * start + channel..].iter().step_by(2);
+            for ((x, sample), w) in input.iter_mut().zip(samples).zip(&window) {
+                *x = sample * w;
+            }
+            fft.process(&mut input, &mut output)
+                .expect("buffer sizes come from the plan");
+            for (level, bins) in levels.iter_mut().zip(&bins) {
+                let power: f32 = output[bins.clone()].iter().map(|c| c.norm_sqr()).sum();
+                *level += 0.5 * scale * power;
+            }
+        }
+        levels
+    };
+    starts.map(spectrum).collect()
+}
+
+/// Average of the loudest part, given as a share.
+fn loudest(mut spectra: Vec<Levels>, share: f32) -> Levels {
+    spectra.sort_by(|a, b| loudness(b).total_cmp(&loudness(a)));
+    let count = ((spectra.len() as f32 * share) as usize).clamp(1, spectra.len().max(1));
+    std::array::from_fn(|i| spectra.iter().take(count).map(|s| s[i]).sum::<f32>() / count as f32)
+}
+
+/// What is there most of the time.
+fn middle(spectra: &[Levels]) -> Levels {
+    std::array::from_fn(|i| {
+        let mut powers: Vec<f32> = spectra.iter().map(|s| s[i]).collect();
+        powers.sort_by(f32::total_cmp);
+        powers.get(powers.len() / 2).copied().unwrap_or_default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Band, Coeffs, Delay, FilterKind};
+
+    /// Bursts of noise around a frequency, `every` that many seconds.
+    fn bursts(freq: f32, level: f32, every: f32, decay: f32) -> Vec<f32> {
+        let coeffs = |kind| Coeffs::new(&Band::new(kind, freq, 0.0, 0.7), RATE as f32);
+        let filters = [coeffs(FilterKind::LowPass), coeffs(FilterKind::HighPass)];
+        let mut delays = [Delay::default(); 2];
+        let mut seed = 1u32;
+        // Lower noise of this kind has less power.
+        let level = level * (1000.0 / freq).sqrt();
+        (0..4 * RATE)
+            .flat_map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let mut x = seed as f64 / u32::MAX as f64 - 0.5;
+                for (filter, delay) in filters.iter().zip(&mut delays) {
+                    x = delay.tick(filter, x);
+                }
+                let t = (i as f32 / RATE as f32) % every;
+                [x as f32 * level * (-t / decay).exp(); 2]
+            })
+            .collect()
+    }
+
+    fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
+        a.iter().zip(b).map(|(a, b)| a + b).collect()
+    }
+
+    fn game(steps: f32, shots: f32) -> Recordings {
+        let idle = bursts(200.0, 0.003, 100.0, 1e9);
+        Recordings {
+            steps: mix(&idle, &bursts(steps, 0.05, 0.4, 0.05)),
+            shots: mix(&idle, &bursts(shots, 0.8, 0.2, 0.1)),
+            idle,
+        }
+    }
+
+    #[test]
+    fn levels_are_right() {
+        let sine: Vec<f32> = (0..RATE)
+            .flat_map(|i| [(std::f32::consts::TAU * 1000.0 * i as f32 / RATE as f32).sin(); 2])
+            .collect();
+        let levels = middle(&spectra(&sine));
+        assert!((loudness(&levels) + 3.0).abs() < 0.2, "{levels:?}");
+        assert!(a_weight(1000.0).abs() < 0.1);
+        assert!((a_weight(100.0) + 19.1).abs() < 0.2);
+        assert!((octave(5) - 1000.0).abs() < 1.0 && (octave(0) - 31.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn steps_stand_out_with_the_suggestion() {
+        for (steps, shots) in [(2000.0, 300.0), (500.0, 2500.0), (3000.0, 120.0)] {
+            let found = Measurement::new(&game(steps, shots)).unwrap();
+            let base = Profile {
+                leveling: 0.2,
+                ..Profile::flat()
+            };
+            let suggested = found.suggest(&base);
+            assert_eq!(found.gain_db(&base), 0.0);
+            let gain = found.gain_db(&suggested);
+            assert!((2.0..12.0).contains(&gain), "{gain} {suggested:?}");
+            assert_eq!(suggested.leveling, 0.2);
+            let near = |freq: f32| {
+                let distance = |b: &&Band| (b.freq / freq).log2().abs();
+                let bands = suggested.bands.iter();
+                bands
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                    .unwrap()
+                    .gain_db
+            };
+            assert!(near(steps) > near(shots) + 3.0, "{suggested:?}");
+            for band in &suggested.bands {
+                assert!((-6.0..=5.0).contains(&band.gain_db));
+                assert!(band.freq < HIGHEST || band.gain_db == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn equal_sounds_need_no_change() {
+        let found = Measurement::new(&game(1000.0, 1000.0)).unwrap();
+        let gain = found.gain_db(&found.suggest(&Profile::flat()));
+        assert!((-0.5..1.5).contains(&gain), "{gain}");
+    }
+
+    #[test]
+    fn useless_recordings_are_recognised() {
+        let good = game(2000.0, 300.0);
+        let flaw = |recordings: Recordings| Measurement::new(&recordings).unwrap_err();
+        assert_eq!(flaw(Recordings::default()), Flaw::Silent);
+        let still = Recordings {
+            steps: good.idle.clone(),
+            ..good.clone()
+        };
+        assert_eq!(flaw(still), Flaw::NoSteps);
+        let peaceful = Recordings {
+            shots: good.steps.clone(),
+            ..good
+        };
+        assert_eq!(flaw(peaceful), Flaw::NoShots);
+    }
+}

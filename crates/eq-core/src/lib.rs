@@ -10,6 +10,7 @@ pub mod apo;
 mod biquad;
 mod leveler;
 mod limiter;
+pub mod measurement;
 mod preset;
 mod processor;
 mod profile;
