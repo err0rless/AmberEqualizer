@@ -8,10 +8,8 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use crate::{encoder::Encoder, speaker::Fingerprint};
+use crate::{NARROW_FRAME as FRAME, encoder::Encoder, speaker::Fingerprint};
 
-/// Samples of a frame at 16 kHz.
-const FRAME: usize = 160;
 /// The longest speech that is compared, in frames.
 const WINDOW: usize = 200;
 /// A pause of this many frames ends a phrase.
@@ -272,9 +270,9 @@ impl Judge {
         Some(lesson)
     }
 
-    /// The extractor has learned from a lesson.
-    pub(crate) fn taught(&mut self) {
-        self.taught = true;
+    /// Whether the extractor knows any lesson now.
+    pub(crate) fn set_taught(&mut self, taught: bool) {
+        self.taught = taught;
     }
 
     fn begin(&mut self, open: bool) {
@@ -462,7 +460,7 @@ mod tests {
         let lesson = judge.lesson().unwrap();
         assert!((START..=LESSON).contains(&lesson.len()));
         assert_eq!(judge.lesson(), None);
-        judge.taught();
+        judge.set_taught(true);
         // From now on only what it did not recognise.
         speak(&mut judge, 1000, 1.0, &voice(0));
         assert_eq!(judge.lesson(), None);

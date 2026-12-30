@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::encoder::Encoder;
+
 /// What identifies the user's voice, created by an [`Enroller`](crate::Enroller).
 ///
 /// It holds the recorded speech itself and not what the networks make of it, so
@@ -77,6 +79,9 @@ impl TryFrom<Stored> for VoicePrint {
             return Err("voice print of another version");
         }
         let speech = decode(&stored.speech).ok_or("damaged voice print")?;
+        if speech.len() < Encoder::SAMPLES {
+            return Err("voice print is too short");
+        }
         Ok(Self(speech.into()))
     }
 }

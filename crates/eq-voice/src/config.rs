@@ -81,7 +81,7 @@ mod tests {
             suppression: 0.7,
             lock: true,
             strictness: 0.2,
-            print: Some(VoicePrint::new(&[0.1, -0.5])),
+            print: Some(VoicePrint::new(&[0.1, -0.5].repeat(24_000))),
         };
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<VoiceConfig>(&text).unwrap(), config);
@@ -92,6 +92,7 @@ mod tests {
         for print in [
             r#"{"version":0,"values":[]}"#,
             r#"{"version":1,"speech":"%"}"#,
+            r#"{"version":1,"speech":"TWFu"}"#,
             "7",
             "null",
         ] {

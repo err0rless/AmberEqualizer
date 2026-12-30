@@ -347,10 +347,6 @@ class Noises:
         env = self.pick(["DKITCHEN_48k", "DLIVING_48k"])
         return self.fill(lambda: load(io.BytesIO(self.pick(self.ambience[env]).as_py())), n)
 
-    def people(self, n):
-        """Many voices at once, as in a voice chat party or a cafe."""
-        return self.fill(lambda: load(io.BytesIO(self.pick(self.ambience["OMEETING_48k"]).as_py())), n)
-
 
 class Builder:
     def __init__(self, data, out, split, seed):
@@ -428,7 +424,7 @@ class Builder:
                 noise = make(len(ref))
                 if condition in ("music", "game"):
                     noise = loudspeaker(noise, r)
-                if condition not in ("fan", "home", "people"):
+                if condition not in ("fan", "home"):
                     h = self.rooms.response(r.uniform(0.3, 1.2))
                     noise = fftconvolve(noise, h)[: len(ref)].astype(np.float32)
                 noise = set_level(noise, active_level(ref) - snr)
@@ -478,7 +474,7 @@ class Builder:
                 noise = set_level(make(n), level - info["snr"])
             self.write(condition, ref, noise, far, info, reverb=wet)
 
-    def overlap(self, condition, noisy, speaker=False):
+    def overlap(self, condition, noisy):
         """Both talk all the time."""
         r = self.rng
         for i, who in enumerate(self.names()):
@@ -487,8 +483,6 @@ class Builder:
             level = r.uniform(-30, -20)
             wet, ref = self.place(self.speech.talk(who, 12), r.uniform(0.2, 0.5), level)
             theirs = self.speech.talk(other, 12)
-            if speaker:
-                theirs = loudspeaker(theirs, r)
             sir = [0, 5, 10, 15][i % 4]
             far, _ = self.place(theirs, r.uniform(1.2, 3.0), level - sir)
             info = {"speaker": who, "other": other, "sir": sir}

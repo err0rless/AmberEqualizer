@@ -25,7 +25,7 @@ fn main() -> common::Result<()> {
     let enrolment = common::read(enrolment.as_ref())?;
     let paced = options.iter().any(|option| option == "paced");
 
-    let mut enroller = Enroller::new()?;
+    let mut enroller = Enroller::new();
     enrolment
         .chunks(FRAME)
         .for_each(|block| enroller.push(block));
@@ -57,7 +57,7 @@ fn main() -> common::Result<()> {
         let mut processor = VoiceProcessor::new(&config)?;
         let mut output = Vec::new();
         let start = Instant::now();
-        while processor.state().lock == LockState::Starting {
+        while processor.lock_state() == LockState::Starting {
             std::thread::sleep(Duration::from_millis(1));
             processor.process(&[0.0; FRAME], &mut output);
         }

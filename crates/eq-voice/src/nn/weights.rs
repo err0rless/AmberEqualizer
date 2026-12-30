@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{Linear, kernels::half_to_single};
+use super::{Linear, vector::half_to_single};
 
 /// Named tensors of a model file, see `models/convert.py`.
 ///
@@ -84,21 +84,27 @@ impl Weights {
 
     /// Like `linear`, but with any number of layers in front dimensions.
     pub(crate) fn linears(&self, name: &str) -> Vec<Linear> {
-        let (w, b) = (format!("{name}.w"), format!("{name}.b"));
+        let w = format!("{name}.w");
         let shape = self.shape(&w);
         let [outputs, inputs] = shape[shape.len() - 2..] else {
             panic!("{w} is no matrix");
         };
         let w = self.get(&w);
-        let b = if self.has(&b) {
-            self.get(&b)
-        } else {
-            vec![0.0; w.len() / inputs]
-        };
+        let b = self.bias(name, w.len() / inputs);
         w.chunks_exact(inputs * outputs)
             .zip(b.chunks_exact(outputs))
             .map(|(w, b)| Linear::new(inputs, outputs, w, b))
             .collect()
+    }
+
+    /// The tensor `name.b`, or zeros if there is none.
+    pub(crate) fn bias(&self, name: &str, len: usize) -> Vec<f32> {
+        let name = format!("{name}.b");
+        if self.has(&name) {
+            self.get(&name)
+        } else {
+            vec![0.0; len]
+        }
     }
 
     fn find(&self, name: &str) -> &Tensor {

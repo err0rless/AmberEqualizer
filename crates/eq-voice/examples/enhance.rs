@@ -82,25 +82,29 @@ fn main() -> Result<()> {
         let output = process_recording(&config, &common::read(&folder.join("mix.wav"))?)?;
         write(&out.join(format!("{name}.wav")), &output)
     };
-    let next = AtomicUsize::new(0);
+    let (next, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|scope| {
         for _ in 0..number("threads", 4.0).unwrap_or(1.0) as usize {
             scope.spawn(|| {
                 while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
                     if let Err(error) = render(name) {
                         eprintln!("{name}: {error}");
+                        failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             });
         }
     });
-    Ok(())
+    match failed.into_inner() {
+        0 => Ok(()),
+        failed => Err(format!("{failed} of {} scenes failed", names.len()).into()),
+    }
 }
 
 type Learned = std::result::Result<VoicePrint, String>;
 
 fn learn(recording: &[f32]) -> Learned {
-    let mut enroller = Enroller::new().map_err(|e| e.to_string())?;
+    let mut enroller = Enroller::new();
     let mut problems = HashMap::new();
     // Short recordings are used more than once.
     for frame in recording

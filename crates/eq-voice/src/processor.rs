@@ -2,8 +2,9 @@ use realfft::num_complex::Complex32;
 
 use crate::{
     Error, FRAME, VoiceConfig,
+    framing::Framing,
     helper::{Helper, Job, Outcome, Waste},
-    lock::{Lock, power},
+    lock::Lock,
     stft::{Analyzer, Synthesizer},
     suppressor::Suppressor,
 };
@@ -15,8 +16,7 @@ const LATENCY: usize = (Suppressor::LOOKAHEAD + 1) * FRAME;
 /// thread: `process` never waits for another thread.
 pub struct VoiceProcessor {
     config: VoiceConfig,
-    /// Samples that do not fill a frame yet.
-    input: Vec<f32>,
+    framing: Framing,
     /// The newest frames, latest first.
     past: [[f32; FRAME]; LATENCY / FRAME + 1],
     analyzer: Analyzer,
@@ -35,20 +35,10 @@ pub struct VoiceProcessor {
     synthesizer: Synthesizer,
     /// Whether nothing was changed in the last frame.
     untouched: bool,
-    meter: Meter,
-    state: VoiceState,
+    state: LockState,
 }
 
-/// What the processor is doing right now, for meters and indicators.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct VoiceState {
-    /// Probability that somebody is speaking, 0 to 1.
-    pub speech: f32,
-    /// How much quieter the output is than the input, in dB from 0 up.
-    pub reduction_db: f32,
-    pub lock: LockState,
-}
-
+/// What the speaker lock is doing right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LockState {
     /// Switched off, or there is no voice print.
@@ -71,7 +61,7 @@ impl VoiceProcessor {
         let silence = || vec![Complex32::ZERO; Suppressor::BINS];
         let mut processor = Self {
             config: VoiceConfig::default(),
-            input: Vec::with_capacity(FRAME * 8),
+            framing: Framing::default(),
             past: [[0.0; FRAME]; LATENCY / FRAME + 1],
             analyzer: Analyzer::new(FRAME),
             recent: std::array::from_fn(|_| silence()),
@@ -85,8 +75,7 @@ impl VoiceProcessor {
             mixed: silence(),
             synthesizer: Synthesizer::new(FRAME),
             untouched: false,
-            meter: Meter::default(),
-            state: VoiceState::default(),
+            state: LockState::default(),
         };
         processor.set_config(config);
         processor.dry = processor.dry_gain();
@@ -103,9 +92,9 @@ impl VoiceProcessor {
         let before = std::mem::replace(&mut self.config, config.clone().sanitized());
         let print = self.config.locked_to();
         if print != before.locked_to() {
-            self.state.lock = LockState::Off;
+            self.state = LockState::Off;
             if let Some(print) = print {
-                self.state.lock = LockState::Starting;
+                self.state = LockState::Starting;
                 self.awaited += 1;
                 self.helper.give(Job::Prepare(print.clone()));
             }
@@ -118,12 +107,7 @@ impl VoiceProcessor {
         }
     }
 
-    /// Delay of the output in samples. It never changes.
-    pub fn latency(&self) -> usize {
-        LATENCY
-    }
-
-    pub fn state(&self) -> VoiceState {
+    pub fn lock_state(&self) -> LockState {
         self.state
     }
 
@@ -132,26 +116,14 @@ impl VoiceProcessor {
     /// The output comes in whole frames of [`FRAME`] samples, so blocks that are
     /// a multiple of that return as much as they put in.
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
-        // A single bad sample would stay in the memory of the networks forever.
-        let good = |x: &f32| {
-            if x.is_finite() {
-                x.clamp(-8.0, 8.0)
-            } else {
-                0.0
-            }
-        };
-        self.input.extend(input.iter().map(good));
-        let pending = std::mem::take(&mut self.input);
-        let mut frames = pending.chunks_exact(FRAME);
-        for frame in &mut frames {
+        let mut framing = std::mem::take(&mut self.framing);
+        framing.run(input, |frame| {
             while let Some(outcome) = self.helper.take() {
                 self.receive(outcome);
             }
             output.extend_from_slice(self.frame(frame));
-        }
-        let rest = pending.len() - frames.remainder().len();
-        self.input = pending;
-        self.input.drain(..rest);
+        });
+        self.framing = framing;
     }
 
     /// Waits until the work in the background is done: preparing a new voice print
@@ -170,7 +142,7 @@ impl VoiceProcessor {
                 // The settings may have changed in the meantime.
                 if self.awaited == 0 && self.config.locked_to().is_some() {
                     lock.set_strictness(self.config.strictness);
-                    self.state.lock = LockState::Idle;
+                    self.state = LockState::Idle;
                     self.lock = Some(lock);
                 } else {
                     self.helper.give(Job::Discard(Waste::Lock(lock)));
@@ -181,9 +153,9 @@ impl VoiceProcessor {
                     lock.answer(question, &voice);
                 }
             }
-            Outcome::Learned(mut voice) => {
+            Outcome::Learned(mut voice, lessons) => {
                 if let Some(lock) = &mut self.lock {
-                    voice = lock.learned(voice);
+                    voice = lock.learned(voice, lessons);
                 }
                 self.helper.give(Job::Discard(Waste::Voice(voice)));
             }
@@ -210,9 +182,6 @@ impl VoiceProcessor {
             self.dry = target;
         }
         if self.dry == 1.0 && self.lock.is_none() {
-            self.meter = Meter::default();
-            self.state.speech = 0.0;
-            self.state.reduction_db = 0.0;
             let output = self.synthesizer.run(noisy);
             // Without the overlap of the last change there is nothing to compute.
             return if std::mem::replace(&mut self.untouched, true) {
@@ -221,7 +190,10 @@ impl VoiceProcessor {
                 output
             };
         }
-        self.untouched = false;
+        if std::mem::take(&mut self.untouched) {
+            let [_, last, before] = &self.recent;
+            self.suppressor.resume([before, last]);
+        }
         self.suppressor.run(&self.recent[0], &mut self.clean);
         for ((y, x), clean) in self.mixed.iter_mut().zip(noisy).zip(&self.clean) {
             *y = clean + (x - clean) * self.dry;
@@ -237,11 +209,8 @@ impl VoiceProcessor {
             if let Some(speech) = lock.lesson() {
                 self.helper.give(Job::Learn(speech));
             }
-            self.state.lock = lock.state();
+            self.state = lock.state();
         }
-        self.meter.run(noisy, &self.clean, &self.mixed);
-        self.state.speech = self.meter.speech;
-        self.state.reduction_db = self.meter.reduction_db();
         self.synthesizer.run(&self.mixed)
     }
 }
@@ -268,43 +237,12 @@ pub fn process_recording(config: &VoiceConfig, input: &[f32]) -> Result<Vec<f32>
     Ok(output)
 }
 
-/// Smoothed levels for the display.
-#[derive(Default)]
-struct Meter {
-    /// Power before and after.
-    input: f32,
-    output: f32,
-    /// Loudest recent voice.
-    peak: f32,
-    speech: f32,
-}
-
-impl Meter {
-    fn run(&mut self, noisy: &[Complex32], clean: &[Complex32], mixed: &[Complex32]) {
-        self.input += 0.1 * (power(noisy) - self.input);
-        self.output += 0.1 * (power(mixed) - self.output);
-        // The suppressor leaves nearly nothing but speech.
-        let voice = power(clean);
-        self.peak = (self.peak * 0.9995).max(voice);
-        const FAINT: f32 = 1e-7;
-        const RANGE: f32 = 1e-3;
-        let above_db = 10.0 * (voice / (self.peak * RANGE).max(FAINT) + 1e-6).log10();
-        self.speech += 0.3 * ((above_db / 10.0).clamp(0.0, 1.0) - self.speech);
-    }
-
-    fn reduction_db(&self) -> f32 {
-        const SILENCE: f32 = 1e-9;
-        const MOST: f32 = 60.0;
-        let ratio = (self.input + SILENCE) / (self.output + SILENCE);
-        (10.0 * ratio.log10()).clamp(0.0, MOST)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         Enroller, VoicePrint,
+        follower::Follower,
         signals::{CHILD, MAN, noise, speech, voice},
     };
 
@@ -343,9 +281,8 @@ mod tests {
             }
         }
         assert_eq!(out.len(), input.len() / FRAME * FRAME);
-        let d = p.latency();
-        assert!(out[..d].iter().all(|x| *x == 0.0));
-        assert_eq!(out[d..], input[..out.len() - d]);
+        assert!(out[..LATENCY].iter().all(|x| *x == 0.0));
+        assert_eq!(out[LATENCY..], input[..out.len() - LATENCY]);
     }
 
     #[test]
@@ -362,18 +299,14 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn removes_noise() {
         let mut p = VoiceProcessor::new(&VoiceConfig::default()).unwrap();
         let input = noise(3 * 48_000);
         let out = run(&mut p, &input);
         assert!(level(&out[96_000..]) < level(&input) - 40.0);
-        assert!(p.state().reduction_db > 30.0);
-        assert!(p.state().speech < 0.1);
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn half_the_strength_leaves_some_noise() {
         let config = VoiceConfig {
             suppression: 0.5,
@@ -386,7 +319,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn settings_change_without_clicks() {
         let mut config = VoiceConfig::default();
         let mut p = VoiceProcessor::new(&config).unwrap();
@@ -409,7 +341,45 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
+    fn nothing_comes_back_from_before_a_break() {
+        let mut config = VoiceConfig::default();
+        let mut p = VoiceProcessor::new(&config).unwrap();
+        run(&mut p, &voice(1.0, 48_000.0));
+        config.suppression = 0.0;
+        p.set_config(&config);
+        run(&mut p, &[0.0; 48_000]);
+        config.suppression = 1.0;
+        p.set_config(&config);
+        let out = run(&mut p, &[0.0; 9600]);
+        assert!(level(&out) < -90.0, "{}", level(&out));
+    }
+
+    #[test]
+    fn the_lock_takes_effect_without_a_hole() {
+        let mut enroller = Enroller::new();
+        enroller.push(&speech(MAN, 15.0, 48_000.0));
+        let mut config = VoiceConfig {
+            print: Some(enroller.finish().unwrap()),
+            ..VoiceConfig::default()
+        };
+        let input = voice(3.0, 48_000.0);
+        let mut p = VoiceProcessor::new(&config).unwrap();
+        let free = run(&mut p, &input);
+        let mut p = VoiceProcessor::new(&config).unwrap();
+        let (before, after) = input.split_at(48_000);
+        run(&mut p, before);
+        config.lock = true;
+        p.set_config(&config);
+        p.wait();
+        let locked = run(&mut p, after);
+        let frames = locked.chunks(FRAME).zip(free[48_000..].chunks(FRAME));
+        for (i, (locked, free)) in frames.take(Follower::INCOMPLETE).enumerate() {
+            let change = level(locked) - level(free);
+            assert!(change.abs() < 1.0, "{change} in frame {i}");
+        }
+    }
+
+    #[test]
     fn survives_bad_input() {
         let mut p = VoiceProcessor::new(&VoiceConfig::default()).unwrap();
         run(&mut p, &[f32::NAN, f32::INFINITY, 1e30, -1e30].repeat(480));
@@ -419,36 +389,34 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn the_lock_starts_in_the_background_and_stops_at_once() {
         let mut config = VoiceConfig {
             lock: true,
             ..VoiceConfig::default()
         };
         let mut p = VoiceProcessor::new(&config).unwrap();
-        assert_eq!(p.state().lock, LockState::Off);
+        assert_eq!(p.lock_state(), LockState::Off);
         config.print = Some(VoicePrint::new(&voice(3.0, 16_000.0)));
         p.set_config(&config);
-        assert_eq!(p.state().lock, LockState::Starting);
+        assert_eq!(p.lock_state(), LockState::Starting);
         // Two more changes before the first one can be ready.
         config.lock = false;
         p.set_config(&config);
         config.lock = true;
         p.set_config(&config);
         p.wait();
-        assert_eq!(p.state().lock, LockState::Idle);
+        assert_eq!(p.lock_state(), LockState::Idle);
         assert_eq!(p.awaited, 0);
         config.lock = false;
         p.set_config(&config);
-        assert_eq!(p.state().lock, LockState::Off);
+        assert_eq!(p.lock_state(), LockState::Off);
         run(&mut p, &[0.0; 480]);
-        assert_eq!(p.state().lock, LockState::Off);
+        assert_eq!(p.lock_state(), LockState::Off);
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn the_lock_lets_only_the_enrolled_voice_pass() {
-        let mut enroller = Enroller::new().unwrap();
+        let mut enroller = Enroller::new();
         enroller.push(&speech(MAN, 15.0, 48_000.0));
         let config = VoiceConfig {
             lock: true,
@@ -463,10 +431,10 @@ mod tests {
             let change = level(&out[48_000..]) - level(&input[48_000..]);
             if passes {
                 assert!(change.abs() < 2.0, "{change}");
-                assert_eq!(p.state().lock, LockState::Open);
+                assert_eq!(p.lock_state(), LockState::Open);
             } else {
                 assert!(change < -30.0, "{change}");
-                assert_eq!(p.state().lock, LockState::Closed);
+                assert_eq!(p.lock_state(), LockState::Closed);
             }
         }
     }

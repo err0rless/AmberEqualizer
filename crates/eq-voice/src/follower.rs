@@ -3,7 +3,7 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
-    FRAME,
+    NARROW_FRAME as HOP,
     decimator::Decimator,
     extractor::{Extractor, Voice},
     highpass::HighPass,
@@ -11,8 +11,7 @@ use crate::{
     suppressor::Suppressor,
 };
 
-/// Samples per frame at 16 kHz, and the window that covers two of them.
-const HOP: usize = FRAME / Decimator::FACTOR;
+/// The window covers two frames.
 const WINDOW: usize = 2 * HOP;
 /// Frames of the extractor.
 const LONG: usize = 512;
@@ -45,6 +44,9 @@ pub(crate) struct Follower {
 impl Follower {
     /// Bins of the output, up to 8 kHz.
     pub(crate) const BINS: usize = HOP + 1;
+    /// The first outputs lack a part of the voice, because the follower has not
+    /// heard the start of these frames.
+    pub(crate) const INCOMPLETE: usize = BEHIND - 1;
 
     pub(crate) fn new(extractor: Extractor, voice: Box<Voice>) -> Self {
         const LENGTH: usize = (BEHIND + 1) * HOP + LONG;

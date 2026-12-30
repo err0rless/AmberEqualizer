@@ -1,11 +1,12 @@
 //! Turns enrolled speech into what the `Extractor` needs to know about a voice.
 
-use realfft::RealFftPlanner;
+use realfft::num_complex::Complex32;
 
 use crate::{
     ecapa::Ecapa,
     extractor::{Extractor, Phrase},
     nn::{Linear, Weights},
+    stft::{Stft, hann},
 };
 
 pub(crate) struct Encoder {
@@ -62,21 +63,16 @@ fn unit_spectra(speech: &[f32]) -> Vec<f32> {
         let i = i.unsigned_abs();
         speech[if i < n { i } else { 2 * n - 2 - i }]
     };
-    let fft = RealFftPlanner::new().plan_fft_forward(WINDOW);
-    let mut spectrum = fft.make_output_vec();
+    let mut stft = Stft::new(hann(WINDOW));
+    let mut spectrum = [Complex32::ZERO; Extractor::BINS];
     let mut out = Vec::new();
     for center in (0..=n).step_by(HALF) {
-        let mut buffer: Vec<f32> = (0..WINDOW)
-            .map(|i| {
-                let angle = std::f32::consts::TAU * i as f32 / WINDOW as f32;
-                mirrored((center + i) as isize - HALF as isize) * (0.5 - 0.5 * angle.cos())
-            })
-            .collect();
-        fft.process(&mut buffer, &mut spectrum).unwrap();
+        let first = center as isize - HALF as isize;
+        let frame: [f32; WINDOW] = std::array::from_fn(|i| mirrored(first + i as isize));
+        stft.analyze(&frame, &mut spectrum);
         let power: f32 = spectrum.iter().map(|x| x.norm_sqr()).sum();
         let scale = 1.0 / power.sqrt().max(1e-12);
         out.extend(spectrum.iter().map(|x| x.norm() * scale));
     }
-    debug_assert_eq!(out.len() % Extractor::BINS, 0);
     out
 }

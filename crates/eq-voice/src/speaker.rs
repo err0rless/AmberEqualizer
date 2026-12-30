@@ -118,7 +118,6 @@ mod tests {
     use crate::{models, signals};
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn works_like_the_original() {
         let network = SpeakerNet::new(&Weights::new(models::SPEAKER));
         let fingerprint = network.run(&signals::voice(3.0, 16_000.0));

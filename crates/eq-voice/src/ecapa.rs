@@ -59,7 +59,7 @@ impl Ecapa {
     }
 
     /// Logarithmic mel spectrum without its mean: frames x bands.
-    pub(crate) fn mel_spectrum(&self, speech: &[f32]) -> Vec<f32> {
+    fn mel_spectrum(&self, speech: &[f32]) -> Vec<f32> {
         const WINDOW: usize = 400;
         const HOP: usize = 160;
         const PRE_EMPHASIS: f32 = 0.97;

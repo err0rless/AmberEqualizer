@@ -1,9 +1,10 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
-    Error, FRAME, VoicePrint,
+    FRAME, NARROW_FRAME as NARROW, VoicePrint,
     encoder::Encoder,
     follower::Follower,
+    framing::Framing,
     lock::{narrow, power},
     models,
     nn::Weights,
@@ -26,8 +27,7 @@ const HOLD: usize = 100;
 /// [`progress`](Self::progress) reaches 1, then call [`finish`](Self::finish).
 /// Pauses do not count, so the user can take breaks.
 pub struct Enroller {
-    /// Samples that do not fill a frame yet.
-    input: Vec<f32>,
+    framing: Framing,
     analyzer: Analyzer,
     suppressor: Suppressor,
     clean: Vec<Complex32>,
@@ -77,10 +77,10 @@ impl Enroller {
     pub const SPEECH_SECONDS: f32 = LENGTH as f32 / 16_000.0;
 
     /// Loads the noise suppression, which takes some 50 ms.
-    pub fn new() -> Result<Self, Error> {
-        const NARROW: usize = Follower::BINS - 1;
-        Ok(Self {
-            input: Vec::with_capacity(FRAME * 8),
+    #[expect(clippy::new_without_default, reason = "takes too long for that")]
+    pub fn new() -> Self {
+        Self {
+            framing: Framing::default(),
             analyzer: Analyzer::new(FRAME),
             suppressor: Suppressor::new(),
             clean: vec![Complex32::ZERO; Suppressor::BINS],
@@ -95,24 +95,15 @@ impl Enroller {
             },
             speech: Vec::with_capacity(LENGTH + (MARGIN + 1) * NARROW),
             pause: Vec::with_capacity((MARGIN + 1) * NARROW),
-        })
+        }
     }
 
     /// Takes any amount of microphone audio. This is fast enough for an audio
     /// thread.
     pub fn push(&mut self, samples: &[f32]) {
-        let good = |x: &f32| {
-            if x.is_finite() {
-                x.clamp(-8.0, 8.0)
-            } else {
-                0.0
-            }
-        };
-        self.input.extend(samples.iter().map(good));
-        let pending = std::mem::take(&mut self.input);
-        let mut frames = pending.chunks_exact(FRAME);
-        frames.by_ref().for_each(|frame| self.frame(frame));
-        self.input.extend_from_slice(frames.remainder());
+        let mut framing = std::mem::take(&mut self.framing);
+        framing.run(samples, |frame| self.frame(frame));
+        self.framing = framing;
     }
 
     fn frame(&mut self, input: &[f32]) {
@@ -233,7 +224,7 @@ mod tests {
 
     /// The problem that was reported most of the time.
     fn main_problem(samples: &[f32]) -> Option<SignalProblem> {
-        let mut enroller = Enroller::new().unwrap();
+        let mut enroller = Enroller::new();
         let mut seen = Vec::new();
         for block in samples.chunks(FRAME) {
             enroller.push(block);
@@ -250,7 +241,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn names_what_is_wrong_with_the_signal() {
         let good = speech(MAN, 3.0, 48_000.0);
         let louder =
@@ -267,9 +257,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn needs_enough_speech_of_a_single_person() {
-        let mut enroller = Enroller::new().unwrap();
+        let mut enroller = Enroller::new();
         assert_eq!(enroller.progress(), 0.0);
         enroller.push(&speech(MAN, 7.0, 48_000.0));
         let half = enroller.progress();

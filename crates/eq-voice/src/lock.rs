@@ -3,6 +3,7 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
+    NARROW_FRAME as NARROW,
     extractor::Voice,
     follower::Follower,
     judge::{Judge, Power, Question, Verdict},
@@ -12,8 +13,6 @@ use crate::{
     suppressor::Suppressor,
 };
 
-/// Samples of a frame at 16 kHz.
-const NARROW: usize = Follower::BINS - 1;
 /// Bins up to 7 kHz, for which the follower knows the voice. The gain above comes
 /// from the upper half of them.
 const KNOWN: usize = 140;
@@ -24,6 +23,8 @@ const VOICE: std::ops::Range<usize> = 2..80;
 pub(crate) struct Lock {
     follower: Follower,
     judge: Judge,
+    /// Frames to let pass until the follower knows what belongs to the user.
+    blind: usize,
     /// The denoised signal and the user's part of it, for the judge.
     all: Synthesizer,
     kept: Synthesizer,
@@ -47,6 +48,7 @@ impl Lock {
         Self {
             follower,
             judge: Judge::new(user),
+            blind: Follower::INCOMPLETE,
             all: Synthesizer::new(NARROW),
             kept: Synthesizer::new(NARROW),
             scaled: vec![Complex32::ZERO; Follower::BINS],
@@ -76,6 +78,11 @@ impl Lock {
         gains: &mut [f32],
     ) {
         let voice = self.follower.run(input);
+        if self.blind > 0 {
+            self.blind -= 1;
+            gains.fill(1.0);
+            return;
+        }
         let power = Power {
             noisy: power(noisy),
             speech: power(clean),
@@ -150,9 +157,10 @@ impl Lock {
         self.judge.lesson()
     }
 
-    /// Takes what came of a lesson and returns the knowledge that it replaces.
-    pub(crate) fn learned(&mut self, voice: Box<Voice>) -> Box<Voice> {
-        self.judge.taught();
+    /// Takes new knowledge about the voice, with or without lessons in it, and
+    /// returns the old one.
+    pub(crate) fn learned(&mut self, voice: Box<Voice>, lessons: bool) -> Box<Voice> {
+        self.judge.set_taught(lessons);
         self.follower.set_voice(voice)
     }
 }

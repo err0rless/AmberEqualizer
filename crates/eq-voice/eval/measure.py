@@ -18,7 +18,8 @@ rumble but no voice, and removing it is not an error.
     heard  share of the other talker's speech that stays audible: less than 20 dB
            down
     cut    share of the user's speech that is more than 10 dB too quiet
-    onset  time until the user is heard after somebody else has spoken, in ms
+    onset  time until the user is heard after somebody else has spoken, in ms.
+           2000 for a turn that is never heard
 """
 
 import argparse
@@ -37,6 +38,7 @@ from scipy.signal import butter, sosfiltfilt
 
 SR = 48_000
 FRAME = 960
+UNHEARD = 2000.0
 RUMBLE = butter(4, 80, "highpass", fs=SR, output="sos")
 
 
@@ -107,7 +109,7 @@ def score(job):
     r["cut"] = float(np.mean(ly[speaking] < lt[speaking] - 10))
 
     if "plan" in info:
-        alone, onsets = np.zeros(len(lt), bool), []
+        alone, onsets, unheard = np.zeros(len(lt), bool), [], 0
         for who, start, end in info["plan"]:
             i, j = int(start * SR / FRAME), int(end * SR / FRAME)
             if who == "other":
@@ -117,12 +119,17 @@ def score(job):
                 # The level has to be right for 3 frames in a row.
                 ok = ly[on] > lt[on] - 6
                 run = np.flatnonzero(ok[:-2] & ok[1:-1] & ok[2:])
-                if start > 1 and len(on) and len(run):
-                    onsets.append((on[run[0]] - on[0]) * FRAME / SR * 1000)
+                if start > 1 and len(on):
+                    if len(run):
+                        onsets.append((on[run[0]] - on[0]) * FRAME / SR * 1000)
+                    else:
+                        unheard += 1
         loud = alone & (lo > np.percentile(lo[alone], 95) - 25)
         r["leak"] = float(db((10 ** (lx[loud] / 10)).mean()) - db((10 ** (ly[loud] / 10)).mean()))
         r["heard"] = float(np.mean(ly[loud] > lx[loud] - 20))
-        r["onset"] = float(np.mean(onsets)) if onsets else 2000.0
+        onsets += [UNHEARD] * unheard
+        if onsets:
+            r["onset"] = float(np.mean(onsets))
     r["condition"] = info["condition"]
     r["scene"] = os.path.basename(scene)
     r["info"] = {k: v for k, v in info.items() if k not in ("plan", "condition")}
@@ -175,7 +182,9 @@ def main():
         for system in a.systems:
             name, path = system.split("=", 1)
             jobs = [(s, None if path == "-" else f"{path}/{os.path.basename(s)}.wav") for s in scenes]
-            jobs = [j for j in jobs if j[1] is None or os.path.exists(j[1])]
+            missing = [j[1] for j in jobs if j[1] and not os.path.exists(j[1])]
+            if missing:
+                p.error(f"{name} lacks {len(missing)} of {len(jobs)} scenes, such as {missing[0]}")
             results[name] = pool.map(score, jobs, chunksize=2)
     if a.json:
         json.dump(results, open(a.json, "w"))

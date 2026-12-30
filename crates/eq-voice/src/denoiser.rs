@@ -55,6 +55,15 @@ impl Denoiser {
         }
     }
 
+    /// Goes on after a gap: `before` are the two spectra before the next one,
+    /// oldest first. Otherwise the sound from before the gap would come back.
+    pub(crate) fn resume(&mut self, before: [&[Complex32]; Self::LOOKAHEAD]) {
+        for (y, x) in self.noisy[1..].iter_mut().zip(before) {
+            y.copy_from_slice(x);
+        }
+        self.masked.iter_mut().for_each(|x| x.fill(Complex32::ZERO));
+    }
+
     /// Takes the newest spectrum and writes the cleaned one from `LOOKAHEAD`
     /// frames ago.
     pub(crate) fn run(&mut self, spectrum: &[Complex32], clean: &mut [Complex32]) {
@@ -259,7 +268,7 @@ impl Encoder {
             low_embed: Grouped::new(weights, "df_embed"),
             core: Core::new(weights, "embed", &["embed.gru"]),
             parts: std::array::from_fn(|_| vec![0.0; LOW * CHANNELS / 2]),
-            joined: vec![0.0; EMBEDDING.max(LOW * CHANNELS) * 2],
+            joined: vec![0.0; 2 * EMBEDDING],
             rows: Vec::with_capacity(LOW_ROWS * CHANNELS),
         }
     }
@@ -277,7 +286,7 @@ impl Encoder {
         self.wide_blocks
             .iter_mut()
             .for_each(|b| b.run(&mut self.rows));
-        let (wide, low) = self.joined[..2 * EMBEDDING].split_at_mut(EMBEDDING);
+        let (wide, low) = self.joined.split_at_mut(EMBEDDING);
         self.wide_embed.run(&self.rows, wide);
         kernels::relu(wide);
 
@@ -310,7 +319,7 @@ impl Encoder {
         self.low_embed.run(&self.rows, low);
         kernels::relu(low);
 
-        self.core.run(&self.joined[..2 * EMBEDDING]);
+        self.core.run(&self.joined);
     }
 
     fn embedding(&self) -> &[f32] {
@@ -367,9 +376,7 @@ impl Core {
 
 /// Convolution that multiplies the number of rows.
 struct Up {
-    skip_scale: Vec<f32>,
-    skip_bias: Vec<f32>,
-    skip: Vec<f32>,
+    skip: Skip,
     factor: usize,
     /// Three rows for each of the `factor` new ones.
     depthwise: Vec<f32>,
@@ -380,9 +387,7 @@ struct Up {
 impl Up {
     fn new(weights: &Weights, stage: usize, factor: usize, rows: usize) -> Self {
         Self {
-            skip_scale: weights.get(&format!("mask.skip{stage}.w")),
-            skip_bias: weights.get(&format!("mask.skip{stage}.b")),
-            skip: Vec::new(),
+            skip: Skip::new(weights, stage, rows),
             factor,
             depthwise: (0..factor)
                 .flat_map(|part| weights.get(&format!("mask.up{stage}.d{part}")))
@@ -394,13 +399,7 @@ impl Up {
 
     /// Adds the encoder's rows of the same size, then widens `x`.
     fn run(&mut self, x: &mut Vec<f32>, encoder: &[f32]) {
-        add_skip(
-            x,
-            encoder,
-            &self.skip_scale,
-            &self.skip_bias,
-            &mut self.skip,
-        );
+        self.skip.run(x, encoder);
         kernels::depthwise(&mut self.between, x, 1, self.factor, &self.depthwise);
         x.resize(self.between.len(), 0.0);
         self.pointwise.run(&self.between, x);
@@ -408,21 +407,35 @@ impl Up {
     }
 }
 
-fn add_skip(x: &mut [f32], encoder: &[f32], scale: &[f32], bias: &[f32], skip: &mut Vec<f32>) {
-    skip.clear();
-    skip.extend_from_slice(encoder);
-    kernels::scale_and_shift(skip, scale, bias);
-    kernels::relu(skip);
-    kernels::add(x, skip);
+/// Adds what the encoder found at the same resolution.
+struct Skip {
+    scale: Vec<f32>,
+    bias: Vec<f32>,
+    scaled: Vec<f32>,
+}
+
+impl Skip {
+    fn new(weights: &Weights, stage: usize, rows: usize) -> Self {
+        Self {
+            scale: weights.get(&format!("mask.skip{stage}.w")),
+            bias: weights.get(&format!("mask.skip{stage}.b")),
+            scaled: vec![0.0; rows * CHANNELS],
+        }
+    }
+
+    fn run(&mut self, x: &mut [f32], encoder: &[f32]) {
+        self.scaled.copy_from_slice(encoder);
+        kernels::scale_and_shift(&mut self.scaled, &self.scale, &self.bias);
+        kernels::relu(&mut self.scaled);
+        kernels::add(x, &self.scaled);
+    }
 }
 
 struct GainDecoder {
     core: Core,
     spread: Grouped,
     up: [Up; 3],
-    skip_scale: Vec<f32>,
-    skip_bias: Vec<f32>,
-    skip: Vec<f32>,
+    skip: Skip,
     last: Vec<f32>,
     last_bias: f32,
     rows: Vec<f32>,
@@ -440,9 +453,7 @@ impl GainDecoder {
                 Up::new(weights, 2, 2, WIDE / 6),
                 Up::new(weights, 1, 3, WIDE / 3),
             ],
-            skip_scale: weights.get("mask.skip0.w"),
-            skip_bias: weights.get("mask.skip0.b"),
-            skip: Vec::new(),
+            skip: Skip::new(weights, 0, WIDE),
             last: weights.get("mask.last.w"),
             last_bias: weights.get("mask.last.b")[0],
             rows: Vec::with_capacity(WIDE * CHANNELS),
@@ -459,13 +470,7 @@ impl GainDecoder {
         for (up, down) in self.up.iter_mut().zip(encoder.wide_down.iter().rev()) {
             up.run(&mut self.rows, &down.out);
         }
-        add_skip(
-            &mut self.rows,
-            &encoder.wide_first,
-            &self.skip_scale,
-            &self.skip_bias,
-            &mut self.skip,
-        );
+        self.skip.run(&mut self.rows, &encoder.wide_first);
         self.padded[CHANNELS..(WIDE + 1) * CHANNELS].copy_from_slice(&self.rows);
         let gains = &mut self.gains[..WIDE];
         kernels::dots(gains, &self.padded, CHANNELS, &self.last);
@@ -537,7 +542,7 @@ impl FilterDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models, signals, stft::Analyzer};
+    use crate::{models, nn::isa::test::with_each_isa, signals, stft::Analyzer};
 
     /// Compares two bins of one frame with the original network, run by another
     /// engine.
@@ -565,7 +570,7 @@ mod tests {
             Complex32::new(3.241_62, -1.249_855),
             Complex32::new(0.257_281, 0.020_595),
         ];
-        check(models::DENOISER_SMALL, expected);
+        with_each_isa(|| check(models::DENOISER_SMALL, expected));
     }
 
     #[test]

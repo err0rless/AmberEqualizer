@@ -39,7 +39,7 @@ pub(crate) struct Voice {
     /// similarity and as rows of `PADDED`.
     similarity: Linear,
     spectra: Aligned<f32>,
-    /// For every band and head one key per frame, and one value per frame.
+    /// For every band and head one key and one value for a few frames each.
     keys: Vec<Linear>,
     values: Aligned<f32>,
 }
@@ -164,7 +164,7 @@ impl Extractor {
             input: std::array::from_fn(|_| vec![0.0; Self::BINS]),
             magnitude: vec![0.0; Self::BINS],
             found: Aligned::zeroed(Self::PADDED),
-            scores: Vec::new(),
+            scores: Vec::with_capacity(4096),
             rows: vec![0.0; ROWS * CHANNELS],
             queries: vec![0.0; ROWS * CHANNELS],
             context: vec![0.0; ROWS * CHANNELS],
@@ -237,15 +237,15 @@ impl Extractor {
         self.query.run(&self.rows, &mut self.queries);
         // Heads that are computed side by side.
         const GROUP: usize = 4;
-        let frames = voice.keys[0].outputs();
-        self.scores.resize(GROUP * frames, 0.0);
+        let merged = voice.keys[0].outputs();
+        self.scores.resize(GROUP * merged, 0.0);
         self.context.fill(0.0);
         let queries = self.queries.chunks_exact(GROUP * HEAD);
         let context = self.context.chunks_exact_mut(GROUP * HEAD);
         let keys = voice.keys.chunks_exact(GROUP);
-        let values = voice.values.chunks_exact(GROUP * HEAD * frames);
+        let values = voice.values.chunks_exact(GROUP * HEAD * merged);
         for (((queries, context), keys), values) in queries.zip(context).zip(keys).zip(values) {
-            let scores = self.scores.chunks_exact_mut(frames);
+            let scores = self.scores.chunks_exact_mut(merged);
             for ((query, keys), scores) in queries.chunks_exact(HEAD).zip(keys).zip(scores) {
                 keys.run(query, scores);
                 kernels::softmax(scores);
@@ -309,35 +309,38 @@ mod tests {
     use super::*;
     use crate::{
         encoder::Encoder,
-        models, signals,
+        models,
+        nn::isa::test::with_each_isa,
+        signals,
         stft::{Stft, hann},
     };
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn works_like_the_original() {
         const WINDOW: usize = 512;
-        let weights = Weights::new(models::EXTRACTOR);
-        let phrase = Encoder::new(&weights).run(&signals::voice(3.0, 16_000.0));
-        let voice = Voice::new(std::iter::once(&phrase));
-        let mut extractor = Extractor::new(&weights);
-        let mut stft = Stft::new(hann(WINDOW));
-        let mut mixed = vec![Complex32::ZERO; Extractor::BINS];
-        let mut kept = vec![Complex32::ZERO; Extractor::BINS];
-        let speech = signals::voice(0.2, 16_000.0);
-        let noise = signals::noise(speech.len());
-        let input: Vec<f32> = speech.iter().zip(noise).map(|(a, b)| a + b).collect();
-        for x in input.windows(WINDOW).step_by(WINDOW / 2).take(11) {
-            stft.analyze(x, &mut mixed);
-            extractor.run(&voice, &mixed, &mut kept);
-        }
-        let mut output = [0.0; WINDOW];
-        stft.synthesize(&kept, &mut output);
-        // From the original network, run by another engine. What is known about the
-        // voice is a little less precise here.
-        for (i, expected) in [(100, -0.001_98), (200, -0.013_49), (300, -0.009_21)] {
-            let error = (output[i] - expected) / expected;
-            assert!(error.abs() < 0.2, "{} instead of {expected}", output[i]);
-        }
+        with_each_isa(|| {
+            let weights = Weights::new(models::EXTRACTOR);
+            let phrase = Encoder::new(&weights).run(&signals::voice(3.0, 16_000.0));
+            let voice = Voice::new(std::iter::once(&phrase));
+            let mut extractor = Extractor::new(&weights);
+            let mut stft = Stft::new(hann(WINDOW));
+            let mut mixed = vec![Complex32::ZERO; Extractor::BINS];
+            let mut kept = vec![Complex32::ZERO; Extractor::BINS];
+            let speech = signals::voice(0.2, 16_000.0);
+            let noise = signals::noise(speech.len());
+            let input: Vec<f32> = speech.iter().zip(noise).map(|(a, b)| a + b).collect();
+            for x in input.windows(WINDOW).step_by(WINDOW / 2).take(11) {
+                stft.analyze(x, &mut mixed);
+                extractor.run(&voice, &mixed, &mut kept);
+            }
+            let mut output = [0.0; WINDOW];
+            stft.synthesize(&kept, &mut output);
+            // From the original network, run by another engine. What is known about the
+            // voice is a little less precise here.
+            for (i, expected) in [(100, -0.001_98), (200, -0.013_49), (300, -0.009_21)] {
+                let error = (output[i] - expected) / expected;
+                assert!(error.abs() < 0.2, "{} instead of {expected}", output[i]);
+            }
+        });
     }
 }

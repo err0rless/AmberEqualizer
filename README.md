@@ -22,7 +22,6 @@ Visual Studio C++ 도구와 Windows SDK가 Windows에 설치되어 있어야 합
 rustup target add x86_64-pc-windows-msvc
 scripts/build-windows.sh              # dist/rust-eq.exe
 cargo test                            # 플랫폼과 무관한 테스트
-cargo test --release -p eq-voice      # 신경망을 실제로 돌리는 테스트 포함
 scripts/windows-hardware-test.sh plugin_exchanges   # 실제 DLL 시험
 scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 ```

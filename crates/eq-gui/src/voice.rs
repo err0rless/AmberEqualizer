@@ -96,7 +96,7 @@ impl VoiceFilter for Filter {
         }
         self.chunk.clear();
         processor.process(input, &mut self.chunk);
-        lock(&self.live.status).lock = processor.state().lock;
+        lock(&self.live.status).lock = processor.lock_state();
         self.ready.extend(&self.chunk);
         if self.ready.len() < input.len() {
             // The processor works in frames. One frame of reserve is enough for
@@ -279,7 +279,7 @@ struct Enrolled {
 
 impl Enrollment {
     pub fn start(backend: &mut dyn Backend, device: &str) -> Result<Self, String> {
-        let mut enroller = Some(Enroller::new().map_err(|e| e.to_string())?);
+        let mut enroller = Some(Enroller::new());
         let shared = Arc::new(Mutex::new(Enrolled::default()));
         let sink = shared.clone();
         let job = backend

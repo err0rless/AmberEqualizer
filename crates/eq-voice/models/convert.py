@@ -35,22 +35,22 @@ class Graph:
 
 def write(path, tensors, coarse=()):
     """Large tensors whose names start with one of `coarse` are stored as bytes."""
+    file = bytearray(struct.pack("<I", len(tensors)))
+    for name, x in tensors.items():
+        x = np.asarray(x, np.float32)
+        assert np.isfinite(x.astype("<f2")).all(), name
+        file += struct.pack("<B", len(name)) + name.encode() + struct.pack("<B", x.ndim)
+        file += struct.pack(f"<{x.ndim}I", *x.shape)
+        if name.startswith(tuple(coarse)) and x.size > 4096:
+            rows = x.reshape(-1, x.shape[-1])
+            factor = np.maximum(np.abs(rows).max(1), 1e-12) / 127
+            file += b"\x01" + factor.astype("<f4").tobytes()
+            file += np.rint(rows / factor[:, None]).astype(np.int8).tobytes()
+        else:
+            file += b"\x00" + x.astype("<f2").tobytes()
     with open(path, "wb") as f:
-        f.write(struct.pack("<I", len(tensors)))
-        for name, x in tensors.items():
-            x = np.asarray(x, np.float32)
-            f.write(struct.pack("<B", len(name)) + name.encode() + struct.pack("<B", x.ndim))
-            f.write(struct.pack(f"<{x.ndim}I", *x.shape))
-            if name.startswith(tuple(coarse)) and x.size > 4096:
-                rows = x.reshape(-1, x.shape[-1])
-                factor = np.maximum(np.abs(rows).max(1), 1e-12) / 127
-                f.write(b"\x01" + factor.astype("<f4").tobytes())
-                f.write(np.rint(rows / factor[:, None]).astype(np.int8).tobytes())
-            else:
-                half = x.astype("<f2")
-                assert np.isfinite(half).all(), name
-                f.write(b"\x00" + half.tobytes())
-        print(path, len(tensors), "tensors", f.tell(), "bytes")
+        f.write(file)
+    print(path, len(tensors), "tensors", len(file), "bytes")
 
 
 def dpdfnet(path):
@@ -254,6 +254,8 @@ def main():
         write(target, voxlock(source), coarse=("block", "voice"))
     elif kind == "wespeaker":
         write(target, wespeaker(source), coarse=("block", "join"))
+    else:
+        sys.exit(f"unknown kind {kind}")
 
 
 if __name__ == "__main__":

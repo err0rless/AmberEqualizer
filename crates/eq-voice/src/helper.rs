@@ -41,7 +41,8 @@ pub(crate) enum Waste {
 pub(crate) enum Outcome {
     Ready(Box<Lock>),
     Identified(Question, Box<Fingerprint>),
-    Learned(Box<Voice>),
+    /// What is known about the voice now, and whether that includes any lesson.
+    Learned(Box<Voice>, bool),
     Done,
 }
 
@@ -100,13 +101,13 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
                 if let Some(user) = &mut user
                     && user.doubt(&voice)
                 {
-                    let _ = outbox.send(Outcome::Learned(user.voice()));
+                    let _ = outbox.send(user.learned());
                 }
                 Some(Outcome::Identified(question, Box::new(voice)))
             }
             Job::Learn(speech) => user.as_mut().and_then(|user| {
                 let learned = user.learn(speech, &speaker);
-                learned.then(|| Outcome::Learned(user.voice()))
+                learned.then(|| user.learned())
             }),
             Job::Discard(waste) => {
                 match waste {
@@ -160,6 +161,10 @@ impl User {
         Box::new(Voice::new(self.enrolled.iter().chain(lessons)))
     }
 
+    fn learned(&self) -> Outcome {
+        Outcome::Learned(self.voice(), !self.lessons.is_empty())
+    }
+
     /// Adds a lesson, but only if it certainly comes from the user: with a wrong
     /// one the extractor would let somebody else pass. Tells whether it did.
     fn learn(&mut self, mut speech: Vec<f32>, speaker: &SpeakerNet) -> bool {
@@ -203,7 +208,6 @@ mod tests {
     use crate::signals::{CHILD, MAN, speech};
 
     #[test]
-    #[cfg_attr(debug_assertions, ignore = "the networks need an optimised build")]
     fn only_speech_of_the_user_is_learned() {
         let speaker = SpeakerNet::new(&Weights::new(models::SPEAKER));
         let own = speech(MAN, 3.0, 16_000.0);

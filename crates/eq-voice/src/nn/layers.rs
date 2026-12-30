@@ -75,6 +75,7 @@ impl Grouped {
 
     pub(crate) fn run(&mut self, x: &[f32], y: &mut [f32]) {
         assert_eq!(x.len(), self.sums.len() / self.padded * self.inputs);
+        assert_eq!(y.len(), self.outputs());
         self.sums.copy_from_slice(&self.bias);
         kernels::add_weighted(&mut self.sums, self.padded, x, &self.weights);
         let sums = self.sums.chunks_exact(self.padded);
@@ -107,15 +108,10 @@ pub(crate) struct Columns {
 
 impl Columns {
     pub(crate) fn new(weights: &Weights, name: &str) -> Self {
-        let (w, b) = (format!("{name}.w"), format!("{name}.b"));
-        let bias = if weights.has(&b) {
-            weights.get(&b)
-        } else {
-            vec![0.0; weights.shape(&w)[0]]
-        };
+        let w = format!("{name}.w");
         Self {
             weights: weights.get(&w),
-            bias,
+            bias: weights.bias(name, weights.shape(&w)[0]),
         }
     }
 

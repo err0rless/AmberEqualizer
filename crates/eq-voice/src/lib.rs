@@ -17,6 +17,7 @@ mod encoder;
 mod enroll;
 mod extractor;
 mod follower;
+mod framing;
 mod helper;
 mod highpass;
 mod judge;
@@ -33,13 +34,16 @@ mod suppressor;
 pub use config::VoiceConfig;
 pub use enroll::{EnrollError, Enroller, SignalProblem};
 pub use print::VoicePrint;
-pub use processor::{LockState, VoiceProcessor, VoiceState, process_recording};
+pub use processor::{LockState, VoiceProcessor, process_recording};
 pub use signals::demo_speech;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 
 /// Audio is processed in frames of this many samples, 10 ms.
 pub const FRAME: usize = 480;
+
+/// Samples of a frame at 16 kHz, the rate of the networks that know voices.
+pub(crate) const NARROW_FRAME: usize = FRAME / decimator::Decimator::FACTOR;
 
 /// The processor could not be started.
 #[derive(Debug)]

@@ -31,6 +31,12 @@ impl Suppressor {
         }
     }
 
+    /// Goes on after a gap, see [`Denoiser::resume`].
+    pub(crate) fn resume(&mut self, before: [&[Complex32]; Self::LOOKAHEAD]) {
+        self.large.resume(before);
+        self.small.resume(before);
+    }
+
     /// Takes the newest spectrum and writes the cleaned one from `LOOKAHEAD`
     /// frames ago.
     pub(crate) fn run(&mut self, spectrum: &[Complex32], clean: &mut [Complex32]) {
