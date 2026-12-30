@@ -22,8 +22,8 @@ Only the layers that are needed are implemented. Each kernel is written once, co
 
 [stream.rs](../../crates/eq-bridge/src/stream.rs) sends a block and plays the earlier one that the app has processed.
 
-- **It waits for one block (10 ms).** The whole delay of a 48 kHz microphone is 40 ms. Devices with blocks shorter than 10 ms leave too little time, so it waits for two.
-- **If waiting one block longer would have saved two blocks within a minute,** it waits one block longer until the stream ends. This includes being a little late all the time. It doesn't count cases where waiting wouldn't help, such as an app that has stopped or a filter that is being rebuilt.
+- **It waits for one block (10 ms).** The whole delay of a 48 kHz microphone is 40 ms. If the blocks of a device are shorter, it waits for as many as make up 10 ms.
+- **If waiting twice as long would have closed two gaps within a minute,** it does so until the stream ends. This includes being a little late all the time. It doesn't count cases where waiting wouldn't help, such as an app that has stopped or a filter that is being rebuilt.
 - **While a block is late,** the previous one is continued backwards and faded out over 8 ms. The original sound isn't used, because it would let the noise through.
 - **The number of gaps** (`MicStatus::gaps`) and the current delay are shown by 'Check' on the Settings page. `scripts/windows-hardware-test.sh measures_gaps` counts gaps with the real networks. Run it with a game open to see the effect of load.
 
