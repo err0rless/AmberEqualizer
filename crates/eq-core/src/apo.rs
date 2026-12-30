@@ -31,6 +31,8 @@ const UNSUPPORTED: [&str; 13] = [
     "elseif:",
     "else:",
 ];
+/// Follows the gain that results from it, which other programs use.
+const AUTO_PREAMP: &str = "# Preamp: auto";
 /// Starts a comment with what the format has no command for.
 const LEVELING: &str = "# Leveling:";
 /// Belongs to the filter in the line above.
@@ -39,6 +41,9 @@ const THRESHOLD: &str = "# Threshold:";
 /// Renders a profile. Disabled bands are kept as `OFF` lines.
 pub fn export(profile: &Profile) -> String {
     let mut out = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
+    if profile.auto_preamp {
+        let _ = writeln!(out, "{AUTO_PREAMP}");
+    }
     if profile.leveling > 0.0 {
         let _ = writeln!(out, "{LEVELING} {:.0} %", profile.leveling * 100.0);
     }
@@ -76,6 +81,7 @@ pub fn parse(text: &str) -> Option<Import> {
     let comma_decimals = uses_comma_decimals(text);
     let mut bands = Vec::new();
     let mut preamp = None;
+    let mut auto_preamp = false;
     let mut leveling = 0.0;
     let (mut skipped, mut limited) = (0, 0);
     let mut after_band = false;
@@ -102,6 +108,8 @@ pub fn parse(text: &str) -> Option<Import> {
                 Some(db) => preamp = Some(preamp.unwrap_or(0.0) + db),
                 None => skipped += 1,
             }
+        } else if line.eq_ignore_ascii_case(AUTO_PREAMP) {
+            auto_preamp = true;
         } else if let Some(body) = filter_body(line) {
             match parse_filter(body, comma_decimals) {
                 Parsed::Band(band, is_limited) if bands.len() < MAX_BANDS => {
@@ -122,6 +130,7 @@ pub fn parse(text: &str) -> Option<Import> {
     if bands.is_empty() {
         return None;
     }
+    let preamp = preamp.filter(|_| !auto_preamp);
     let profile = Profile {
         preamp_db: preamp.unwrap_or(0.0),
         auto_preamp: preamp.is_none(),
@@ -338,6 +347,20 @@ mod tests {
         profile.bands[1].threshold_db = Some(-27.5);
         let import = parse(&export(&profile)).unwrap();
         assert_eq!(import.skipped, 0);
+        assert_eq!(import.profile, profile);
+    }
+
+    #[test]
+    fn the_automatic_preamp_stays_automatic() {
+        let profile = Profile {
+            bands: vec![Band::peak(100.0, 12.0, 1.0), Band::peak(110.0, 15.0, 1.0)],
+            ..Profile::flat()
+        };
+        assert!(profile.auto_preamp);
+        let text = export(&profile);
+        assert!(text.starts_with("Preamp: -2"), "{text}");
+        let import = parse(&text).unwrap();
+        assert_eq!((import.skipped, import.limited), (0, 0));
         assert_eq!(import.profile, profile);
     }
 
