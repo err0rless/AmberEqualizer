@@ -43,11 +43,9 @@ pub enum Outcome {
     OpenSoundSettings,
     StartEnrollment,
     Minimize,
-    Retry,
-    UseDefaultMicrophone,
 }
 
-/// What the output dialog needs to know about the system.
+/// What the dialogs need to know about the system.
 pub struct System<'a> {
     pub devices: &'a [Device],
     pub status: &'a Status,
@@ -248,26 +246,24 @@ fn microphone(ui: &mut Ui, system: &System) -> Outcome {
             device.name
         ),
     );
+    select_device(ui, "Capture devices 탭에서", device).unwrap_or(Outcome::Open)
+}
+
+/// How to install Equalizer APO on a device.
+fn select_device(ui: &mut Ui, place: &str, device: &Device) -> Option<Outcome> {
     ui.add_space(8.0);
     steps(
         ui,
         &[
             "설정 시작을 누르고 관리자 승인을 허용합니다.",
-            &format!(
-                "Capture devices 탭에서 {} 항목을 체크하고 확인을 누릅니다.",
-                device.name
-            ),
-            "재부팅하라는 안내가 나오면 PC를 재부팅합니다.",
+            &format!("{place} {} 항목을 체크하고 확인을 누릅니다.", device.name),
+            "재부팅하라는 안내가 나오면 PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
         ],
     );
-    let start = footer(ui, |ui| {
+    footer(ui, |ui| {
         button(ui, "설정 시작", Emphasis::Primary, true).clicked()
-    });
-    if start {
-        Outcome::OpenDeviceSelector
-    } else {
-        Outcome::Open
-    }
+    })
+    .then_some(Outcome::OpenDeviceSelector)
 }
 
 /// Tells that Equalizer APO is installed on the device.
@@ -517,19 +513,7 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
             device.name
         ),
     );
-    ui.add_space(8.0);
-    steps(
-        ui,
-        &[
-            "설정 시작을 누르고 관리자 승인을 허용합니다.",
-            &format!("목록에서 {} 항목을 체크하고 확인을 누릅니다.", device.name),
-            "재부팅하라는 안내가 나오면 PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
-        ],
-    );
-    footer(ui, |ui| {
-        button(ui, "설정 시작", Emphasis::Primary, true).clicked()
-    })
-    .then_some(Outcome::OpenDeviceSelector)
+    select_device(ui, "목록에서", device)
 }
 
 fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> Option<Outcome> {

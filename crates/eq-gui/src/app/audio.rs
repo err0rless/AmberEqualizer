@@ -16,6 +16,15 @@ impl App {
         })
     }
 
+    /// The device that the user listens to.
+    pub(super) fn output(&self) -> Option<&Device> {
+        let session = &self.model.session;
+        self.devices.iter().find(|d| match session.method {
+            OutputMethod::Apo => d.is_default,
+            OutputMethod::Relay => session.relay_output.as_ref() == Some(&d.id),
+        })
+    }
+
     /// Brings the audio path in line with the session.
     pub(super) fn sync_audio(&mut self, ctx: &Context) {
         // Before the first scan the microphone would seem to be missing.
@@ -71,7 +80,7 @@ impl App {
             OutputMethod::Relay => Mode::Relay {
                 output: wanted.output.clone(),
             },
-            OutputMethod::Unset | OutputMethod::Apo => Mode::Monitor,
+            OutputMethod::Apo => Mode::Monitor,
         });
         let mut result = Ok(());
         if self.backend.apo_installed() {
@@ -168,11 +177,12 @@ impl App {
     /// Continues recordings that run in the background.
     pub(super) fn update_recordings(&mut self, ctx: &Context) {
         let was_recording = self.test.is_recording();
+        self.mic_reached |= was_recording && self.mic_status.streams > 0;
         let config = &self.model.session.microphone.voice;
         let problem = self.test.update(&mut *self.backend, config);
         if was_recording && !self.test.is_recording() && problem.is_none() {
             let set_up = self.voice.is_some() && self.microphone().is_some_and(|d| d.has_apo);
-            self.mic_unreached = set_up && self.mic_status.streams == 0;
+            self.mic_unreached = set_up && !self.mic_reached;
         }
         if let Some(problem) = problem {
             self.notify(ctx, problem, None);

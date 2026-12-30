@@ -202,6 +202,7 @@ impl Test {
     pub fn stop(&mut self) {
         self.playing = None;
         self.recording = None;
+        self.processing = None;
     }
 
     fn start_processing(&mut self, config: VoiceConfig) -> io::Result<()> {

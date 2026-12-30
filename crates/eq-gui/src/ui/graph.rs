@@ -187,9 +187,9 @@ impl Graph {
             self.drag = Some((index, node - origin));
             model.selected_band = Some(index);
         }
-        if !response.dragged() {
-            self.drag = None;
-        }
+        // The band may have been deleted in the meantime.
+        self.drag
+            .take_if(|(index, _)| !response.dragged() || model.selected_band != Some(*index));
         if let (Some((index, offset)), Some(pointer)) = (self.drag, pointer)
             && let Some(band) = model.session.profile.bands.get_mut(index)
         {

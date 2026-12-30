@@ -21,7 +21,8 @@ pub const STRIP_HEIGHT: f32 = 184.0;
 const MIN_COLUMN: f32 = 40.0;
 const MAX_COLUMN: f32 = 92.0;
 const LEVELS_WIDTH: f32 = 252.0;
-const WHEEL_STEP_DB: f32 = 0.5;
+/// Of the wheel and the arrow keys.
+const STEP_DB: f32 = 0.5;
 
 pub fn kind_name(kind: FilterKind) -> &'static str {
     match kind {
@@ -252,7 +253,10 @@ fn band_sliders(ui: &mut Ui, model: &mut Model) {
                 let free = ui.available_width() - width * count as f32;
                 ui.add_space((free / 2.0).max(0.0));
                 for index in 0..count {
-                    band_column(ui, model, index, vec2(width, height));
+                    // The menu of a column can delete its band.
+                    if index < model.session.profile.bands.len() {
+                        band_column(ui, model, index, vec2(width, height));
+                    }
                 }
             });
         });
@@ -267,7 +271,7 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
     let mut gain = band.gain_db;
     let track = rect.shrink2(vec2(0.0, 30.0));
     if band.kind.has_gain() {
-        slider_input(ui, &response, track.height(), ranges::GAIN, &mut gain);
+        slider_input(ui, &response, track.height(), &GAIN, &mut gain);
     }
     if response.clicked() || response.drag_started() || gain != band.gain_db {
         model.selected_band = Some(index);
@@ -319,31 +323,49 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
     response.context_menu(|ui| band_menu(ui, model, index));
 }
 
-/// Relative dragging, wheel, arrow keys and double click to reset.
-fn slider_input(
-    ui: &Ui,
-    response: &Response,
-    height: f32,
+/// How a slider changes its value.
+struct Steps {
     range: RangeInclusive<f32>,
-    gain: &mut f32,
-) {
+    /// Of the wheel and the arrow keys.
+    step: f32,
+    round: fn(f32) -> f32,
+}
+
+const GAIN: Steps = Steps {
+    range: ranges::GAIN,
+    step: STEP_DB,
+    round: tidy_gain,
+};
+const PREAMP: Steps = Steps {
+    range: ranges::PREAMP,
+    ..GAIN
+};
+const PERCENT: Steps = Steps {
+    range: 0.0..=100.0,
+    step: 5.0,
+    round: f32::round,
+};
+
+/// Relative dragging, wheel, arrow keys and double click to reset.
+fn slider_input(ui: &Ui, response: &Response, height: f32, steps: &Steps, value: &mut f32) {
+    let Steps { range, step, round } = steps;
     let id = response.id.with("raw");
     if response.drag_started_by(egui::PointerButton::Primary) {
-        ui.data_mut(|d| d.insert_temp(id, *gain));
+        ui.data_mut(|d| d.insert_temp(id, *value));
     }
     let span = range.end() - range.start();
     if response.dragged_by(egui::PointerButton::Primary) {
-        // The exact position is kept aside, the band gets the rounded value.
-        let raw = ui.data(|d| d.get_temp(id)).unwrap_or(*gain);
+        // The exact position is kept aside, the setting gets the rounded value.
+        let raw = ui.data(|d| d.get_temp(id)).unwrap_or(*value);
         let raw = raw - response.drag_delta().y / height * span;
         ui.data_mut(|d| d.insert_temp(id, raw));
-        *gain = tidy_gain(raw);
+        *value = round(raw);
     }
     if response.double_clicked() {
-        *gain = 0.0;
+        *value = 0.0;
     }
     if response.hovered() {
-        *gain += wheel_notches(ui) * WHEEL_STEP_DB;
+        *value += wheel_notches(ui) * step;
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
     if response.has_focus() {
@@ -353,11 +375,11 @@ fn slider_input(
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
         ui.input(|i| {
-            *gain += i.num_presses(egui::Key::ArrowUp) as f32 * WHEEL_STEP_DB;
-            *gain -= i.num_presses(egui::Key::ArrowDown) as f32 * WHEEL_STEP_DB;
+            *value += i.num_presses(egui::Key::ArrowUp) as f32 * step;
+            *value -= i.num_presses(egui::Key::ArrowDown) as f32 * step;
         });
     }
-    *gain = gain.clamp(*range.start(), *range.end());
+    *value = value.clamp(*range.start(), *range.end());
 }
 
 fn slider_color(on: bool) -> Color32 {
@@ -462,7 +484,7 @@ fn preamp(ui: &mut Ui, model: &mut Model, rect: Rect) {
     let response = ui.interact(body, ui.id().with("preamp"), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::slider(true, effective as f64, "전체 음량"));
     let mut gain = effective;
-    slider_input(ui, &response, body.height(), ranges::PREAMP, &mut gain);
+    slider_input(ui, &response, body.height(), &PREAMP, &mut gain);
     profile.preamp_db = gain;
     let safe = Profile {
         auto_preamp: true,
@@ -498,25 +520,9 @@ fn leveling(ui: &mut Ui, model: &mut Model, rect: Rect) {
     let body = labelled(ui, rect, "작은 소리 키우기", &value);
     let response = ui.interact(rect, ui.id().with("leveling"), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::slider(true, *amount as f64, "작은 소리 키우기"));
-    let id = response.id.with("percent");
     let mut percent = *amount * 100.0;
-    if response.drag_started() {
-        ui.data_mut(|d| d.insert_temp(id, percent));
-    }
-    if response.dragged() {
-        let raw: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(percent);
-        let raw = raw - response.drag_delta().y / body.height() * 100.0;
-        ui.data_mut(|d| d.insert_temp(id, raw));
-        percent = raw.round();
-    }
-    if response.double_clicked() {
-        percent = 0.0;
-    }
-    if response.hovered() {
-        percent += wheel_notches(ui) * 5.0;
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-    }
-    *amount = percent.clamp(0.0, 100.0) / 100.0;
+    slider_input(ui, &response, body.height(), &PERCENT, &mut percent);
+    *amount = percent / 100.0;
     let color = slider_color(enabled && *amount > 0.0);
     paint_slider(ui, body, Some(*amount), 0.0, color);
     focus_ring(ui, &response, rect);
@@ -554,7 +560,7 @@ fn output_meter(ui: &mut Ui, meter: &LevelMeter, rect: Rect) {
 /// Gain change used by keyboard shortcuts.
 pub fn nudge(band: &mut Band, steps: f32) {
     if band.kind.has_gain() {
-        let gain = band.gain_db + steps * WHEEL_STEP_DB;
+        let gain = band.gain_db + steps * STEP_DB;
         band.gain_db = gain.clamp(*ranges::GAIN.start(), *ranges::GAIN.end());
     }
 }

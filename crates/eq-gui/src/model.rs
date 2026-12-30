@@ -18,9 +18,8 @@ pub const NEUTRAL: &str = "factory.flat";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputMethod {
-    /// The user has not decided yet.
     #[default]
-    Unset,
+    #[serde(alias = "unset")]
     Apo,
     Relay,
 }
@@ -43,7 +42,7 @@ impl Default for Session {
             enabled: true,
             profile: Profile::flat(),
             preset_id: Some(NEUTRAL.into()),
-            method: OutputMethod::Unset,
+            method: OutputMethod::default(),
             relay_output: None,
             microphone: Microphone::default(),
         }
@@ -76,6 +75,8 @@ pub struct Model {
     committed: Snapshot,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// Changes with every step in the history.
+    revision: u64,
 }
 
 impl Model {
@@ -106,7 +107,7 @@ impl Model {
             saved_session: session.clone(),
             committed: Snapshot {
                 profile: session.profile.clone(),
-                preset_id: session.preset_id.clone(),
+                preset_id: None,
             },
             session,
             presets_unsaved: false,
@@ -116,6 +117,7 @@ impl Model {
             dir: dir.into(),
             undo: Vec::new(),
             redo: Vec::new(),
+            revision: 0,
         };
         if this.preset().is_none() {
             this.session.preset_id = None;
@@ -143,15 +145,18 @@ impl Model {
 
     /// Saves the session and presets that could not be saved before.
     pub fn save_session(&mut self) -> std::io::Result<()> {
-        if self.presets_unsaved {
-            self.save_library()?;
-        }
+        let presets = if self.presets_unsaved {
+            self.save_library()
+        } else {
+            Ok(())
+        };
+        // One file that cannot be written is no reason to lose the other.
         if self.session != self.saved_session {
             let path = self.target(SESSION)?;
             write_json(&path, &self.session)?;
             self.saved_session = self.session.clone();
         }
-        Ok(())
+        presets
     }
 
     fn save_library(&mut self) -> std::io::Result<()> {
@@ -345,6 +350,13 @@ impl Model {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.revision += 1;
+    }
+
+    /// Identifies the current state in the history, or nothing in the middle of an
+    /// edit.
+    pub fn revision(&self) -> Option<u64> {
+        (!self.has_uncommitted()).then_some(self.revision)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -357,6 +369,7 @@ impl Model {
 
     pub fn undo(&mut self) -> std::io::Result<()> {
         self.commit();
+        self.revision += 1;
         match self.undo.pop() {
             Some(Step::Edit(previous)) => {
                 self.redo.push(Step::Edit(self.committed.clone()));
@@ -374,6 +387,7 @@ impl Model {
 
     pub fn redo(&mut self) -> std::io::Result<()> {
         self.commit();
+        self.revision += 1;
         match self.redo.pop() {
             Some(Step::Edit(next)) => {
                 self.undo.push(Step::Edit(self.committed.clone()));
@@ -547,6 +561,29 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn unwritable_presets_do_not_keep_the_session_from_being_saved() {
+        let (mut m, dir) = model("half");
+        // A directory with content cannot be replaced by a file.
+        std::fs::create_dir_all(dir.join(PRESETS).join("x")).unwrap();
+        assert!(m.save_as("x").is_err());
+        m.session.enabled = false;
+        assert!(m.save_session().is_err());
+        assert!(!Model::load(&dir).0.session.enabled);
+    }
+
+    #[test]
+    fn sessions_of_the_first_version_can_be_read() {
+        let (_, dir) = model("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"method":"unset","enabled":false}"#;
+        std::fs::write(dir.join(SESSION), old).unwrap();
+        let (m, problems) = Model::load(&dir);
+        assert!(problems.is_empty());
+        assert_eq!(m.session.method, OutputMethod::Apo);
+        assert!(!m.session.enabled);
     }
 
     #[test]

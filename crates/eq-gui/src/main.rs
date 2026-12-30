@@ -25,6 +25,15 @@ fn main() -> eframe::Result {
     let Some(_instance) = platform::SingleInstance::acquire(TITLE) else {
         return Ok(());
     };
+    let result = run();
+    #[cfg(windows)]
+    if let Err(e) = &result {
+        platform::show_error(TITLE, &format!("시작하지 못했습니다: {e}"));
+    }
+    result
+}
+
+fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)

@@ -119,7 +119,7 @@ fn factory_presets() -> Vec<Preset> {
             "night",
             "야간 게임",
             game,
-            "큰 소리는 줄이고 작은 소리는 잘 들리게 합니다",
+            "저음을 줄이고 작은 소리는 잘 들리게 합니다",
             leveled(
                 0.5,
                 bands(&[

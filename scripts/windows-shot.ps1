@@ -20,7 +20,8 @@ public static class U {
 }
 "@
 [void][U]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process rust-eq -ErrorAction Stop | Select-Object -First 1 }
+$p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process rust-eq -ErrorAction Stop | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Select-Object -First 1 }
+if (-not $p) { throw "the development instance is not running" }
 $h = $p.MainWindowHandle
 if ($h -eq [IntPtr]::Zero) { throw "no window" }
 if ($Width) { [void][U]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x16); Start-Sleep -Milliseconds 400 }

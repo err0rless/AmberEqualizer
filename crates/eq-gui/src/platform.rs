@@ -7,11 +7,11 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWN
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    FindWindowW, IsIconic, MB_ICONERROR, MessageBoxW, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
 use windows::core::{HSTRING, w};
 use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
 use crate::theme;
 
@@ -40,6 +40,22 @@ impl SingleInstance {
     }
 }
 
+/// There is no console and maybe no window that could tell it.
+pub fn show_error(title: &str, text: &str) {
+    // SAFETY: plain call with valid strings.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_ICONERROR,
+        );
+    }
+}
+
+/// Where the task manager keeps which entries of `RUN_KEY` it has switched off.
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 fn autostart_command() -> io::Result<String> {
@@ -53,19 +69,27 @@ pub fn autostart() -> bool {
     let entry = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(RUN_KEY)
         .and_then(|key| key.get_value::<String, _>(crate::TITLE));
-    matches!((entry, autostart_command()), (Ok(entry), Ok(own)) if entry == own)
+    let switched_off = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(APPROVED_KEY)
+        .and_then(|key| key.get_raw_value(crate::TITLE))
+        .is_ok_and(|value| value.bytes.first().is_some_and(|flags| flags % 2 == 1));
+    !switched_off && matches!((entry, autostart_command()), (Ok(entry), Ok(own)) if entry == own)
 }
 
 pub fn set_autostart(on: bool) -> io::Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
-    if on {
-        key.set_value(crate::TITLE, &autostart_command()?)
-    } else {
-        match key.delete_value(crate::TITLE) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = user.create_subkey(RUN_KEY)?;
+    let delete = |key: &RegKey| match key.delete_value(crate::TITLE) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    if !on {
+        return delete(&key);
     }
+    if let Ok(approved) = user.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
+        delete(&approved)?;
+    }
+    key.set_value(crate::TITLE, &autostart_command()?)
 }
 
 /// Makes the title bar part of the app surface (Windows 11).

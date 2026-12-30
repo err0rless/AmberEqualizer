@@ -1,4 +1,5 @@
 mod audio;
+mod notices;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -7,8 +8,8 @@ use std::io;
 use std::path::Path;
 
 use eframe::egui::{
-    self, CentralPanel, Context, CornerRadius, Frame, Key, KeyboardShortcut, Margin, Modifiers,
-    SidePanel, Stroke, TopBottomPanel, ViewportCommand,
+    self, CentralPanel, Context, CornerRadius, Event, Frame, Key, KeyboardShortcut, Margin,
+    Modifiers, SidePanel, Stroke, TopBottomPanel, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Profile};
@@ -59,7 +60,8 @@ struct Toast {
 }
 
 enum ToastUndo {
-    LastEdit,
+    /// The last edit, with the revision after it.
+    Edit(Option<u64>),
     /// Id of the preset.
     Deleted(String),
 }
@@ -82,7 +84,9 @@ pub struct App {
     test: Test,
     enrollment: Option<Enrollment>,
     enroll_error: Option<String>,
-    /// A recording did not reach the plugin although it is set up.
+    /// The current recording has reached the plugin.
+    mic_reached: bool,
+    /// The last one did not although the plugin is set up.
     mic_unreached: bool,
     autostart: bool,
 
@@ -94,7 +98,7 @@ pub struct App {
     comparing: bool,
     /// Settings of the running microphone filter.
     voice: Option<VoiceConfig>,
-    /// Session as of the previous frame and when it last changed.
+    /// The profile of the previous frame and when it last changed.
     last_profile: Profile,
     changed_at: f64,
     /// Not to be saved again before this time.
@@ -118,11 +122,7 @@ pub struct App {
 impl App {
     pub fn new(ctx: &Context, dir: &Path, backend: Box<dyn Backend>) -> Self {
         theme::apply(ctx);
-        let (mut model, problems) = Model::load(dir);
-        // The recommended method needs no decision, only its setup.
-        if model.session.method == OutputMethod::Unset {
-            model.session.method = OutputMethod::Apo;
-        }
+        let (model, problems) = Model::load(dir);
         let needs_install = model.session.method == OutputMethod::Apo && !backend.apo_installed();
         Self {
             last_profile: model.session.profile.clone(),
@@ -137,6 +137,7 @@ impl App {
             test: Test::default(),
             enrollment: None,
             enroll_error: None,
+            mic_reached: false,
             mic_unreached: false,
             autostart: backend.autostart(),
             apo_error: None,
@@ -174,6 +175,8 @@ impl App {
     // --- Actions ---------------------------------------------------------
 
     fn open(&mut self, dialog: Dialog) {
+        // It would go on behind another dialog.
+        self.enrollment = None;
         self.dialog = Some(dialog);
         self.dialog_is_new = true;
     }
@@ -218,11 +221,8 @@ impl App {
                 let loses_edits = self.model.preset().is_some() && self.model.is_modified();
                 self.step(|m| m.select_preset(&id));
                 if loses_edits {
-                    self.notify(
-                        ctx,
-                        "저장하지 않은 변경을 닫았습니다",
-                        Some(ToastUndo::LastEdit),
-                    );
+                    let undo = ToastUndo::Edit(self.model.revision());
+                    self.notify(ctx, "저장하지 않은 변경을 닫았습니다", Some(undo));
                 } else {
                     // The way back to a deleted preset stays open.
                     self.toast
@@ -283,6 +283,12 @@ impl App {
             if import.skipped > 0 {
                 text += &format!(" (지원하지 않는 {}줄은 제외)", import.skipped);
             }
+            if import.limited > 0 {
+                text += &format!(
+                    ". {}개는 범위(±15 dB)를 넘어 원래와 소리가 다를 수 있습니다",
+                    import.limited
+                );
+            }
             self.notify(ctx, text, None);
         }
     }
@@ -312,8 +318,14 @@ impl App {
         let pressed = |modifiers, key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)))
         };
+        // Alt+Space opens the menu of the window, and holding the key must not
+        // switch back and forth.
+        let space = || {
+            let is_space = |event: &Event| matches!(event, Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none());
+            ctx.input(|i| i.events.iter().any(is_space))
+        };
         if self.page == Page::Microphone {
-            if ctx.memory(|m| m.focused().is_none()) && pressed(Modifiers::NONE, Key::Space) {
+            if ctx.memory(|m| m.focused().is_none()) && space() {
                 self.model.session.microphone.enabled ^= true;
             }
             return;
@@ -334,7 +346,7 @@ impl App {
             return;
         }
         let pressed = |key| pressed(Modifiers::NONE, key);
-        if pressed(Key::Space) {
+        if space() {
             self.model.session.enabled ^= true;
         }
         let Some(index) = self.model.selected_band else {
@@ -404,8 +416,6 @@ impl App {
                     Err(e) => self.enroll_error = Some(e),
                 }
             }
-            Outcome::Retry => self.apo_error = self.apo_error.take().map(|(e, _)| (e, 0.0)),
-            Outcome::UseDefaultMicrophone => self.model.session.microphone.device = None,
             Outcome::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Outcome::SaveAs(name) => {
                 let result = self.step(|m| m.save_as(&name));

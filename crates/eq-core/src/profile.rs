@@ -120,7 +120,7 @@ impl Default for Profile {
 }
 
 impl Profile {
-    pub const DEFAULT_FREQS: [f32; 10] = [
+    const DEFAULT_FREQS: [f32; 10] = [
         31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0,
     ];
 
@@ -159,7 +159,7 @@ impl Profile {
     }
 
     /// Highest point of the curve, never below 0 dB.
-    pub fn peak_gain_db(&self, sample_rate: f32) -> f32 {
+    fn peak_gain_db(&self, sample_rate: f32) -> f32 {
         let active: Vec<Coeffs> = self
             .bands
             .iter()

@@ -50,7 +50,7 @@ impl App {
         let name = self
             .microphone()
             .map_or("마이크 없음".into(), |d| d.name.clone());
-        let ok = self.mic_notice().is_none();
+        let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
         let response = header_button(ui, &name, Icon::Mic, color).on_hover_text("마이크 선택");
         let device = &mut self.model.session.microphone.device;
@@ -67,16 +67,7 @@ impl App {
 
     /// Shows where the sound goes and opens the output dialog.
     pub(super) fn output_button(&mut self, ui: &mut Ui) {
-        let default = self.devices.iter().find(|d| d.is_default);
-        let device = match self.model.session.method {
-            OutputMethod::Relay => {
-                let id = self.model.session.relay_output.as_ref();
-                self.devices.iter().find(|d| Some(&d.id) == id)
-            }
-            _ => default,
-        };
-        let text = match (self.model.session.method, device) {
-            (OutputMethod::Unset, _) => "출력 설정".into(),
+        let text = match (self.model.session.method, self.output()) {
             (_, None) => "장치 없음".into(),
             (OutputMethod::Apo, Some(d)) => d.name.clone(),
             (OutputMethod::Relay, Some(d)) if self.status.state == State::Relaying => {
@@ -93,131 +84,8 @@ impl App {
         }
     }
 
-    /// The reason why the microphone would not be filtered, with a remedy.
-    pub(super) fn mic_notice(&self) -> Option<(String, &'static str, Outcome)> {
-        if !self.model.session.microphone.enabled {
-            return None;
-        }
-        let setup = "설정하기";
-        if !self.backend.apo_installed() {
-            return Some((
-                "아직 마이크에 적용되지 않습니다. Equalizer APO를 설치하세요.".into(),
-                setup,
-                Outcome::Open,
-            ));
-        }
-        let Some(device) = self.microphone() else {
-            // The chosen one is missing, the default one may be there.
-            return Some(if self.microphones.is_empty() {
-                (
-                    "마이크가 연결되어 있지 않습니다.".into(),
-                    "소리 설정 열기",
-                    Outcome::OpenSoundSettings,
-                )
-            } else {
-                (
-                    "선택한 마이크가 연결되어 있지 않습니다.".into(),
-                    "기본 마이크 사용",
-                    Outcome::UseDefaultMicrophone,
-                )
-            });
-        };
-        if !device.has_apo {
-            return Some((
-                format!(
-                    "아직 마이크에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
-                    device.name
-                ),
-                setup,
-                Outcome::Open,
-            ));
-        }
-        if let Some(notice) = self.apo_notice() {
-            return Some(notice);
-        }
-        if self.voice_status.failed {
-            return Some((
-                "소음 제거를 시작하지 못해 마이크 소리가 그대로 전달됩니다. 앱을 다시 시작하세요."
-                    .into(),
-                "종료",
-                Outcome::Quit,
-            ));
-        }
-        self.mic_unreached.then(|| {
-            (
-                "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.".into(),
-                "설정 보기",
-                Outcome::Open,
-            )
-        })
-    }
-
-    pub(super) fn apo_notice(&self) -> Option<(String, &'static str, Outcome)> {
-        let (reason, _) = self.apo_error.as_ref()?;
-        Some((
-            format!("설정을 저장하지 못해 적용되지 않았습니다: {reason}"),
-            "다시 시도",
-            Outcome::Retry,
-        ))
-    }
-
-    /// The reason why the user would not hear the equalizer, with a remedy.
-    pub(super) fn notice(&self) -> Option<(String, &'static str, Outcome)> {
-        let setup = "설정하기";
-        match self.model.session.method {
-            OutputMethod::Unset => None,
-            OutputMethod::Apo if !self.backend.apo_installed() => Some((
-                "아직 소리에 적용되지 않습니다. Equalizer APO를 설치하세요.".into(),
-                setup,
-                Outcome::Open,
-            )),
-            OutputMethod::Apo => {
-                let device = self.devices.iter().find(|d| d.is_default)?;
-                if device.has_apo {
-                    return self.apo_notice();
-                }
-                Some((
-                    format!(
-                        "아직 소리에 적용되지 않습니다. {}에 한 번만 설정하면 됩니다.",
-                        device.name
-                    ),
-                    setup,
-                    Outcome::Open,
-                ))
-            }
-            OutputMethod::Relay => match &self.status.state {
-                State::NoOutput => Some((
-                    "듣는 장치를 찾을 수 없습니다. 장치를 선택하세요.".into(),
-                    setup,
-                    Outcome::Open,
-                )),
-                State::SameDevice => Some((
-                    "Windows 기본 출력이 듣는 장치와 같아 중계할 수 없습니다. 기본 출력을 다른 장치로 바꾸세요."
-                        .into(),
-                    "소리 설정 열기",
-                    Outcome::OpenSoundSettings,
-                )),
-                State::NoDefaultDevice => Some((
-                    "Windows에 출력 장치가 없습니다.".into(),
-                    "소리 설정 열기",
-                    Outcome::OpenSoundSettings,
-                )),
-                State::Failed(reason) => Some((
-                    format!("중계하지 못했습니다. 재시도 중입니다: {reason}"),
-                    setup,
-                    Outcome::Open,
-                )),
-                State::Starting | State::Monitoring | State::Relaying => None,
-            },
-        }
-    }
-
     pub(super) fn banner(&mut self, ui: &mut Ui) {
-        let (notice, dialog) = match self.page {
-            Page::Sound => (self.notice(), Dialog::Output),
-            Page::Microphone => (self.mic_notice(), Dialog::Microphone),
-        };
-        let Some((text, label, outcome)) = notice else {
+        let Some(notice) = self.notice() else {
             return;
         };
         Frame::new()
@@ -229,14 +97,12 @@ impl App {
                     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
                     paint_icon(ui, rect, Icon::Warning, theme::WARNING);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = notice.remedy.label();
                         if button(ui, label, Emphasis::Normal, true).clicked() {
-                            match outcome {
-                                Outcome::Open => self.open(dialog),
-                                other => self.outcome(ui.ctx(), other),
-                            }
+                            self.remedy(ui.ctx(), notice.remedy);
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(egui::Label::new(text).truncate());
+                            ui.add(egui::Label::new(notice.text).truncate());
                         });
                     });
                 });
@@ -277,7 +143,7 @@ impl App {
                 {
                     let id = self.model.session.preset_id.clone().unwrap_or_default();
                     self.step(|m| m.select_preset(&id));
-                    let undo = Some(ToastUndo::LastEdit);
+                    let undo = Some(ToastUndo::Edit(self.model.revision()));
                     self.notify(&ctx, "변경을 모두 취소했습니다", undo);
                 }
                 let session = &self.model.session;
@@ -332,7 +198,7 @@ impl App {
         ui.spacing_mut().item_spacing.y = 12.0;
         self.banner(ui);
         let view = microphone::View {
-            notice: self.mic_notice().is_some(),
+            notice: self.notice().is_some(),
             in_use: self.mic_status.streams > 0,
             lock: self.voice_status.lock,
             device: self.microphone().map(|d| d.name.clone()),
@@ -363,7 +229,10 @@ impl App {
                 self.report(ui.ctx(), "자동 시작을 바꾸지 못했습니다", result);
                 return;
             }
-            microphone::Action::Record => self.test.record(backend, &device),
+            microphone::Action::Record => {
+                self.mic_reached = false;
+                self.test.record(backend, &device)
+            }
             microphone::Action::Stop => {
                 self.test.stop();
                 Ok(())
@@ -378,7 +247,13 @@ impl App {
 
     pub(super) fn show_toast(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
-        let Some(toast) = self.toast.take_if(|t| t.until > now) else {
+        // After another edit the button would undo that one.
+        let revision = self.model.revision();
+        let is_valid = |toast: &mut Toast| {
+            toast.until > now
+                && !matches!(toast.undo, Some(ToastUndo::Edit(at)) if at.is_none() || at != revision)
+        };
+        let Some(toast) = self.toast.take_if(is_valid) else {
             self.toast = None;
             return;
         };
@@ -413,7 +288,7 @@ impl App {
             return;
         }
         match toast.undo {
-            Some(ToastUndo::LastEdit) => self.undo(ctx),
+            Some(ToastUndo::Edit(_)) => self.undo(ctx),
             Some(ToastUndo::Deleted(id)) => {
                 let result = self.model.restore_deleted(&id);
                 self.report(ctx, "복원하지 못했습니다", result);

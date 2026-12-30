@@ -248,7 +248,7 @@ pub fn labelled_icon_button(
     .inner
 }
 
-/// A horizontal slider from 0 to 1 in percent steps.
+/// A horizontal slider from 0 to 1 in percent steps. The wheel scrolls the page.
 pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
     const HANDLE: f32 = 10.0;
     let size = vec2(ui.available_width(), 24.0);
@@ -257,9 +257,6 @@ pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
     let before = *value;
     if let Some(pointer) = response.interact_pointer_pos() {
         *value = (pointer.x - track.left()) / track.width();
-    }
-    if response.hovered() {
-        *value += wheel_notches(ui) * 0.05;
     }
     if response.has_focus() {
         let filter = egui::EventFilter {

@@ -560,3 +560,98 @@ fn authors_of_the_networks_are_named() {
     ui.click("닫기");
     assert!(ui.harness.query_by_label("DPDFNet · 소음 제거").is_none());
 }
+
+fn secondary_click(ui: &mut Ui, pos: Pos2) {
+    ui.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        ui.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    ui.run();
+}
+
+#[test]
+fn bands_can_be_deleted_from_both_menus() {
+    let mut ui = Ui::new("menus");
+    let slider = ui.center("250 Hz 주변만");
+    secondary_click(&mut ui, slider);
+    ui.click("삭제");
+    assert_eq!(ui.gains().len(), 9);
+    let node = ui.node(1000.0, 0.0);
+    secondary_click(&mut ui, node);
+    ui.click("삭제");
+    assert_eq!(ui.gains().len(), 8);
+}
+
+#[test]
+fn deleting_a_dragged_band_leaves_the_others_alone() {
+    let mut ui = Ui::new("drag-delete");
+    let from = ui.node(1000.0, 0.0);
+    ui.event(Event::PointerMoved(from));
+    ui.button(from, true);
+    ui.event(Event::PointerMoved(from + vec2(5.0, -20.0)));
+    ui.event(Event::PointerMoved(from + vec2(5.0, -30.0)));
+    ui.key(Modifiers::NONE, Key::Delete);
+    ui.event(Event::PointerMoved(from + vec2(5.0, -31.0)));
+    assert_eq!(ui.app().model.session.profile.bands[5].freq, 2000.0);
+}
+
+#[test]
+fn space_switches_once_and_only_without_modifiers() {
+    let mut ui = Ui::new("space");
+    ui.key(Modifiers::ALT, Key::Space);
+    assert!(ui.app().model.session.enabled);
+    for _ in 0..5 {
+        ui.event(Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        assert!(!ui.app().model.session.enabled);
+    }
+}
+
+#[test]
+fn a_toast_never_undoes_a_later_edit() {
+    let mut ui = Ui::new("toast");
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, -20.0));
+    let edited = ui.gains();
+    ui.click("록");
+    ui.click("실행 취소");
+    assert_eq!(ui.gains(), edited);
+
+    ui.click("록");
+    ui.drag(at, vec2(0.0, -10.0));
+    assert!(ui.harness.query_by_label("실행 취소").is_none());
+}
+
+#[test]
+fn leveling_can_be_set_with_the_keyboard() {
+    let mut ui = Ui::new("leveling-keys");
+    ui.harness.get_by_label("작은 소리 키우기").focus();
+    ui.run();
+    ui.key(Modifiers::NONE, Key::ArrowUp);
+    assert_eq!(ui.app().model.session.profile.leveling, 0.05);
+}
+
+#[test]
+fn the_wheel_scrolls_the_microphone_page() {
+    let mut ui = microphone_page("wheel");
+    let at = ui.center("소음 제거 강도");
+    ui.event(Event::PointerMoved(at));
+    ui.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, -3.0),
+        modifiers: Modifiers::NONE,
+    });
+    ui.run();
+    let voice = &ui.app().model.session.microphone.voice;
+    assert_eq!(voice.suppression, 1.0);
+}

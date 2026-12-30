@@ -8,15 +8,15 @@ use crate::{Band, FilterKind};
 /// as the frequency is below half the sample rate. Only here it is limited to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Coeffs {
-    pub b0: f64,
-    pub b1: f64,
-    pub b2: f64,
-    pub a1: f64,
-    pub a2: f64,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
 }
 
 impl Coeffs {
-    pub const IDENTITY: Self = Self {
+    pub(crate) const IDENTITY: Self = Self {
         b0: 1.0,
         b1: 0.0,
         b2: 0.0,

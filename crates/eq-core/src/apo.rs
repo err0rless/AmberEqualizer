@@ -10,11 +10,19 @@ pub struct Import {
     pub profile: Profile,
     /// Active lines that could not be represented.
     pub skipped: usize,
+    /// Bands with a gain beyond our range, which is cut off there.
+    pub limited: usize,
 }
+
+/// Starts a comment with what the format has no command for.
+const LEVELING: &str = "# Leveling:";
 
 /// Renders a profile. Disabled bands are kept as `OFF` lines.
 pub fn export(profile: &Profile) -> String {
     let mut out = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
+    if profile.leveling > 0.0 {
+        let _ = writeln!(out, "{LEVELING} {:.0} %", profile.leveling * 100.0);
+    }
     for (i, band) in profile.bands.iter().enumerate() {
         out += &filter_line(i + 1, band);
     }
@@ -46,7 +54,8 @@ pub fn parse(text: &str) -> Option<Import> {
     let comma_decimals = uses_comma_decimals(text);
     let mut bands = Vec::new();
     let mut preamp = None;
-    let mut skipped = 0;
+    let mut leveling = 0.0;
+    let (mut skipped, mut limited) = (0, 0);
 
     for line in text.lines().map(str::trim) {
         if let Some(value) = strip_prefix_ignore_case(line, "preamp:") {
@@ -61,10 +70,16 @@ pub fn parse(text: &str) -> Option<Import> {
             }
         } else if let Some(body) = filter_body(line) {
             match parse_filter(body, comma_decimals) {
-                Parsed::Band(band) if bands.len() < MAX_BANDS => bands.push(band),
+                Parsed::Band(band, gain) if bands.len() < MAX_BANDS => {
+                    limited += (band.kind.has_gain() && band.gain_db != gain) as usize;
+                    bands.push(band);
+                }
                 Parsed::Empty => {}
                 _ => skipped += 1,
             }
+        } else if let Some(value) = strip_prefix_ignore_case(line, LEVELING) {
+            let percent = value.split_whitespace().next();
+            leveling = percent.and_then(|v| number(v, false)).unwrap_or(0.0) / 100.0;
         } else if ["graphiceq:", "include:", "convolution:", "channel:"]
             .iter()
             .any(|p| strip_prefix_ignore_case(line, p).is_some())
@@ -79,16 +94,18 @@ pub fn parse(text: &str) -> Option<Import> {
         profile: Profile {
             preamp_db: preamp.unwrap_or(0.0),
             auto_preamp: preamp.is_none(),
-            leveling: 0.0,
+            leveling,
             bands,
         }
         .sanitized(),
         skipped,
+        limited,
     })
 }
 
 enum Parsed {
-    Band(Band),
+    /// The gain is the one in the file.
+    Band(Band, f32),
     Empty,
     Unsupported,
 }
@@ -215,7 +232,7 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
     }
     let mut band = Band::new(kind, freq, gain, q);
     band.enabled = state.eq_ignore_ascii_case("on");
-    Parsed::Band(band)
+    Parsed::Band(band, gain)
 }
 
 fn is_shelf(kind: FilterKind) -> bool {
@@ -246,7 +263,7 @@ mod tests {
         let mut profile = Profile {
             preamp_db: -5.5,
             auto_preamp: false,
-            leveling: 0.0,
+            leveling: 0.35,
             bands: FilterKind::ALL
                 .into_iter()
                 .map(|k| {
@@ -259,6 +276,16 @@ mod tests {
         let import = parse(&export(&profile)).unwrap();
         assert_eq!(import.skipped, 0);
         assert_eq!(import.profile, profile);
+    }
+
+    #[test]
+    fn tells_about_values_beyond_the_range() {
+        let import = parse(
+            "Filter 1: ON PK Fc 100 Hz Gain -19 dB Q 1\nFilter 2: ON PK Fc 200 Hz Gain 9 dB Q 1",
+        )
+        .unwrap();
+        assert_eq!(import.limited, 1);
+        assert_eq!(import.profile.bands[0].gain_db, -15.0);
     }
 
     #[test]
