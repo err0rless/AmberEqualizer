@@ -169,9 +169,6 @@ fn meter(ui: &Ui, slider: Rect, peak: f32, muted: bool) {
     );
     let t = (eq_core::gain_to_db(peak) / -FLOOR_DB + 1.0).clamp(0.0, 1.0);
     let t = if muted { 0.0 } else { t };
-    let t = ui
-        .ctx()
-        .animate_value_with_time(ui.id().with(("meter", slider.top() as i32)), t, 0.08);
     let mut filled = track;
     filled.max.x = track.left() + track.width() * t;
     let round = CornerRadius::same(1);

@@ -144,10 +144,12 @@ impl App {
         let silent = match self.page {
             Page::Sound => silent,
             Page::Microphone => self.mic_status.streams == 0 && !self.test.is_active(),
-            Page::Volume => self.mixing.status.channels.iter().all(|c| c.peak < 1e-4),
+            Page::Volume => self.mixing.is_silent(),
             Page::Games | Page::Settings => true,
         };
         let interval = match (focused, silent) {
+            // As often as there are new levels.
+            (true, false) if self.page == Page::Volume => Duration::from_millis(33),
             (true, false) => Duration::from_millis(16),
             (true, true) => Duration::from_millis(100),
             (false, false) => Duration::from_millis(66),

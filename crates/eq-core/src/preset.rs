@@ -73,7 +73,7 @@ fn factory_presets() -> Vec<Preset> {
             "fps",
             "발소리 강조",
             game,
-            "폭발음이 날 때만 저음을 줄이고 작은 소리를 키웁니다",
+            "폭발음이 클 때만 줄이고 작은 소리를 키웁니다",
             leveled(
                 0.35,
                 dynamic(
@@ -97,7 +97,7 @@ fn factory_presets() -> Vec<Preset> {
             "overwatch",
             "오버워치",
             game,
-            "폭발음이 날 때만 저음을 줄이고 발소리와 대사를 또렷하게 합니다",
+            "폭발음이 클 때만 줄이고 발소리와 대사를 살립니다",
             leveled(
                 0.2,
                 dynamic(
@@ -114,7 +114,7 @@ fn factory_presets() -> Vec<Preset> {
             "battlegrounds",
             "배틀그라운드",
             game,
-            "차량과 폭격이 시끄러울 때만 저음을 줄이고 발소리를 키웁니다",
+            "차량과 폭격이 클 때만 줄이고 발소리를 키웁니다",
             leveled(
                 0.15,
                 dynamic(

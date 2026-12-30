@@ -22,6 +22,14 @@ pub(super) struct Mixing {
     /// Moved by the user, but Windows has not confirmed it yet.
     moved: Volumes,
     faces: BTreeMap<String, Face>,
+    /// Peaks that fall slowly, for the display.
+    peaks: BTreeMap<String, f32>,
+}
+
+impl Mixing {
+    pub(super) fn is_silent(&self) -> bool {
+        self.peaks.values().all(|peak| *peak < 1e-3)
+    }
 }
 
 impl App {
@@ -29,7 +37,7 @@ impl App {
         self.model.session.games.active().map(|g| &g.volumes)
     }
 
-    pub(super) fn update_mixer(&mut self) {
+    pub(super) fn update_mixer(&mut self, ctx: &Context) {
         let is_shown = self.visible && self.page == Page::Volume;
         let pace = if is_shown {
             Pace::Fast
@@ -48,6 +56,11 @@ impl App {
         }
         let mixing = &mut self.mixing;
         mixing.status = status;
+        let rest = 0.05f32.powf(ctx.input(|i| i.stable_dt).min(0.25));
+        for channel in &mixing.status.channels {
+            let shown = mixing.peaks.entry(channel.program.clone()).or_default();
+            *shown = channel.peak.max(*shown * rest);
+        }
         mixing.moved.clear();
         let channels = &mixing.status.channels;
         // A program that starts again gets its volume again.
@@ -139,7 +152,7 @@ impl App {
                     name: name_of(program),
                     icon: self.mixing.faces.get(program).and_then(|f| f.icon.as_ref()),
                     level: moved.unwrap_or_else(|| session.mixer.chosen(volumes, channel)),
-                    peak: channel.peak,
+                    peak: self.mixing.peaks.get(program).copied().unwrap_or(0.0),
                     is_active: channel.is_active,
                     state: if session.mixer.is_lowered(program, calling) {
                         "통화 중이라 줄였습니다"

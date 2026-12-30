@@ -371,9 +371,15 @@ impl App {
             return;
         };
         ctx.request_repaint_after(Duration::from_secs_f64(toast.until - now));
+        let (anchor, offset) = if self.page == Page::Sound {
+            // On the upper part of the graph, there are controls everywhere else.
+            (egui::Align2::CENTER_TOP, vec2(124.0, 140.0))
+        } else {
+            (egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        };
         let undo = egui::Area::new("toast".into())
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+            .anchor(anchor, offset)
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(theme::HOVER)

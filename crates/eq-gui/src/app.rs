@@ -501,7 +501,7 @@ impl App {
         self.poll_audio(ctx, hidden);
         self.handle_close(ctx);
         self.follow_games(ctx);
-        self.update_mixer();
+        self.update_mixer(ctx);
         self.update_recordings(ctx);
         self.update_check();
         self.update_measuring(ctx);
