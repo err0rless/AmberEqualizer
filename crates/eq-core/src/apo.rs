@@ -279,26 +279,8 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
         q = Some(0.5 / (std::f32::consts::LN_2 / 2.0 * octaves).sinh());
     }
     if kind.is_shelf() {
-        let slope = slope(rest, comma_decimals);
-        // How far the slope is from the steepest one without a bump.
-        let a = 10f32.powf(gain / 40.0);
-        let spread = a + 1.0 / a;
-        let given = slope.is_some() || q.is_some();
-        if slope.is_some() || q.is_none() {
-            // Without any information Equalizer APO takes nine tenths.
-            let slope = slope.map_or(0.9, |db| db / 12.0);
-            q = Some((spread * (1.0 / slope - 1.0) + 2.0).sqrt().recip());
-        }
-        if let (Some(q), true, "LS" | "HS") = (q, given, name.as_str()) {
-            // These specify the corner instead of the centre.
-            let flatness = (1.0 / (q * q) - 2.0) / spread + 1.0;
-            let shift = 10f32.powf(gain.abs() / 80.0 * flatness);
-            freq = if name == "LS" {
-                freq * shift
-            } else {
-                freq / shift
-            };
-        }
+        let (centre, shelf_q) = shelf(&name, freq, gain, q, slope(rest, comma_decimals));
+        (freq, q) = (centre, Some(shelf_q));
     }
     let q = q.unwrap_or(default_q);
     if !(q.is_finite() && q > 0.0 && freq.is_finite()) {
@@ -308,6 +290,30 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
     band.enabled = state.eq_ignore_ascii_case("on");
     let is_limited = (kind.has_gain() && band.gain_db != gain) || band.q != q || band.freq != freq;
     Parsed::Band(band, is_limited)
+}
+
+/// Centre and Q of a shelf. The file gives the Q, a slope in dB per octave or neither.
+fn shelf(name: &str, freq: f32, gain: f32, q: Option<f32>, slope: Option<f32>) -> (f32, f32) {
+    let a = 10f32.powf(gain / 40.0);
+    let spread = a + 1.0 / a;
+    let is_given = slope.is_some() || q.is_some();
+    let q = match (slope, q) {
+        (None, Some(q)) => q,
+        _ => {
+            // Compared to the steepest slope without a bump. Without any information
+            // Equalizer APO takes nine tenths.
+            let slope = slope.map_or(0.9, |db| db / 12.0);
+            (spread * (1.0 / slope - 1.0) + 2.0).sqrt().recip()
+        }
+    };
+    // With these names a file specifies the corner instead of the centre.
+    let flatness = (1.0 / (q * q) - 2.0) / spread + 1.0;
+    let shift = 10f32.powf(gain.abs() / 80.0 * flatness);
+    match name {
+        "LS" if is_given => (freq * shift, q),
+        "HS" if is_given => (freq / shift, q),
+        _ => (freq, q),
+    }
 }
 
 /// The slope in dB per octave that may follow the filter type: "6dB" or "6 dB".
