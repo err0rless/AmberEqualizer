@@ -89,6 +89,7 @@ pub fn parse(text: &str) -> Option<Import> {
             match value
                 .split_whitespace()
                 .next()
+                .map(without_unit)
                 // Never large enough for thousands.
                 .and_then(|v| number(v, v.contains(',')))
             {
@@ -195,7 +196,11 @@ fn uses_comma_decimals(text: &str) -> bool {
         return both.rfind(',') > both.rfind('.');
     }
     // "1,234" alone may be either, the other numbers decide.
-    let thousands = |t: &str| t.split(',').skip(1).all(|group| group.len() == 3);
+    let thousands = |t: &str| {
+        let mut groups = t.trim_start_matches(['+', '-']).split(',');
+        let first = groups.next().unwrap_or_default();
+        (1..=3).contains(&first.len()) && first != "0" && groups.all(|group| group.len() == 3)
+    };
     let mut commas = numbers().filter(|t| t.contains(',')).peekable();
     commas.peek().is_some() && !(commas.all(thousands) && numbers().any(|t| t.contains('.')))
 }
@@ -403,6 +408,14 @@ mod tests {
     }
 
     #[test]
+    fn the_unit_of_the_preamp_may_follow_without_a_space() {
+        let text = "Preamp: -6.1dB\nFilter: ON PK Fc 100 Hz Gain 6 dB Q 1";
+        let import = parse(text).unwrap();
+        assert_eq!((import.profile.preamp_db, import.skipped), (-6.1, 0));
+        assert!(!import.profile.auto_preamp);
+    }
+
+    #[test]
     fn rejects_unrelated_text() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("한글 텍스트\nPreamp: -3 dB"), None);
@@ -422,6 +435,9 @@ mod tests {
         }
         let text = "Filter 1: ON PK Fc 1,234 Hz Gain -3.0 dB Q 2.0";
         assert_eq!(first(text).freq, 1234.0);
+        // No thousands start with a zero.
+        let text = "Filter 1: ON LSC Fc 1.000 Hz Gain -3 dB Q 0,707";
+        assert_eq!((first(text).freq, first(text).q), (1000.0, 0.707));
         let text = "\u{feff}Preamp: -4 dB\nFilter 1: ON PK Fc 100 Hz Gain 4 dB Q 1";
         assert_eq!(parse(text).unwrap().profile.preamp_db, -4.0);
     }
