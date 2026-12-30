@@ -15,6 +15,7 @@ The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../cr
 - Windows only lets a program take the focus right after the click. The tray thread therefore takes it before the window exists. Without the focus the menu wouldn't notice a click elsewhere.
 - What its glass shows is a picture of the screen that `MenuWindow::place` takes right before the menu appears. It only stays in memory, and doesn't change while the menu is open. The window is cut to a round shape a little larger than the menu, and the same picture fills its edge, so it looks as if the shadow lay on the desktop. A really transparent window needs a pixel format that some graphics drivers don't have, and eframe wouldn't start without it.
 - A click on the edge or outside closes the menu.
+- A window with a shape gets an old white title bar from Windows for a moment when it loses the keyboard. `without_title` in `platform.rs` keeps Windows from painting it.
 - In tests the menu lies in the main window. A message posted to the window `rust-eq-tray` (`WM_APP` with `WM_RBUTTONUP`) opens it on Windows without the mouse, but then without the focus.
 
 ## Quitting

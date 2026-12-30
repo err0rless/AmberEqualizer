@@ -7,7 +7,7 @@ use eframe::egui::{ColorImage, Vec2};
 use eq_core::{Language, tr};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
@@ -25,7 +25,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIcon, DestroyIcon, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetIconInfo,
     GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, HICON,
@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
     SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, USER_DEFAULT_SCREEN_DPI,
-    WM_PAINT, WM_SETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WM_NCACTIVATE, WM_PAINT, WM_SETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
@@ -326,6 +326,7 @@ impl MenuWindow {
             let style = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
             let style = style & !(WS_EX_APPWINDOW.0 as isize) | WS_EX_TOOLWINDOW.0 as isize;
             SetWindowLongPtrW(self.0, GWL_EXSTYLE, style);
+            let _ = SetWindowSubclass(self.0, Some(without_title), 0, 0);
             // On a screen with another scale it changes its size by itself first.
             for _ in 0..2 {
                 let (above, how) = (Some(HWND_TOPMOST), SWP_NOACTIVATE);
@@ -350,6 +351,23 @@ impl MenuWindow {
     fn set_attribute(&self, attribute: DWMWINDOWATTRIBUTE, value: u32) {
         MainWindow(self.0).set_attribute(attribute, value);
     }
+}
+
+/// Windows paints an old title bar over a window with a shape when that gets or loses the
+/// keyboard, although winit has hidden the bar.
+unsafe extern "system" fn without_title(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // By this value Windows knows that it must not paint.
+    let is_title = message == WM_NCACTIVATE;
+    let lparam = if is_title { LPARAM(-1) } else { lparam };
+    // SAFETY: only hands on what Windows has sent.
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
 
 /// What the screen shows at this place.
