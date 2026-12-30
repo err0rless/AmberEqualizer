@@ -7,6 +7,13 @@ use crate::protocol::{Section, Sender};
 /// Time the app has to return a block, in blocks of the audio engine.
 const DELAY_BLOCKS: usize = 2;
 const FADE_SECONDS: f32 = 0.008;
+/// Longest time between two instances that get the same block. The clock moves in
+/// steps of up to 16 ms, and one may fall between the two.
+const SAME_BLOCK_MS: u64 = 16;
+
+fn is_silent(audio: &[f32]) -> bool {
+    audio.iter().all(|x| *x == 0.0)
+}
 
 /// One microphone stream.
 ///
@@ -46,7 +53,7 @@ impl Stream {
 
     /// Whether `input` is the block that another instance just delivered.
     fn repeats(&self, input: &[f32], now: u64) -> bool {
-        now.saturating_sub(self.last_time) <= 8 && self.last_input == input
+        now.saturating_sub(self.last_time) <= SAME_BLOCK_MS && self.last_input == input
     }
 
     fn process(&mut self, caller: usize, section: &Section, now: u64, audio: &mut [f32]) {
@@ -85,11 +92,14 @@ impl Stream {
         if !ready {
             // Nothing to fade out from.
             self.processed = 0.0;
+            self.scratch.fill(0.0);
         }
         let step = 1.0 / (FADE_SECONDS * self.sample_rate as f32);
         for (x, wet) in audio.iter_mut().zip(&self.scratch) {
             self.processed += (processed_goal - self.processed).clamp(-step, step);
             self.original += (original_goal - self.original).clamp(-step, step);
+            // The other side is not trusted to deliver numbers.
+            let wet = if wet.is_finite() { *wet } else { 0.0 };
             *x = *x * self.original + wet * self.processed;
         }
         self.last_output.clear();
@@ -118,18 +128,23 @@ impl Registry {
     }
 
     /// The stream that `input` belongs to, or a new one.
-    fn join(&self, input: &[f32], sample_rate: u32, now: u64) -> Shared {
+    fn join(&self, input: &[f32], sample_rate: u32, now: u64) -> Option<Shared> {
         let mut streams = lock(&self.0);
-        let existing = streams.iter().find(|s| {
+        let mut same = streams.iter().filter(|s| {
             let s = lock(s);
             s.sample_rate == sample_rate && s.repeats(input, now)
         });
-        if let Some(stream) = existing {
-            return stream.clone();
+        let first = same.next();
+        if is_silent(input) {
+            // Digital silence only identifies a stream if no other one is silent.
+            return first.filter(|_| same.next().is_none()).cloned();
+        }
+        if let Some(stream) = first {
+            return Some(stream.clone());
         }
         let stream = Arc::new(Mutex::new(Stream::new(sample_rate, input.len())));
         streams.push(stream.clone());
-        stream
+        Some(stream)
     }
 
     fn leave(&self, section: &Section, stream: Shared) {
@@ -165,11 +180,7 @@ impl Tap {
         audio: &mut [f32],
     ) {
         if self.stream.is_none() {
-            // Digital silence does not identify a stream.
-            if audio.iter().all(|x| *x == 0.0) {
-                return;
-            }
-            self.stream = Some(registry.join(audio, sample_rate, now));
+            self.stream = registry.join(audio, sample_rate, now);
         }
         if let Some(stream) = &self.stream {
             lock(stream).process(self.id, section, now, audio);
@@ -196,6 +207,8 @@ mod tests {
         section: Box<Section>,
         receiver: Option<Receiver>,
         app: bool,
+        /// The microphone is switched off.
+        muted: bool,
         now: u64,
         n: usize,
     }
@@ -207,6 +220,7 @@ mod tests {
                 section: Section::boxed(),
                 receiver: None,
                 app,
+                muted: false,
                 now: 1000,
                 n: 0,
             }
@@ -218,7 +232,10 @@ mod tests {
 
         /// Runs one block through all taps, returning their outputs.
         fn block(&mut self, taps: &mut [&mut Tap]) -> Vec<Vec<f32>> {
-            let input: Vec<f32> = (self.n..self.n + BLOCK).map(Self::sample).collect();
+            let mut input: Vec<f32> = (self.n..self.n + BLOCK).map(Self::sample).collect();
+            if self.muted {
+                input.fill(0.0);
+            }
             self.n += BLOCK;
             self.now += 10;
             if self.app {
@@ -320,6 +337,69 @@ mod tests {
         new.close(&rig.registry, &rig.section);
         assert!(lock(&rig.registry.0).is_empty());
         assert!(Receiver::open(&rig.section, 0, rig.now).is_none());
+    }
+
+    #[test]
+    fn a_new_generation_continues_a_silent_stream() {
+        let mut rig = Rig::new(true);
+        let (mut old, mut new) = (Tap::new(1), Tap::new(2));
+        for _ in 0..20 {
+            rig.block(&mut [&mut old]);
+        }
+        rig.muted = true;
+        rig.block(&mut [&mut old]);
+        rig.block(&mut [&mut old, &mut new]);
+        old.close(&rig.registry, &rig.section);
+        rig.block(&mut [&mut new]);
+        rig.muted = false;
+        for i in 0..5 {
+            let out = rig.block(&mut [&mut new]);
+            if i >= DELAY_BLOCKS {
+                rig.assert_output(&out[0], -1.0);
+            }
+        }
+        assert_eq!(lock(&rig.registry.0).len(), 1);
+    }
+
+    #[test]
+    fn silence_does_not_join_different_microphones() {
+        let registry = Registry::new();
+        let section = Section::boxed();
+        let mut taps = [Tap::new(1), Tap::new(2)];
+        for (i, tap) in taps.iter_mut().enumerate() {
+            let mut audio = [i as f32 + 1.0; BLOCK];
+            tap.process(&registry, &section, 48_000, 1000, &mut audio);
+            tap.process(&registry, &section, 48_000, 1010, &mut [0.0; BLOCK]);
+        }
+        let mut new = Tap::new(3);
+        new.process(&registry, &section, 48_000, 1010, &mut [0.0; BLOCK]);
+        assert!(new.stream.is_none());
+    }
+
+    #[test]
+    fn a_tick_between_two_generations_does_not_part_them() {
+        let registry = Registry::new();
+        let section = Section::boxed();
+        let (mut old, mut new) = (Tap::new(1), Tap::new(2));
+        old.process(&registry, &section, 48_000, 1000, &mut [0.5; BLOCK]);
+        new.process(&registry, &section, 48_000, 1016, &mut [0.5; BLOCK]);
+        assert_eq!(lock(&registry.0).len(), 1);
+    }
+
+    #[test]
+    fn invalid_numbers_from_the_app_are_dropped() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        for i in 0..200 {
+            if let (true, Some(rx)) = (i == 20, &mut rig.receiver) {
+                // One bad block, then the app is gone.
+                rx.send_back(&rig.section, &[f32::NAN; BLOCK]);
+                rig.receiver = None;
+                rig.app = false;
+            }
+            let out = rig.block(&mut [&mut tap]);
+            assert!(out[0].iter().all(|x| x.is_finite()));
+        }
     }
 
     #[test]

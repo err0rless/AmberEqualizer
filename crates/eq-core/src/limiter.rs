@@ -19,6 +19,8 @@ pub struct Limiter {
 }
 
 impl Limiter {
+    /// Leaves room for what happens between the samples.
+    pub const CEILING_DB: f32 = -0.3;
     const LOOKAHEAD_SECONDS: f32 = 0.0015;
     const RELEASE_SECONDS: f64 = 0.08;
 

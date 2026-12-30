@@ -78,6 +78,10 @@ impl Leveler {
                 self.release
             };
             self.power += (power - self.power) * weight;
+            if !self.power.is_finite() {
+                // One invalid sample must not switch the effect off for good.
+                self.power = 0.0;
+            }
             let level = gain_to_db(self.power.max(others).sqrt());
             let gain = crate::db_to_gain(Self::gain_db(self.amount, level));
             frame[0] *= gain;
@@ -109,6 +113,17 @@ mod tests {
         assert!((change(0.5, -40.0) - change(1.0, -40.0) / 2.0).abs() < 1.0);
         assert!(change(1.0, -9.0).abs() < 0.5);
         assert!(change(1.0, -85.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn recovers_from_invalid_samples() {
+        for bad in [f32::NAN, f32::INFINITY, 1e30] {
+            let mut leveler = Leveler::new(48_000.0, 1.0);
+            leveler.process(&mut [bad; 2]);
+            let mut audio = vec![0.01; 96_000];
+            leveler.process(&mut audio);
+            assert!(audio[95_999] > 0.02, "{bad}");
+        }
     }
 
     #[test]

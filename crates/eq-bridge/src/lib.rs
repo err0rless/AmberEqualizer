@@ -14,9 +14,8 @@ pub const MICROPHONE: &str = "Mic";
 pub const LEVELING: &str = "Level";
 
 pub mod protocol;
-#[cfg(windows)]
+mod role;
+#[cfg_attr(not(windows), path = "shared_elsewhere.rs")]
 pub mod shared;
-#[cfg_attr(not(windows), allow(dead_code))]
 mod stream;
-#[cfg(windows)]
 mod vst;

@@ -15,6 +15,10 @@ pub const TIMEOUT_MS: u64 = 500;
 const COUNT_BITS: u32 = 40;
 const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
 
+/// Belongs to the layout below and to its meaning: raise it with every change. It
+/// is part of the name of the memory, so that different versions never meet.
+pub const VERSION: u32 = 1;
+
 /// Zeroed memory is a valid empty section.
 #[repr(C)]
 pub struct Section {
@@ -265,6 +269,12 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_belongs_to_the_version() {
+        let layout = (VERSION, SLOTS, RING, size_of::<Section>());
+        assert_eq!(layout, (1, 4, 32_768, 1_048_752));
+    }
 
     #[test]
     fn audio_makes_the_round_trip() {

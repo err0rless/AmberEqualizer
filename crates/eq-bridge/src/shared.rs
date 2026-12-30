@@ -17,10 +17,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, Result, w};
 
-use crate::protocol::Section;
-
-/// The version is part of the name, so mismatched versions never meet.
-const NAME: &str = "rust-eq-mic-1";
+use crate::protocol::{Section, VERSION};
 
 /// Milliseconds since the system started, the same in every process.
 pub fn now() -> u64 {
@@ -40,7 +37,7 @@ unsafe impl Send for Memory {}
 unsafe impl Sync for Memory {}
 
 fn names(scope: &str) -> [HSTRING; 2] {
-    ["", "-event"].map(|suffix| format!("{scope}\\{NAME}{suffix}").into())
+    ["", "-event"].map(|suffix| format!("{scope}\\rust-eq-mic-{VERSION}{suffix}").into())
 }
 
 impl Memory {
