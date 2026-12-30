@@ -1,7 +1,7 @@
 //! Chooses the output and the microphone that Windows uses.
 
 use std::ffi::c_void;
-use std::{io, thread};
+use std::io;
 
 use windows::Win32::Media::Audio::{ERole, IMMEndpoint, eCommunications, eConsole, eMultimedia};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -9,7 +9,7 @@ use windows::core::{
     GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, Result, interface,
 };
 
-use crate::wasapi::{Com, Enumerator};
+use crate::wasapi::{Com, Enumerator, with_com};
 
 const POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 
@@ -33,15 +33,11 @@ unsafe trait IPolicyConfig: IUnknown {
 
 /// Makes the device with this [`id`](crate::Device::id) the default one of its kind.
 pub fn set_default_device(id: &str) -> io::Result<()> {
-    // The calling thread may have its own idea of COM.
-    thread::scope(|scope| scope.spawn(|| choose(id)).join())
-        .map_err(|_| io::Error::other("the thread has panicked"))?
-        .map_err(Into::into)
+    with_com(|com| choose(com, id)).map_err(Into::into)
 }
 
-fn choose(id: &str) -> Result<()> {
-    let com = Com::init()?;
-    let enumerator = Enumerator::new(&com)?;
+fn choose(com: &Com, id: &str) -> Result<()> {
+    let enumerator = Enumerator::new(com)?;
     // SAFETY: plain call.
     let kind = unsafe {
         enumerator

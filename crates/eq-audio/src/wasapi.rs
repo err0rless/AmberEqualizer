@@ -4,11 +4,12 @@ use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::slice;
 use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_NOT_FOUND, ERROR_TIMEOUT, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, E_UNEXPECTED, ERROR_NOT_FOUND, ERROR_TIMEOUT, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
@@ -60,6 +61,13 @@ impl Drop for Com {
         // SAFETY: see `init`.
         unsafe { CoUninitialize() };
     }
+}
+
+/// Runs something short that needs COM. The calling thread may have set it up
+/// differently, so this takes another one.
+pub fn with_com<T: Send>(run: impl FnOnce(&Com) -> Result<T> + Send) -> Result<T> {
+    thread::scope(|scope| scope.spawn(|| run(&Com::init()?)).join())
+        .unwrap_or_else(|_| Err(E_UNEXPECTED.into()))
 }
 
 /// Raises the current thread to the "Pro Audio" scheduling class.

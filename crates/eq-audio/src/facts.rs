@@ -4,19 +4,12 @@ use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
 use crate::programs::using_audio;
-use crate::wasapi::Com;
+use crate::wasapi::with_com;
 use crate::{Device, Facts};
 
 /// Looks at the current state of Windows. Takes a moment.
 pub fn gather(outputs: &[Device], microphones: &[Device]) -> Result<Facts, String> {
-    // The caller may have set up COM differently on its thread.
-    let used = std::thread::scope(|scope| {
-        scope
-            .spawn(|| using_audio(&Com::init()?))
-            .join()
-            .unwrap_or_else(|_| Err(windows::core::Error::empty()))
-    });
-    let [playing, recording] = used.map_err(|e| e.message())?;
+    let [playing, recording] = with_com(using_audio).map_err(|e| e.message())?;
     let devices = || {
         let outputs = outputs.iter().map(|d| (d, false));
         outputs.chain(microphones.iter().map(|d| (d, true)))
