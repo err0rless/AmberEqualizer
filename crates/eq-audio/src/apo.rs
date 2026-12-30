@@ -68,6 +68,8 @@ impl Apo {
         if self.written.as_ref() == Some(&body) {
             return Ok(());
         }
+        // If this fails, the setup from before does not apply any more either.
+        self.written = None;
         self.write_own(&body)?;
         if !body.is_empty() {
             self.ensure_included()?;
@@ -87,6 +89,7 @@ impl Apo {
         if self.config_dir.join(OWN_FILE).exists() {
             self.apply(&Setup::default())
         } else {
+            self.written = None;
             Ok(())
         }
     }
@@ -99,7 +102,7 @@ impl Apo {
             self.written = None;
             return Err(e);
         }
-        let content = fs::read(self.config_dir.join(MAIN_FILE))?;
+        let content = patiently(|| fs::read(self.config_dir.join(MAIN_FILE)))?;
         Ok(foreign_commands(&String::from_utf8_lossy(&content)))
     }
 
@@ -125,7 +128,7 @@ impl Apo {
         let main = self.config_dir.join(MAIN_FILE);
         // Replacing a link would cut it off from the file that the user edits.
         let main = fs::canonicalize(&main).unwrap_or(main);
-        let content = match fs::read(&main) {
+        let content = match patiently(|| fs::read(&main)) {
             Ok(content) => content,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
@@ -562,6 +565,26 @@ mod tests {
                 .unwrap()
                 .starts_with(INCLUDE.as_bytes())
         );
+    }
+
+    #[test]
+    fn after_a_failure_the_setup_from_before_is_written_again() {
+        let (mut apo, dir) = setup("back", b"");
+        let own = dir.join(OWN_FILE);
+        let before = Profile::octaves([3.0; 10]);
+        apo.apply(&eq(&before)).unwrap();
+        let written = fs::read_to_string(&own).unwrap();
+        fs::write(dir.join(MAIN_FILE), b"\xff\xfeP\0").unwrap();
+        assert!(apo.apply(&eq(&Profile::flat())).is_err());
+        fs::write(dir.join(MAIN_FILE), b"").unwrap();
+        apo.apply(&eq(&before)).unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), written);
+
+        // The same if the file was gone when everything was switched off.
+        fs::remove_file(&own).unwrap();
+        apo.release().unwrap();
+        apo.apply(&eq(&before)).unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), written);
     }
 
     #[cfg(unix)]
