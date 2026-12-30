@@ -123,8 +123,8 @@ fn without_animations_everything_is_there_at_once() {
     let check = |ui: &mut Ui, what: &str| {
         ui.harness.step();
         let first = painted(ui);
-        // egui paints twice after every input.
-        ui.harness.step();
+        // egui paints twice after every input, and once more if a page needs a scroll bar.
+        ui.harness.run_steps(2);
         assert!(pause(ui) > Duration::ZERO, "{what} asks for more frames");
         ui.harness.run_steps(12);
         assert!(painted(ui) == first, "{what} moves");

@@ -11,6 +11,8 @@
 
 pub mod apo;
 #[cfg(windows)]
+mod default_output;
+#[cfg(windows)]
 mod engine;
 #[cfg(windows)]
 mod facts;
@@ -28,6 +30,8 @@ mod sync;
 #[cfg(windows)]
 mod wasapi;
 
+#[cfg(windows)]
+pub use default_output::set_default_output;
 #[cfg(windows)]
 pub use engine::Engine;
 #[cfg(windows)]

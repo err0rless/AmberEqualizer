@@ -5,8 +5,10 @@ use std::ops::RangeInclusive;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, DragValue, Event, FontId, Galley,
     Layout, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, layers::ShapeIdx, lerp, pos2, vec2,
+    StrokeKind, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, layers::ShapeIdx, lerp,
+    pos2, vec2,
 };
+use eq_audio::Level;
 
 use super::glass::{self, Look};
 pub use super::icons::{Icon, paint_icon, paint_sized_icon};
@@ -620,6 +622,56 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, options: &[(
 /// A number with its name in front. It can be dragged or typed.
 pub fn field(ui: &mut Ui, name: &str, width: f32, value: DragValue) -> Response {
     let size = vec2(width, theme::CONTROL_HEIGHT);
+    let (rect, response) = number(ui, size, name, value, Touch::fill);
+    text(
+        ui.painter(),
+        rect.left_center() + vec2(12.0, 0.0),
+        Align2::LEFT_CENTER,
+        name,
+        theme::regular(12.5),
+        theme::MUTED,
+    );
+    response
+}
+
+/// A volume in percent that can be dragged or typed.
+pub fn percent(ui: &mut Ui, level: &mut Level, name: &str) -> Response {
+    // Any number that is typed ends the silence.
+    let muted = level.muted;
+    let mut value = if muted { 0.0 } else { level.volume * 100.0 };
+    let color = if muted { theme::MUTED } else { theme::TEXT };
+    let shown = DragValue::new(&mut value)
+        .range(0.0..=100.0)
+        .speed(0.5)
+        .update_while_editing(false)
+        .custom_formatter(move |value, _| match muted {
+            true => "꺼짐".into(),
+            false => format!("{value:.0}%"),
+        })
+        .custom_parser(|text| text.trim().trim_end_matches('%').trim_end().parse().ok());
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = 6.0;
+            ui.visuals_mut().override_text_color = Some(color);
+            let font = theme::semibold(13.0);
+            ui.style_mut().text_styles.insert(TextStyle::Button, font);
+            number(ui, vec2(50.0, 28.0), name, shown, Touch::veil).1
+        })
+        .inner;
+    if response.changed() {
+        level.volume = value.round() / 100.0;
+        level.muted = false;
+    }
+    response
+}
+
+fn number(
+    ui: &mut Ui,
+    size: Vec2,
+    name: &str,
+    value: DragValue,
+    shade: fn(Touch) -> Color32,
+) -> (Rect, Response) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let slot = ui.painter().add(Shape::Noop);
     let builder = UiBuilder::new()
@@ -640,22 +692,14 @@ pub fn field(ui: &mut Ui, name: &str, width: f32, value: DragValue) -> Response 
             ui.add(value)
         })
         .inner;
-    let touch = Touch::of(ui, &response);
+    let color = shade(Touch::of(ui, &response));
     let round = CornerRadius::from(theme::RADIUS);
     ui.painter()
-        .set(slot, Shape::rect_filled(rect, round, touch.fill()));
-    text(
-        ui.painter(),
-        rect.left_center() + vec2(12.0, 0.0),
-        Align2::LEFT_CENTER,
-        name,
-        theme::regular(12.5),
-        theme::MUTED,
-    );
+        .set(slot, Shape::rect_filled(rect, round, color));
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     focus_ring(ui, &response, rect, theme::RADIUS);
-    response
+    (rect, response)
 }
 
 /// Fills the area between a curve and a horizontal line. The colour changes evenly

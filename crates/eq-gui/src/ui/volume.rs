@@ -4,17 +4,20 @@ use eframe::egui::{
     Align, Align2, CornerRadius, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2,
     vec2,
 };
-use eq_audio::{Level, Master, SYSTEM_SOUNDS};
+use eq_audio::{Device, Level, Master, SYSTEM_SOUNDS};
 
+use super::menus::{noted_choice, picker};
 use super::page::{caption, cell, column, footnote, group, heading, note, separator};
 use super::widgets::{
-    Emphasis, Icon, button, chip, icon_button, level_bar, paint_icon, slider, text,
+    Emphasis, Icon, button, chip, icon_button, level_bar, paint_icon, percent, slider,
 };
 use crate::mixer::DURING_CALLS;
 use crate::theme;
 
 pub enum Action {
     Master(Level),
+    /// Plays everything on the device with this id.
+    Output(String),
     Set(String, Level),
     /// Whether a program gets quieter during calls.
     Quiet(String, bool),
@@ -38,6 +41,10 @@ pub struct Row<'a> {
 
 pub struct View<'a> {
     pub master: Option<Master>,
+    /// What Windows can play on. Empty if that is not to be changed here.
+    pub outputs: &'a [Device],
+    /// Id of the chosen one.
+    pub output: Option<&'a str>,
     pub rows: Vec<Row<'a>>,
     /// Files and names of programs, and whether they get quieter during calls.
     pub quiet: Vec<(String, String, bool)>,
@@ -69,8 +76,14 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
         |ui| {
             if let Some(master) = &view.master {
                 group(ui, "master", |ui| {
-                    if let Some(level) = fader(ui, &Fader::of_windows(master)) {
+                    if let Some(level) =
+                        fader(ui, &Fader::of_windows(master, !view.outputs.is_empty()))
+                    {
                         action = Some(Action::Master(level));
+                    }
+                    if !view.outputs.is_empty() {
+                        separator(ui, 42.0);
+                        outputs(ui, view, &mut action);
                     }
                 });
                 ui.add_space(4.0);
@@ -147,12 +160,17 @@ enum Picture<'a> {
 }
 
 impl<'a> Fader<'a> {
-    fn of_windows(master: &'a Master) -> Self {
+    fn of_windows(master: &'a Master, has_picker: bool) -> Self {
         Self {
             picture: Picture::Icon(Icon::Output),
             title: "Windows 음량",
             name: "Windows 전체",
-            state: &master.device,
+            // The picker below says where.
+            state: if has_picker {
+                "모든 프로그램에 적용"
+            } else {
+                &master.device
+            },
             level: master.level,
             is_active: true,
             peak: None,
@@ -208,20 +226,7 @@ fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
             if icon_button(ui, icon, &label, true).clicked() {
                 level.muted ^= true;
             }
-            let (number, _) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::hover());
-            let (words, color) = if level.muted {
-                ("꺼짐".into(), theme::MUTED)
-            } else {
-                (format!("{:.0}%", level.volume * 100.0), theme::TEXT)
-            };
-            text(
-                ui.painter(),
-                number.right_center(),
-                Align2::RIGHT_CENTER,
-                words,
-                theme::semibold(13.0),
-                color,
-            );
+            percent(ui, &mut level, &format!("{} 퍼센트", row.name));
             let label = format!("{} 음량", row.name);
             let response = slider(ui, &mut level.volume, &label, row.is_active && !level.muted);
             if response.changed() {
@@ -233,6 +238,39 @@ fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
         });
     });
     (level != row.level).then_some(level)
+}
+
+/// Where Windows plays.
+fn outputs(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
+    const HEIGHT: f32 = 52.0;
+    let size = vec2(ui.available_width(), HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(HEIGHT);
+        // In line with the names.
+        ui.add_space(62.0);
+        ui.label(RichText::new("출력 장치").font(theme::semibold(14.0)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(14.0);
+            let chosen = view.outputs.iter().find(|d| Some(&*d.id) == view.output);
+            let name = chosen.map_or("장치 고르기", |d| &d.name);
+            // Without any there is no difference to tell.
+            let some_have_it = view.outputs.iter().any(|d| d.has_apo);
+            picker(ui, "Windows 출력 장치", name, 300.0, |ui| {
+                for device in view.outputs {
+                    let lacks_it = some_have_it && !device.has_apo;
+                    let note = if lacks_it {
+                        "이퀄라이저 없음"
+                    } else {
+                        ""
+                    };
+                    let is_chosen = Some(&*device.id) == view.output;
+                    if noted_choice(ui, &device.name, note, is_chosen).clicked() && !is_chosen {
+                        *action = Some(Action::Output(device.id.clone()));
+                    }
+                }
+            });
+        });
+    });
 }
 
 /// A thin line under the slider that shows what plays.

@@ -29,6 +29,7 @@ enum Command {
     Pace(Pace),
     Set(String, Level),
     SetMaster(Level),
+    LookAgain,
 }
 
 /// Watches and changes the volumes. It only talks to the audio service of Windows
@@ -102,6 +103,12 @@ impl Mixer {
         self.send(Command::SetMaster(level));
     }
 
+    /// Finds the default output again, as another one was chosen.
+    pub fn look_again(&mut self) {
+        self.sent += 1;
+        self.send(Command::LookAgain);
+    }
+
     fn send(&self, command: Command) {
         if let Some(commands) = &self.commands {
             let _ = commands.send(command);
@@ -156,6 +163,11 @@ fn run(commands: &Receiver<Command>, shared: &Mutex<Shared>, ignored: &str) {
                     if let Some(output) = &seen.output {
                         output.set(level);
                     }
+                }
+                Command::LookAgain => {
+                    done += 1;
+                    seen = Seen::default();
+                    refreshed = None;
                 }
             }
         }

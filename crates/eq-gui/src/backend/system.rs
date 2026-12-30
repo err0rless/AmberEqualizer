@@ -150,6 +150,12 @@ impl Backend for SystemBackend {
         shell_open("ms-settings:sound")
     }
 
+    fn set_default_output(&mut self, id: &str) -> io::Result<()> {
+        eq_audio::set_default_output(id)?;
+        self.mixer.look_again();
+        Ok(())
+    }
+
     fn microphones(&self) -> Vec<Device> {
         self.engine.microphones()
     }

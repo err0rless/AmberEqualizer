@@ -1219,6 +1219,66 @@ fn the_volume_of_windows_can_be_changed() {
 }
 
 #[test]
+fn a_volume_can_be_typed() {
+    let mut ui = Ui::new("typed");
+    ui.app().page = Page::Volume;
+    ui.run();
+    let level = |ui: &Ui| ui.log.borrow().mixer.master.clone().unwrap().level;
+    let enter = |ui: &mut Ui, text: &str, key: Key| {
+        ui.click("Windows 전체 퍼센트");
+        ui.event(Event::Text(text.into()));
+        ui.key(Modifiers::NONE, key);
+    };
+    enter(&mut ui, "37", Key::Enter);
+    assert_eq!(level(&ui).volume, 0.37);
+    enter(&mut ui, "64%", Key::Enter);
+    assert_eq!(level(&ui).volume, 0.64);
+    enter(&mut ui, "250", Key::Enter);
+    assert_eq!(level(&ui).volume, 1.0);
+    for nonsense in ["", "abc", "NaN"] {
+        enter(&mut ui, nonsense, Key::Enter);
+        assert_eq!(level(&ui).volume, 1.0);
+    }
+    enter(&mut ui, "5", Key::Escape);
+    assert_eq!(level(&ui).volume, 1.0);
+
+    // Who types a number wants to hear something, even if it is the same one.
+    ui.click("Windows 전체 음소거");
+    enter(&mut ui, "", Key::Enter);
+    assert!(level(&ui).muted);
+    enter(&mut ui, "100", Key::Enter);
+    assert!(!level(&ui).muted);
+
+    ui.click("Spotify 퍼센트");
+    ui.event(Event::Text("45".into()));
+    ui.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.45);
+}
+
+#[test]
+fn the_output_of_windows_can_be_chosen() {
+    let mut ui = Ui::with("choose-output", |b| b.devices[0].has_apo = true);
+    ui.app().page = Page::Volume;
+    ui.run();
+    ui.click("Windows 출력 장치");
+    ui.click("스피커(Realtek(R) Audio) (이퀄라이저 없음)");
+    assert_eq!(ui.log.borrow().default_output.as_deref(), Some("b"));
+    assert_eq!(ui.app().output().unwrap().id, "b");
+    assert!(ui.app().chosen_output.is_none());
+
+    ui.log.borrow_mut().broken = true;
+    ui.click("Windows 출력 장치");
+    ui.click("헤드폰(FiiO K11)");
+    assert_eq!(ui.app().output().unwrap().id, "b");
+    assert!(ui.app().chosen_output.is_none());
+
+    // The relay listens to the default output, so another one would only confuse.
+    ui.app().model.session.method = OutputMethod::Relay;
+    ui.run();
+    assert!(ui.harness.query_by_label("Windows 출력 장치").is_none());
+}
+
+#[test]
 fn music_gets_quieter_during_calls() {
     let mut ui = Ui::new("call");
     ui.app().page = Page::Volume;

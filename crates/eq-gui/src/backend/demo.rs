@@ -222,6 +222,15 @@ impl Backend for DemoBackend {
         Ok(())
     }
 
+    fn set_default_output(&mut self, id: &str) -> io::Result<()> {
+        let mut log = self.log.borrow_mut();
+        if log.broken {
+            return Err(io::Error::other("broken"));
+        }
+        log.default_output = Some(id.into());
+        Ok(())
+    }
+
     fn microphones(&self) -> Vec<Device> {
         self.microphones.clone()
     }

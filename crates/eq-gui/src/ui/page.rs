@@ -24,6 +24,8 @@ pub fn column(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui), add: imp
     const EDGE: f32 = 32.0;
     let window = ui.max_rect();
     let scrolled = ScrollArea::vertical()
+        // Each page has its own position.
+        .id_salt(title)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let area = ui.available_rect_before_wrap();

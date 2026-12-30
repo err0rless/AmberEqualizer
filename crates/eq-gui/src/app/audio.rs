@@ -36,6 +36,16 @@ impl App {
         }
     }
 
+    /// Makes Windows play on another output.
+    pub(super) fn choose_output(&mut self, ctx: &Context, id: String) {
+        /// More than Windows needs. After that the choice has failed.
+        const PATIENCE: f64 = 3.0;
+        let result = self.backend.set_default_output(&id);
+        if self.report(ctx, "출력 장치를 바꾸지 못했습니다", result) {
+            self.chosen_output = Some((id, ctx.input(|i| i.time) + PATIENCE));
+        }
+    }
+
     /// Decides whether the output in use has a sound of its own.
     pub(super) fn set_own_sound(&mut self, ctx: &Context, on: bool) {
         let Some(device) = self.output().cloned() else {
@@ -162,6 +172,11 @@ impl App {
 
     pub(super) fn poll_audio(&mut self, ctx: &Context, hidden: bool) {
         self.devices = self.backend.devices();
+        let now = ctx.input(|i| i.time);
+        let devices = &self.devices;
+        self.chosen_output.take_if(|(id, until)| {
+            now > *until || devices.iter().any(|d| d.is_default && d.id == *id)
+        });
         self.status = self.backend.status();
         let dt = ctx.input(|i| i.stable_dt).min(0.25);
         self.meter

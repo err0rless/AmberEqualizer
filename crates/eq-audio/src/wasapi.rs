@@ -14,11 +14,11 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
     AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE,
-    EDataFlow, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX, eCapture, eConsole, eRender,
+    EDataFlow, ERole, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
@@ -105,9 +105,9 @@ impl<'a> Enumerator<'a> {
         self.devices(eCapture)
     }
 
-    fn default(&self, flow: EDataFlow) -> Result<Option<String>> {
+    pub fn default(&self, flow: EDataFlow, role: ERole) -> Result<Option<String>> {
         // SAFETY: plain COM call.
-        match unsafe { self.inner.GetDefaultAudioEndpoint(flow, eConsole) } {
+        match unsafe { self.inner.GetDefaultAudioEndpoint(flow, role) } {
             Ok(device) => device_id(&device).map(Some),
             Err(e) if e.code() == E_NOTFOUND => Ok(None),
             Err(e) => Err(e),
@@ -115,7 +115,7 @@ impl<'a> Enumerator<'a> {
     }
 
     pub fn devices(&self, flow: EDataFlow) -> Result<Vec<Device>> {
-        let default = self.default(flow)?;
+        let default = self.default(flow, eConsole)?;
         let mut devices = Vec::new();
         // SAFETY: indices stay below `GetCount`.
         unsafe {

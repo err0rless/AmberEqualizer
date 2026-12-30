@@ -622,7 +622,7 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
         ui.add_space(4.0);
         muted(
             ui,
-            "다른 헤드폰이나 스피커로 들으려면 Windows 소리 설정에서 바꾸세요.",
+            "다른 헤드폰이나 스피커로 들으려면 음량 화면에서 출력 장치를 바꾸세요.",
         );
         return footer(ui, &[("소리 설정 열기", Emphasis::Normal, true)])
             .map(|_| Outcome::OpenSoundSettings);

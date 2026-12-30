@@ -104,6 +104,8 @@ pub struct App {
     model: Model,
     backend: Box<dyn Backend>,
     devices: Vec<Device>,
+    /// Chosen by the user, but not reported by Windows yet, and until when to wait.
+    chosen_output: Option<(String, f64)>,
     status: Status,
     /// Devices that Equalizer APO was not installed on at some point since the
     /// start, and those of them that have it now. Windows may need a restart
@@ -177,6 +179,7 @@ impl App {
         Self {
             last_profile: model.session.profile.clone(),
             devices: Vec::new(),
+            chosen_output: None,
             status: Status::default(),
             seen_without_apo: Vec::new(),
             newly_set_up: Vec::new(),

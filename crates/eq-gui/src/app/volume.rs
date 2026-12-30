@@ -233,8 +233,17 @@ impl App {
         if let (Some(master), Some(level)) = (&mut master, self.mixing.moved_master) {
             master.level = level;
         }
+        // The relay plays on another one than Windows does.
+        let outputs = match session.method {
+            OutputMethod::Apo => &*self.devices,
+            OutputMethod::Relay => &[],
+        };
+        let default = outputs.iter().find(|d| d.is_default).map(|d| &*d.id);
+        let chosen = self.chosen_output.as_ref().map(|(id, _)| &**id);
         volume::View {
             master,
+            outputs,
+            output: chosen.or(default),
             rows,
             quiet,
             game: active.map(|g| &*g.name),
@@ -252,6 +261,7 @@ impl App {
                 self.mixing.moved_master = Some(level);
                 self.backend.set_master(level);
             }
+            Some(volume::Action::Output(id)) => self.choose_output(ui.ctx(), id),
             Some(volume::Action::Set(program, level)) => self.choose_volume(&program, level),
             Some(volume::Action::Quiet(program, on)) => {
                 let quiet = &mut self.model.session.mixer.quiet;

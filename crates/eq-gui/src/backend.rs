@@ -81,6 +81,8 @@ pub trait Backend {
     fn open_apo_device_selector(&self) -> io::Result<()>;
     fn open_apo_website(&self) -> io::Result<()>;
     fn open_sound_settings(&self) -> io::Result<()>;
+    /// Makes the output with this endpoint id the default of Windows.
+    fn set_default_output(&mut self, id: &str) -> io::Result<()>;
 
     fn microphones(&self) -> Vec<Device>;
     fn mic_status(&self) -> (MicStatus, VoiceStatus);
