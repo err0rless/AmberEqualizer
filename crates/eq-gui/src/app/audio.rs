@@ -213,7 +213,9 @@ impl App {
             (false, false) => Duration::from_millis(66),
             (false, true) => Duration::from_millis(250),
         };
-        ctx.request_repaint_after(interval);
+        // egui wakes up earlier by a frame, which would leave no pause at all here.
+        let early = Duration::from_secs_f32(ctx.input(|i| i.predicted_dt));
+        ctx.request_repaint_after(interval + early);
     }
 
     /// Tells the user when Equalizer APO has been installed on a device.

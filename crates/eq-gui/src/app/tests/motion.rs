@@ -65,6 +65,15 @@ fn painted(ui: &Ui) -> Vec<(Pos2, Color32)> {
 }
 
 #[test]
+fn a_fast_screen_does_not_mean_more_frames() {
+    let mut ui = Ui::new("frames");
+    ui.harness.run_steps(120);
+    // What egui sleeps, after it has taken off the length of a frame.
+    let pause = pause(&ui);
+    assert!(pause >= Duration::from_millis(15), "{pause:?}");
+}
+
+#[test]
 fn everything_comes_to_rest() {
     let mut ui = quiet("rest", |_| {});
     settle(&mut ui, "the start");
