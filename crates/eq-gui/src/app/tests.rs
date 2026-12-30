@@ -1,6 +1,12 @@
 //! Drives the complete UI with simulated input.
 
+#[cfg(target_os = "linux")]
+mod glass;
 mod motion;
+#[cfg(target_os = "linux")]
+mod pictures;
+#[cfg(target_os = "linux")]
+mod screen;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
