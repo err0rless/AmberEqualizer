@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, Id, LayerId, PaintCallback, PaintCallbackInfo, Painter, Rect,
-    Shadow, Shape, Stroke, StrokeKind, layers::ShapeIdx, lerp,
+    Shadow, Shape, Stroke, StrokeKind, ViewportId, layers::ShapeIdx, lerp,
 };
 use eframe::egui_glow::{self, CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext};
@@ -267,6 +267,10 @@ pub fn painted(ctx: &Context, layer: LayerId) -> Vec<Painted> {
 }
 
 fn find(ctx: &Context) -> Option<Arc<Glass>> {
+    // The pictures show what is in the main window.
+    if ctx.viewport_id() != ViewportId::ROOT {
+        return None;
+    }
     let glass: Arc<Glass> = ctx.data(|data| data.get_temp(Id::NULL))?;
     (!glass.is_broken.load(Ordering::Relaxed)).then_some(glass)
 }

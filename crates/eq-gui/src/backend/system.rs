@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::logo::Logo;
-use crate::platform::{self, MainWindow, shell_open};
+use crate::platform::{self, MainWindow, MenuWindow, shell_open};
 use crate::shortcut;
 use crate::tray::Tray;
 use crate::voice::Live;
@@ -23,7 +23,8 @@ pub struct SystemBackend {
     window: MainWindow,
     tray: Tray,
     logo: Option<Logo>,
-    menu: TrayMenu,
+    /// What the icon says.
+    title: String,
 }
 
 impl SystemBackend {
@@ -44,7 +45,7 @@ impl SystemBackend {
             window,
             tray: Tray::start(window)?,
             logo: None,
-            menu: TrayMenu::default(),
+            title: String::new(),
         })
     }
 }
@@ -252,10 +253,10 @@ impl Backend for SystemBackend {
         }
     }
 
-    fn set_tray(&mut self, menu: TrayMenu) {
-        if self.menu != menu {
-            self.menu.clone_from(&menu);
-            self.tray.set_menu(menu);
+    fn set_tray(&mut self, title: &str) {
+        if self.title != title {
+            self.title = title.into();
+            self.tray.set_title(title);
         }
     }
 
@@ -265,6 +266,22 @@ impl Backend for SystemBackend {
 
     fn tray_command(&mut self) -> Option<TrayCommand> {
         self.tray.command()
+    }
+
+    fn waker(&self) -> Waker {
+        let window = self.window;
+        Arc::new(move || window.pulse())
+    }
+
+    fn place_menu(&mut self, at: [i32; 2], size: Vec2) -> bool {
+        let window = MenuWindow::find();
+        window.is_some_and(|window| window.place(at, size).is_ok())
+    }
+
+    fn show_menu(&mut self) {
+        if let Some(window) = MenuWindow::find() {
+            window.show();
+        }
     }
 
     fn running_programs(&self) -> Vec<String> {

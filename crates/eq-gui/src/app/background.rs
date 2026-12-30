@@ -1,10 +1,8 @@
-//! What the app does without its window: the icon in the notification area and
-//! games.
+//! What the app does without its window: closing it, quitting and games.
 
-use eq_core::{Preset, tr};
+use eq_core::tr;
 
 use super::*;
-use crate::backend::{TrayCommand, TrayMenu};
 use crate::games::Game;
 use crate::model::GameSwitch;
 
@@ -12,45 +10,6 @@ use crate::model::GameSwitch;
 const GAMES_INTERVAL: f64 = 2.0;
 
 impl App {
-    pub(super) fn poll_tray(&mut self, ctx: &Context) {
-        while let Some(command) = self.backend.tray_command() {
-            match command {
-                TrayCommand::Equalizer => self.model.session.enabled ^= true,
-                TrayCommand::Microphone => self.model.session.microphone.enabled ^= true,
-                TrayCommand::Preset(id) => self.preset_action(ctx, Action::Select(id)),
-                TrayCommand::Quit => self.ask_to_quit(ctx),
-                TrayCommand::EndNow => self.quit(ctx),
-            }
-        }
-    }
-
-    pub(super) fn update_tray(&mut self) {
-        let session = &self.model.session;
-        self.backend.set_logo(session.logo);
-        let name = self
-            .model
-            .preset()
-            .map_or(tr("저장하지 않은 설정", "Unsaved settings"), |p| {
-                &p.name
-            });
-        let state = if session.enabled {
-            name
-        } else {
-            tr("이퀄라이저 꺼짐", "Equalizer off")
-        };
-        let entry = |p: &Preset| (p.id.clone(), p.name.clone());
-        let groups = self.model.preset_groups().into_iter();
-        let groups = groups.map(|(_, group)| group.into_iter().map(entry).collect());
-        let presets = groups.filter(|group: &Vec<_>| !group.is_empty()).collect();
-        self.backend.set_tray(TrayMenu {
-            title: format!("{} · {state}", crate::logo::NAME),
-            equalizer: session.enabled,
-            microphone: session.microphone.enabled,
-            preset: session.preset_id.clone(),
-            presets,
-        });
-    }
-
     pub(super) fn handle_close(&mut self, ctx: &Context) {
         if self.closing || !ctx.input(|i| i.viewport().close_requested()) {
             return;
@@ -70,7 +29,7 @@ impl App {
         self.status.state == State::Relaying || self.mic.status.streams > 0
     }
 
-    fn ask_to_quit(&mut self, ctx: &Context) {
+    pub(super) fn ask_to_quit(&mut self, ctx: &Context) {
         if !self.is_needed() {
             return self.quit(ctx);
         }

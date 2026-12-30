@@ -2,9 +2,19 @@
 
 ## Tray
 
-[tray.rs](../../crates/eq-gui/src/tray.rs) looks after the icon and its menu in its own thread and sends the chosen item to the UI as a `TrayCommand`. By default, the app stays in the tray when the window is closed (`close_to_tray`).
+[tray.rs](../../crates/eq-gui/src/tray.rs) looks after the icon in its own thread and tells the UI about clicks with a `TrayCommand`. By default, the app stays in the tray when the window is closed (`close_to_tray`).
 
 **A hidden window isn't drawn.** eframe only runs the app when its window is drawn, so the tray thread wakes it every 0.5 seconds with `MainWindow::pulse`. `ctx.request_repaint` alone doesn't run the app while the window is hidden.
+
+### Menu
+
+The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../crates/eq-gui/src/app/tray.rs) opens it, [ui/tray.rs](../../crates/eq-gui/src/ui/tray.rs) draws it). It stays open while the user switches things and tries presets, and closes when the keyboard focus goes elsewhere, with Escape, or with 'Open' and 'Quit'.
+
+- It is a deferred viewport, so it paints on its own while the main window is hidden. What the user picks waits in `Shared` until the main window runs, which `Backend::waker` causes at once.
+- eframe can't place a window on a screen with another scale. It makes the window hidden, then `MenuWindow` in [platform.rs](../../crates/eq-gui/src/platform.rs) finds it by its title, places it, rounds its corners and lets it paint while DWM hides it. It appears after three frames.
+- Windows only lets a program take the focus right after the click. The tray thread therefore takes it before the window exists. Without the focus the menu wouldn't notice a click elsewhere.
+- There is no glass in it, as the pictures for that show the main window.
+- In tests the menu lies in the main window. A message posted to the window `rust-eq-tray` (`WM_APP` with `WM_RBUTTONUP`) opens it on Windows without the mouse, but then without the focus.
 
 ## Quitting
 

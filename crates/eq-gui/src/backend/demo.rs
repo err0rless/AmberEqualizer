@@ -32,7 +32,8 @@ pub struct Log {
     pub quiet: bool,
     /// The user has turned animations off.
     pub still: bool,
-    pub tray: TrayMenu,
+    /// What the icon says.
+    pub tray: String,
     pub logo: Logo,
     pub tray_explained: usize,
     /// To be picked from the menu.
@@ -385,9 +386,19 @@ impl Backend for DemoBackend {
         self.log.borrow_mut().logo = logo;
     }
 
-    fn set_tray(&mut self, menu: TrayMenu) {
-        self.log.borrow_mut().tray = menu;
+    fn set_tray(&mut self, title: &str) {
+        self.log.borrow_mut().tray = title.into();
     }
+
+    fn waker(&self) -> Waker {
+        Arc::new(|| {})
+    }
+
+    fn place_menu(&mut self, _: [i32; 2], _: Vec2) -> bool {
+        true
+    }
+
+    fn show_menu(&mut self) {}
 
     fn explain_tray(&mut self) {
         self.log.borrow_mut().tray_explained += 1;

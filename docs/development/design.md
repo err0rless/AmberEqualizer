@@ -27,6 +27,7 @@ The default window is 1180×780, the smallest 980×640. The bar covers the lowes
 | [page.rs](../../crates/eq-gui/src/ui/page.rs) | The column of a page, groups, rows, notices |
 | [chrome.rs](../../crates/eq-gui/src/ui/chrome.rs) | The bottom bar |
 | [menus.rs](../../crates/eq-gui/src/ui/menus.rs) | Menus, and buttons that choose one of several |
+| [tray.rs](../../crates/eq-gui/src/ui/tray.rs) | The menu of the icon in the notification area |
 | [logo.rs](../../crates/eq-gui/src/logo.rs) | The name of the app and the four logos. Uses PNG files that [render-logos.sh](../../scripts/render-logos.sh) drew from the SVG files in `assets/logo` for each icon size. Up to 64 px it is the simple picture (`-small`), above that the glass one (`-large`) |
 | [icons.rs](../../crates/eq-gui/src/ui/icons.rs) | Icons, drawn by hand on a grid of 16 |
 | [glass.rs](../../crates/eq-gui/src/ui/glass.rs) | Glass |

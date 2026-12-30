@@ -818,6 +818,36 @@ fn close_window(ui: &mut Ui) {
     ui.run();
 }
 
+/// The menu lies in the main window here, which has no others.
+#[test]
+fn the_tray_has_a_menu() {
+    let mut ui = Ui::new("tray-menu");
+    close_window(&mut ui);
+    command(&mut ui, TrayCommand::Menu([0, 0]));
+    assert!(!ui.app().model.session.microphone.enabled);
+    ui.click("마이크 소음 제거");
+    assert!(ui.app().model.session.microphone.enabled);
+    ui.click("이퀄라이저");
+    assert!(!ui.app().model.session.enabled);
+    assert_eq!(ui.places("이퀄라이저 꺼짐").len(), 1);
+    ui.click("이퀄라이저");
+    ui.click("발소리 강조");
+    assert_eq!(
+        ui.app().model.session.preset_id.as_deref(),
+        Some("factory.fps")
+    );
+    // It stays for the next one.
+    assert_eq!(ui.places("발소리 강조").len(), 2);
+    assert!(ui.log.borrow().hidden);
+
+    ui.key(Modifiers::NONE, Key::Escape);
+    ui.run();
+    assert!(ui.app().tray.is_none() && ui.places("발소리 강조").is_empty());
+    command(&mut ui, TrayCommand::Menu([0, 0]));
+    ui.click("열기");
+    assert!(ui.app().tray.is_none() && !ui.log.borrow().hidden);
+}
+
 #[test]
 fn closing_the_window_leaves_the_app_running() {
     let mut ui = Ui::new("tray");
@@ -830,13 +860,10 @@ fn closing_the_window_leaves_the_app_running() {
     let rock = ui.app().model.library().get("factory.rock").unwrap();
     let rock = rock.profile.clone();
     assert_eq!(ui.log.borrow().apo, Some(Some(rock)));
-    let tray = ui.log.borrow().tray.clone();
-    assert_eq!(tray.title, "AmberEQ · 록");
-    assert_eq!(tray.preset.as_deref(), Some("factory.rock"));
-    assert_eq!(tray.presets[0][0].0, "factory.flat");
+    assert_eq!(ui.log.borrow().tray, "AmberEQ · 록");
     command(&mut ui, TrayCommand::Equalizer);
     assert_eq!(ui.log.borrow().apo, Some(None));
-    assert_eq!(ui.log.borrow().tray.title, "AmberEQ · 이퀄라이저 꺼짐");
+    assert_eq!(ui.log.borrow().tray, "AmberEQ · 이퀄라이저 꺼짐");
 
     ui.log.borrow_mut().hidden = false;
     ui.run();

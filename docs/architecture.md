@@ -54,7 +54,7 @@ The real-time path (`Processor::process`, `process` in the plugin, `VoiceProcess
 
 The order of a frame in `App::show`:
 
-1. Commands from the tray, devices and their state, closing of the window
+1. Commands from the tray and its menu, devices and their state, closing of the window
 2. The sound for the current device, games, volumes of programs, updates of recordings, checks and measurements
 3. `draw`, if the window is visible
 4. `leave_page`, then `settle` (completes an undo step and saves)

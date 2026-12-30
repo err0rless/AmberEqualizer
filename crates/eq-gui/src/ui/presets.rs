@@ -83,6 +83,16 @@ pub fn panel(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
     action
 }
 
+/// The name of a group.
+pub fn title(category: Option<Category>) -> &'static str {
+    match category {
+        None => "",
+        Some(Category::User) => tr("내 프리셋", "My presets"),
+        Some(Category::Game) => tr("게임", "Games"),
+        Some(Category::Music) => tr("음악", "Music"),
+    }
+}
+
 /// The preset that the list has shown last.
 #[derive(Clone)]
 struct Chosen {
@@ -103,13 +113,7 @@ fn rows(ui: &mut Ui, model: &Model, action: &mut Option<Action>) {
         let slot = ui.painter().add(Shape::Noop);
         let mut selected = None;
         for (category, presets) in model.preset_groups() {
-            let title = match category {
-                None => "",
-                Some(Category::User) => tr("내 프리셋", "My presets"),
-                Some(Category::Game) => tr("게임", "Games"),
-                Some(Category::Music) => tr("음악", "Music"),
-            };
-            section(ui, model, title, &presets, &mut selected, action);
+            section(ui, model, title(category), &presets, &mut selected, action);
         }
         // It may also be chosen by a game, the tray or an undo.
         let present = &model.session.preset_id;

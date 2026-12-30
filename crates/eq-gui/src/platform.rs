@@ -3,41 +3,47 @@
 use std::io;
 use std::path::Path;
 
-use eframe::egui::ColorImage;
+use eframe::egui::{ColorImage, Vec2};
 use eq_core::{Language, tr};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute,
-    DwmSetWindowAttribute,
+    DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, HBITMAP,
-    ReleaseDC,
+    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC,
 };
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, DestroyIcon, EnumWindows, FindWindowW, GetIconInfo, GetSystemMetrics,
-    GetWindowTextW, GetWindowThreadProcessId, HICON, ICON_BIG, ICON_SMALL, ICONINFO, IsIconic,
-    IsWindowVisible, MB_ICONERROR, MessageBoxW, PostMessageW, PrivateExtractIconsW, SM_CXICON,
-    SM_CXSMICON, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, ShowWindow,
-    SystemParametersInfoW, WM_PAINT, WM_SETICON,
+    CreateIcon, DestroyIcon, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetIconInfo,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, HICON,
+    HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IsIconic, IsWindowVisible, MB_ICONERROR,
+    MessageBoxW, PostMessageW, PrivateExtractIconsW, SM_CXICON, SM_CXSMICON,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, USER_DEFAULT_SCREEN_DPI,
+    WM_PAINT, WM_SETICON, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
-use crate::backend::{Look, OpenProgram};
+use crate::backend::{Look, MENU_TITLE, OpenProgram};
 use crate::logo::Logo;
 use crate::theme;
+
+/// Of the windows that winit makes.
+const WINDOW_CLASS: PCWSTR = w!("Window Class");
 
 /// Held for the lifetime of the process.
 pub struct SingleInstance(#[expect(dead_code)] HANDLE);
@@ -62,8 +68,8 @@ impl SingleInstance {
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 return Some(Self(mutex));
             }
-            // The class of winit windows. A folder window may have our title.
-            if let Ok(window) = FindWindowW(w!("Window Class"), &HSTRING::from(title)) {
+            // A folder window may have our title.
+            if let Ok(window) = FindWindowW(WINDOW_CLASS, &HSTRING::from(title)) {
                 MainWindow(window).reveal();
             }
             None
@@ -176,6 +182,8 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
 pub struct MainWindow(HWND);
 // SAFETY: all calls below may come from any thread.
 unsafe impl Send for MainWindow {}
+// SAFETY: as above.
+unsafe impl Sync for MainWindow {}
 
 impl MainWindow {
     pub fn new(window: &impl HasWindowHandle) -> Option<Self> {
@@ -259,6 +267,87 @@ impl MainWindow {
         // from Windows, which does not send any to hidden windows.
         let _ = unsafe { PostMessageW(Some(self.0), WM_PAINT, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// The window of the menu in the notification area. eframe makes it, but it can neither
+/// place it on a screen with another scale nor give it round corners.
+pub struct MenuWindow(HWND);
+
+impl MenuWindow {
+    /// The one of this process.
+    pub fn find() -> Option<Self> {
+        let title = HSTRING::from(MENU_TITLE);
+        let mut last = None;
+        loop {
+            // SAFETY: plain calls with valid strings.
+            unsafe {
+                let window = FindWindowExW(None, last, WINDOW_CLASS, &title).ok()?;
+                let mut id = 0;
+                GetWindowThreadProcessId(window, Some(&mut id));
+                if id == std::process::id() {
+                    return Some(Self(window));
+                }
+                last = Some(window);
+            }
+        }
+    }
+
+    /// Puts it next to a place on the screen and lets it paint without being seen.
+    pub fn place(&self, at: [i32; 2], size: Vec2) -> windows::core::Result<()> {
+        // SAFETY: plain calls with structures of the right size.
+        unsafe {
+            let at = POINT { x: at[0], y: at[1] };
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(monitor, &mut info).ok()?;
+            let (mut dpi, mut same) = (0, 0);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same)?;
+            let scale = dpi as f32 / USER_DEFAULT_SCREEN_DPI as f32;
+            let [width, height] = [size.x, size.y].map(|n| (n * scale).round() as i32);
+            let [left, top] = menu_place([at.x, at.y], [width, height], info.rcWork, scale);
+
+            self.set_attribute(DWMWA_CLOAK, 1);
+            self.set_attribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+            // Not in the taskbar.
+            let style = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
+            let style = style & !(WS_EX_APPWINDOW.0 as isize) | WS_EX_TOOLWINDOW.0 as isize;
+            SetWindowLongPtrW(self.0, GWL_EXSTYLE, style);
+            // On a screen with another scale it changes its size by itself first.
+            for _ in 0..2 {
+                let (above, how) = (Some(HWND_TOPMOST), SWP_NOACTIVATE);
+                SetWindowPos(self.0, above, left, top, width, height, how)?;
+            }
+            let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
+    }
+
+    /// Lets the user see it. It gets the keyboard, and closes when that goes elsewhere.
+    pub fn show(&self) {
+        self.set_attribute(DWMWA_CLOAK, 0);
+        // SAFETY: plain call.
+        let _ = unsafe { SetForegroundWindow(self.0) };
+    }
+
+    fn set_attribute(&self, attribute: DWMWINDOWATTRIBUTE, value: u32) {
+        MainWindow(self.0).set_attribute(attribute, value);
+    }
+}
+
+/// Above the pointer and centred on it, as far as the screen has room besides the taskbar.
+fn menu_place(at: [i32; 2], size: [i32; 2], room: RECT, scale: f32) -> [i32; 2] {
+    let gap = (12.0 * scale).round() as i32;
+    let fit = |place: i32, size: i32, from: i32, to: i32| {
+        // The start is what counts if it does not fit at all.
+        place.min(to - gap - size).max(from + gap)
+    };
+    [
+        fit(at[0] - size[0] / 2, size[0], room.left, room.right),
+        fit(at[1] - gap - size[1], size[1], room.top, room.bottom),
+    ]
 }
 
 /// A logo as an icon, to be destroyed by the caller.
@@ -465,6 +554,21 @@ pub fn open_programs() -> Vec<OpenProgram> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_stays_on_the_screen() {
+        let room = RECT {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1040,
+        };
+        let place = |x, y| menu_place([x, y], [300, 500], room, 1.0);
+        assert_eq!(place(2500, 1060), [2350, 528]);
+        assert_eq!(place(3800, 1000), [3528, 488]);
+        // The taskbar is at the top.
+        assert_eq!(place(1930, 10), [1932, 12]);
+    }
 
     #[test]
     fn programs_have_a_name_and_an_icon() {

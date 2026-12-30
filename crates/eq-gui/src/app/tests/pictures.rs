@@ -101,6 +101,7 @@ impl Ui {
                     delta: vec2(0.0, numbers[0]),
                     modifiers: Modifiers::NONE,
                 }),
+                "tray" => super::command(self, TrayCommand::Menu([0, 0])),
                 "text" => self.event(Event::Text(rest.into())),
                 "key" => self.key(Modifiers::NONE, Key::from_name(rest).expect("a key")),
                 "gone" => self.event(Event::PointerGone),

@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     Align2, Color32, CornerRadius, CursorIcon, Frame, Popup, Rect, RectAlign, Response, ScrollArea,
-    Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Sense, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use super::clicks;
@@ -14,7 +14,9 @@ use crate::theme;
 
 const MARGIN: f32 = 6.0;
 const GAP: f32 = 6.0;
-const ITEM_HEIGHT: f32 = 34.0;
+/// Unless the style says something else.
+const ITEM_HEIGHT: f32 = theme::CONTROL_HEIGHT;
+pub const HEADING_HEIGHT: f32 = 26.0;
 const WIDEST: f32 = 420.0;
 
 /// A menu that a click on the button opens and closes.
@@ -98,14 +100,15 @@ fn entry(ui: &mut Ui, name: &str, note: &str, mark: Option<bool>, color: Color32
     } else {
         note.size().x + PADDING
     };
-    let galley = elided(ui, name, theme::regular(14.0), WIDEST - end);
+    let font = TextStyle::Button.resolve(ui.style());
+    let galley = elided(ui, name, font, WIDEST - end);
     let is_cut = galley.elided;
     let front = if mark.is_some() { MARK } else { 0.0 };
     let mut width = galley.size().x + front + end + 2.0 * PADDING;
     if !ui.is_sizing_pass() {
         width = width.max(ui.available_width());
     }
-    let size = vec2(width, ITEM_HEIGHT);
+    let size = vec2(width, ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| match mark {
         Some(is_chosen) => WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, &label),
@@ -148,7 +151,7 @@ pub fn separator(ui: &mut Ui) {
 /// Names the items below.
 pub fn heading(ui: &mut Ui, name: &str) {
     let galley = elided(ui, name, theme::regular(12.0), WIDEST);
-    let size = vec2(galley.size().x + 24.0, 26.0);
+    let size = vec2(galley.size().x + 24.0, HEADING_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let at = pos2(rect.left() + 12.0, rect.bottom() - galley.size().y - 4.0);
     ui.painter().galley(at, galley, theme::MUTED);

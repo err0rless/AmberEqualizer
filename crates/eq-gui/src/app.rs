@@ -5,6 +5,7 @@ mod microphone;
 mod notices;
 #[cfg(test)]
 mod tests;
+mod tray;
 mod views;
 mod volume;
 
@@ -173,6 +174,8 @@ pub struct App {
     /// Finds out how a game sounds.
     measuring: Option<Measuring>,
     mixing: volume::Mixing,
+    /// The open menu of the icon in the notification area.
+    tray: Option<tray::TrayMenu>,
     /// To choose from in the settings.
     logos: Vec<(Logo, TextureHandle)>,
     check: Check,
@@ -227,6 +230,7 @@ impl App {
             programs: Vec::new(),
             measuring: None,
             mixing: volume::Mixing::default(),
+            tray: None,
             logos: Vec::new(),
             check: Check::default(),
             model,
@@ -669,7 +673,7 @@ impl App {
         self.leave_page();
         self.settle(ctx);
         self.sync_audio(ctx);
-        self.update_tray();
+        self.update_tray(ctx);
     }
 
     fn draw(&mut self, ctx: &Context) {

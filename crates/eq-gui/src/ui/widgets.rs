@@ -176,6 +176,12 @@ pub fn wide_button(
     round_button(ui, None, text, emphasis, enabled, vec2(width, 42.0))
 }
 
+/// A button of the usual height that is at least this wide.
+pub fn even_button(ui: &mut Ui, text: &str, width: f32) -> Response {
+    let least = vec2(width, theme::CONTROL_HEIGHT);
+    round_button(ui, None, text, Emphasis::Normal, true, least)
+}
+
 /// A button with an icon in front of the text.
 pub fn labelled_icon_button(
     ui: &mut Ui,
@@ -197,7 +203,8 @@ fn round_button(
 ) -> Response {
     const PADDING: f32 = 15.0;
     const ICON: f32 = 22.0;
-    let font = theme::semibold(if least.y > 0.0 { 14.0 } else { 13.0 });
+    let is_large = least.y > theme::CONTROL_HEIGHT;
+    let font = theme::semibold(if is_large { 14.0 } else { 13.0 });
     let galley = elided(ui, text, font, f32::INFINITY);
     let front = if icon.is_some() { ICON } else { 0.0 };
     let content = galley.size().x + front;

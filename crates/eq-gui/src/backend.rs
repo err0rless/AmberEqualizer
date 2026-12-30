@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::ColorImage;
+use eframe::egui::{ColorImage, Vec2};
 use eq_audio::apo::Setup;
 use eq_audio::{Device, Facts, Level, MicStatus, MixerStatus, Mode, Pace, Status};
 use eq_core::Profile;
@@ -23,22 +23,13 @@ pub trait Job {
     fn finish(self: Box<Self>) -> Result<(), String>;
 }
 
-/// What the icon in the notification area shows.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TrayMenu {
-    pub title: String,
-    pub equalizer: bool,
-    pub microphone: bool,
-    /// Id of the current preset.
-    pub preset: Option<String>,
-    /// Groups of ids and names.
-    pub presets: Vec<Vec<(String, String)>>,
-}
-
-/// Picked from that menu.
+/// From the icon in the notification area and its menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum TrayCommand {
+    /// Show the menu at this place of the screen, in pixels.
+    Menu([i32; 2]),
+    Open,
     Equalizer,
     Microphone,
     Preset(String),
@@ -46,6 +37,12 @@ pub enum TrayCommand {
     /// Windows shuts down, so there is no time for questions.
     EndNow,
 }
+
+/// Runs the app once more, even while its window is hidden.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// By this name the backend finds the window of the menu.
+pub const MENU_TITLE: &str = "AmberEQ menu";
 
 /// A program with a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,10 +116,17 @@ pub trait Backend {
     fn reveal(&mut self);
     /// The logo in the title bar, the taskbar and the notification area.
     fn set_logo(&mut self, logo: Logo);
-    fn set_tray(&mut self, menu: TrayMenu);
+    /// What the icon says about itself.
+    fn set_tray(&mut self, title: &str);
     /// Points at the icon.
     fn explain_tray(&mut self);
     fn tray_command(&mut self) -> Option<TrayCommand>;
+    fn waker(&self) -> Waker;
+    /// Puts the window of the menu, which is still hidden, next to this place and lets it
+    /// paint. Returns whether there is one. `size` is in points.
+    fn place_menu(&mut self, at: [i32; 2], size: Vec2) -> bool;
+    /// Lets the user see it and use it.
+    fn show_menu(&mut self);
 
     /// Names of the files of all running programs.
     fn running_programs(&self) -> Vec<String>;

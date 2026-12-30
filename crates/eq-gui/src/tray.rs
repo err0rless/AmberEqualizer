@@ -1,4 +1,4 @@
-//! The icon in the notification area, on a thread of its own.
+//! The icon in the notification area, on a thread of its own. The app shows its menu.
 //!
 //! Windows does not let a hidden window paint, and eframe only runs the app when
 //! the window paints. So this thread also keeps the app going meanwhile.
@@ -11,17 +11,15 @@ use std::time::{Duration, Instant};
 
 use eq_core::tr;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
+use windows::core::{PCWSTR, Result, w};
 
-use crate::backend::{TrayCommand, TrayMenu};
+use crate::backend::TrayCommand;
 use crate::lock;
 use crate::logo::Logo;
 use crate::platform::{MainWindow, icon};
@@ -41,7 +39,7 @@ const TIME_TO_END: Duration = Duration::from_secs(4);
 
 pub struct Tray {
     window: Handle,
-    menu: Arc<Mutex<TrayMenu>>,
+    title: Arc<Mutex<String>>,
     commands: Receiver<TrayCommand>,
     /// Disconnected once the thread has ended.
     alive: Receiver<()>,
@@ -54,11 +52,11 @@ unsafe impl Send for Handle {}
 
 impl Tray {
     pub fn start(app: MainWindow) -> std::io::Result<Self> {
-        let menu = Arc::new(Mutex::new(TrayMenu::default()));
+        let title = Arc::new(Mutex::new(String::new()));
         let (send, commands) = mpsc::channel();
         let (ready, window) = mpsc::channel();
         let (running, alive) = mpsc::channel();
-        let shared = menu.clone();
+        let shared = title.clone();
         thread::Builder::new()
             .name("eq-tray".into())
             .spawn(move || {
@@ -70,7 +68,7 @@ impl Tray {
             .unwrap_or_else(|_| Err(windows::core::Error::empty()))?;
         Ok(Self {
             window,
-            menu,
+            title,
             commands,
             alive,
         })
@@ -80,14 +78,9 @@ impl Tray {
         self.commands.try_recv().ok()
     }
 
-    pub fn set_menu(&self, menu: TrayMenu) {
-        let mut current = lock(&self.menu);
-        let renamed = current.title != menu.title;
-        *current = menu;
-        drop(current);
-        if renamed {
-            self.post(WM_UPDATE);
-        }
+    pub fn set_title(&self, title: &str) {
+        *lock(&self.title) = title.into();
+        self.post(WM_UPDATE);
     }
 
     /// Tells the user where the app has gone.
@@ -120,7 +113,7 @@ impl Drop for Tray {
 
 struct State {
     app: MainWindow,
-    menu: Arc<Mutex<TrayMenu>>,
+    title: Arc<Mutex<String>>,
     commands: Sender<TrayCommand>,
     icon: Cell<HICON>,
     /// While Windows starts there may be no place for the icon yet.
@@ -131,16 +124,15 @@ struct State {
 
 fn run(
     app: MainWindow,
-    menu: Arc<Mutex<TrayMenu>>,
+    title: Arc<Mutex<String>>,
     commands: Sender<TrayCommand>,
     ready: &Sender<Result<Handle>>,
 ) {
-    use_dark_menus();
     // SAFETY: `state` outlives the window, which only this thread uses.
     unsafe {
         let state = State {
             app,
-            menu,
+            title,
             commands,
             icon: Cell::new(tray_icon(Logo::default())),
             is_added: Cell::new(false),
@@ -226,7 +218,7 @@ impl State {
         match message {
             WM_ICON => match lparam.0 as u32 {
                 WM_LBUTTONUP => self.app.reveal(),
-                WM_RBUTTONUP => self.show_menu(window),
+                WM_RBUTTONUP => self.ask_for_menu(window),
                 _ => {}
             },
             WM_UPDATE => {
@@ -289,6 +281,18 @@ impl State {
         true
     }
 
+    fn ask_for_menu(&self, window: HWND) {
+        let mut at = POINT::default();
+        // SAFETY: plain calls.
+        if unsafe { GetCursorPos(&mut at) }.is_ok() {
+            // Only right after the click may this program take the keyboard. Its menu
+            // gets it later, and then closes with a click elsewhere.
+            let _ = unsafe { SetForegroundWindow(window) };
+            let _ = self.commands.send(TrayCommand::Menu([at.x, at.y]));
+            self.app.pulse();
+        }
+    }
+
     fn data(&self, window: HWND) -> NOTIFYICONDATAW {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -299,7 +303,7 @@ impl State {
             hIcon: self.icon.get(),
             ..Default::default()
         };
-        copy(&mut data.szTip, &lock(&self.menu).title);
+        copy(&mut data.szTip, &lock(&self.title));
         data
     }
 
@@ -319,88 +323,6 @@ impl State {
         // SAFETY: the structure is complete.
         unsafe { Shell_NotifyIconW(what, data) }.as_bool()
     }
-
-    fn show_menu(&self, window: HWND) {
-        let menu = lock(&self.menu).clone();
-        match pick(window, &menu) {
-            Ok(Some(Choice::Open)) => self.app.reveal(),
-            Ok(Some(Choice::Command(command))) => {
-                let _ = self.commands.send(command);
-                self.app.pulse();
-            }
-            Ok(None) | Err(_) => {}
-        }
-    }
-}
-
-enum Choice {
-    Open,
-    Command(TrayCommand),
-}
-
-/// Shows the menu at the cursor until the user has decided.
-fn pick(window: HWND, content: &TrayMenu) -> Result<Option<Choice>> {
-    let mut choices = Vec::new();
-    // SAFETY: the menus live until `DestroyMenu`, which includes the submenu.
-    unsafe {
-        let menu = CreatePopupMenu()?;
-        let mut add = |menu: HMENU, text: &str, checked: bool, choice: Choice| {
-            choices.push(choice);
-            let flags = if checked { MF_CHECKED } else { MF_UNCHECKED };
-            // An ampersand would underline the next letter.
-            let text = HSTRING::from(text.replace('&', "&&"));
-            AppendMenuW(menu, MF_STRING | flags, choices.len(), &text)
-        };
-        let line = |menu| AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        add(menu, tr("열기", "Open"), false, Choice::Open)?;
-        SetMenuDefaultItem(menu, 0, 1)?;
-        line(menu)?;
-        for (text, on, command) in [
-            (
-                tr("이퀄라이저", "Equalizer"),
-                content.equalizer,
-                TrayCommand::Equalizer,
-            ),
-            (
-                tr("마이크 소음 제거", "Microphone noise removal"),
-                content.microphone,
-                TrayCommand::Microphone,
-            ),
-        ] {
-            add(menu, text, on, Choice::Command(command))?;
-        }
-        let presets = CreatePopupMenu()?;
-        for (i, group) in content.presets.iter().enumerate() {
-            if i > 0 {
-                line(presets)?;
-            }
-            for (id, name) in group {
-                let current = content.preset.as_ref() == Some(id);
-                let command = TrayCommand::Preset(id.clone());
-                add(presets, name, current, Choice::Command(command))?;
-            }
-        }
-        let title = HSTRING::from(tr("프리셋", "Presets"));
-        AppendMenuW(menu, MF_POPUP, presets.0 as usize, &title)?;
-        line(menu)?;
-        add(
-            menu,
-            tr("종료", "Quit"),
-            false,
-            Choice::Command(TrayCommand::Quit),
-        )?;
-
-        let mut at = POINT::default();
-        GetCursorPos(&mut at)?;
-        // Otherwise a click elsewhere would not close it.
-        let _ = SetForegroundWindow(window);
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
-        let picked = TrackPopupMenu(menu, flags, at.x, at.y, None, window, None).0 as usize;
-        DestroyMenu(menu)?;
-        Ok(picked
-            .checked_sub(1)
-            .map(|index| choices.swap_remove(index)))
-    }
 }
 
 /// Copies as much as fits, with the terminating zero.
@@ -416,24 +338,4 @@ fn copy(target: &mut [u16], text: &str) {
         used += units.len();
     }
     target[used..].fill(0);
-}
-
-/// Menus are light otherwise, whatever the theme is. Windows has no documented
-/// way for that, the usual one is missing in old versions.
-fn use_dark_menus() {
-    const SET_PREFERRED_APP_MODE: usize = 135;
-    const FORCE_DARK: i32 = 2;
-    // SAFETY: the function has had this number and signature since Windows 10
-    // 1903, and before that it took a BOOL, which is as large.
-    unsafe {
-        let Ok(library) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
-        else {
-            return;
-        };
-        if let Some(function) = GetProcAddress(library, PCSTR(SET_PREFERRED_APP_MODE as *const u8))
-        {
-            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(function);
-            set(FORCE_DARK);
-        }
-    }
 }

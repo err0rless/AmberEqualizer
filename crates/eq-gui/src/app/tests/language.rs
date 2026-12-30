@@ -52,9 +52,11 @@ fn the_language_changes_at_once_and_is_remembered() {
     ui.click("English");
     ui.run();
     expect_english(&ui, "the settings");
-    assert!(ui.log.borrow().tray.title.contains("Original"));
-    let presets = ui.log.borrow().tray.presets.concat();
-    assert!(presets.iter().any(|(_, name)| name == "Footsteps"));
+    assert!(ui.log.borrow().tray.contains("Original"));
+    command(&mut ui, TrayCommand::Menu([0, 0]));
+    expect_english(&ui, "the menu of the tray");
+    assert!(!ui.places("Footsteps").is_empty());
+    ui.key(Modifiers::NONE, Key::Escape);
     ui.app().model.save_session().unwrap();
 
     let dir = ui.dir.clone();
