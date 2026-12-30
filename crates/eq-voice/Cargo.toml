@@ -8,6 +8,7 @@ rust-version = "1.89"
 publish.workspace = true
 
 [dependencies]
+eq-core.workspace = true
 realfft = "3.5"
 serde.workspace = true
 

@@ -6,9 +6,11 @@
 //! * [`VoiceConfig`] describes what the processor should do.
 //! * [`Enroller`] listens to the user once and creates the [`VoicePrint`] that
 //!   the speaker lock needs.
+//! * [`Assessment`] tells what is good and bad about a microphone signal.
 //!
 //! All audio is mono at [`SAMPLE_RATE`].
 
+mod assessment;
 mod config;
 mod decimator;
 mod denoiser;
@@ -16,6 +18,7 @@ mod ecapa;
 mod encoder;
 mod enroll;
 mod extractor;
+mod finisher;
 mod follower;
 mod framing;
 mod helper;
@@ -31,8 +34,10 @@ mod speaker;
 mod stft;
 mod suppressor;
 
-pub use config::VoiceConfig;
+pub use assessment::Assessment;
+pub use config::{Tone, VoiceConfig};
 pub use enroll::{EnrollError, Enroller, SignalProblem};
+pub use finisher::Learned;
 pub use print::VoicePrint;
 pub use processor::{LockState, VoiceProcessor, process_recording};
 pub use signals::demo_speech;

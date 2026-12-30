@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::VoicePrint;
+use crate::{VoicePrint, finisher::BACKGROUND_DB};
 
 /// What a [`VoiceProcessor`](crate::VoiceProcessor) should do.
 ///
@@ -21,6 +21,23 @@ pub struct VoiceConfig {
     /// The user's voice. It is kept while the lock is off.
     #[serde(deserialize_with = "readable_print")]
     pub print: Option<VoicePrint>,
+    /// How the voice should sound.
+    pub tone: Tone,
+    /// Bring quiet and loud voices to the same level.
+    pub leveling: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Off,
+    /// Listens to the voice and corrects what the microphone adds or drops.
+    Auto,
+    /// Less bass, more of what makes words easy to understand.
+    Clear,
+    /// More bass, less sharpness.
+    Warm,
 }
 
 impl Default for VoiceConfig {
@@ -30,6 +47,8 @@ impl Default for VoiceConfig {
             lock: false,
             strictness: 0.5,
             print: None,
+            tone: Tone::Off,
+            leveling: false,
         }
     }
 }
@@ -48,6 +67,19 @@ impl VoiceConfig {
         self.suppression = fix(self.suppression, default.suppression);
         self.strictness = fix(self.strictness, default.strictness);
         self
+    }
+
+    /// Whether leveling can make a quiet voice clearly louder although the
+    /// background has this level in dB before the suppression.
+    pub fn can_raise(&self, noise: f32) -> bool {
+        const CLEARLY: f32 = 10.0;
+        let left = noise + 20.0 * (self.dry_gain() + 1e-6).log10();
+        left + CLEARLY < BACKGROUND_DB
+    }
+
+    /// Gain of the unprocessed signal that is mixed in.
+    pub(crate) fn dry_gain(&self) -> f32 {
+        (1.0 - self.suppression).powi(2)
     }
 
     /// The voice that the lock has to follow, unless it is off.
@@ -82,6 +114,8 @@ mod tests {
             lock: true,
             strictness: 0.2,
             print: Some(VoicePrint::new(&[0.1, -0.5].repeat(24_000))),
+            tone: Tone::Auto,
+            leveling: true,
         };
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<VoiceConfig>(&text).unwrap(), config);

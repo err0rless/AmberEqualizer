@@ -40,6 +40,7 @@ fn main() -> Result<()> {
         lock: number("lock", 1.0)? != 0.0,
         strictness: number("strictness", 0.5)?,
         print: None,
+        ..VoiceConfig::default()
     };
     let enroll = options
         .get("enroll")

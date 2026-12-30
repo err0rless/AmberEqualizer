@@ -1,7 +1,8 @@
 use realfft::num_complex::Complex32;
 
 use crate::{
-    Error, FRAME, VoiceConfig,
+    Error, FRAME, Learned, Tone, VoiceConfig,
+    finisher::Finisher,
     framing::Framing,
     helper::{Helper, Job, Outcome, Waste},
     lock::Lock,
@@ -33,6 +34,7 @@ pub struct VoiceProcessor {
     helper: Helper,
     mixed: Vec<Complex32>,
     synthesizer: Synthesizer,
+    finisher: Finisher,
     /// Whether nothing was changed in the last frame.
     untouched: bool,
     state: LockState,
@@ -74,11 +76,12 @@ impl VoiceProcessor {
             helper,
             mixed: silence(),
             synthesizer: Synthesizer::new(FRAME),
+            finisher: Finisher::new(),
             untouched: false,
             state: LockState::default(),
         };
         processor.set_config(config);
-        processor.dry = processor.dry_gain();
+        processor.dry = processor.config.dry_gain();
         Ok(processor)
     }
 
@@ -105,10 +108,21 @@ impl VoiceProcessor {
         if let Some(lock) = &mut self.lock {
             lock.set_strictness(self.config.strictness);
         }
+        self.finisher.set_config(&self.config);
     }
 
     pub fn lock_state(&self) -> LockState {
         self.state
+    }
+
+    /// What tone correction and leveling have found out about the voice.
+    pub fn learned(&self) -> Learned {
+        self.finisher.learned()
+    }
+
+    /// Goes on with what an earlier processor has learned.
+    pub fn recall(&mut self, learned: Learned) {
+        self.finisher.recall(learned);
     }
 
     /// Takes any amount of audio and appends what is ready to `output`.
@@ -121,7 +135,9 @@ impl VoiceProcessor {
             while let Some(outcome) = self.helper.take() {
                 self.receive(outcome);
             }
+            let start = output.len();
             output.extend_from_slice(self.frame(frame));
+            self.finisher.run(&mut output[start..]);
         });
         self.framing = framing;
     }
@@ -163,10 +179,6 @@ impl VoiceProcessor {
         }
     }
 
-    fn dry_gain(&self) -> f32 {
-        (1.0 - self.config.suppression).powi(2)
-    }
-
     /// Processes the next frame and returns one from `LATENCY` samples ago.
     fn frame(&mut self, input: &[f32]) -> &[f32] {
         self.past.rotate_right(1);
@@ -176,7 +188,7 @@ impl VoiceProcessor {
         let noisy = &self.recent[Suppressor::LOOKAHEAD];
 
         // The frames overlap, so steps from one to the next are inaudible.
-        let target = self.dry_gain();
+        let target = self.config.dry_gain();
         self.dry += 0.2 * (target - self.dry);
         if (target - self.dry).abs() < 1e-3 {
             self.dry = target;
@@ -217,13 +229,18 @@ impl VoiceProcessor {
 
 /// Cleans a whole recording and removes the delay.
 ///
-/// The result is what somebody would have heard live. A [`VoiceProcessor`] that is
+/// The result is what somebody would have heard live once tone correction and
+/// leveling knew the voice. A [`VoiceProcessor`] that is
 /// fed faster than in real time would decide differently, because the speaker lock
 /// gets its answers from another thread.
 pub fn process_recording(config: &VoiceConfig, input: &[f32]) -> Result<Vec<f32>, Error> {
     /// Frames until the answers would have arrived.
     const PATIENCE: usize = 4;
-    let mut processor = VoiceProcessor::new(config)?;
+    let mut processor = VoiceProcessor::new(&VoiceConfig {
+        tone: Tone::Off,
+        leveling: false,
+        ..config.clone()
+    })?;
     let mut output = Vec::with_capacity(input.len() + LATENCY + FRAME);
     let rest = [0.0; LATENCY + FRAME];
     for (i, block) in input.chunks(FRAME).chain(rest.chunks(FRAME)).enumerate() {
@@ -234,6 +251,18 @@ pub fn process_recording(config: &VoiceConfig, input: &[f32]) -> Result<Vec<f32>
     }
     output.drain(..LATENCY);
     output.truncate(input.len());
+
+    let finish = |learned: Option<Learned>, output: &mut [f32]| {
+        let mut finisher = Finisher::new();
+        finisher.set_config(config);
+        if let Some(learned) = learned {
+            finisher.recall(learned);
+        }
+        output.chunks_mut(FRAME).for_each(|x| finisher.run(x));
+        finisher.learned()
+    };
+    let learned = finish(None, &mut output.clone());
+    finish(Some(learned), &mut output);
     Ok(output)
 }
 
