@@ -38,4 +38,4 @@ scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 
 ## 오픈 소스
 
-음성 처리에는 다른 사람들이 공개한 신경망(DPDFNet, VoxLock Attunz, ECAPA-TDNN)을 변환해 씁니다. 출처와 라이선스는 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md)와 앱의 '오픈 소스 정보'에 있습니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다.
+음성 처리에는 다른 사람들이 공개한 신경망(DPDFNet, VoxLock Attunz, ECAPA-TDNN)을 변환해 씁니다. 출처와 라이선스는 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md)와 앱의 '오픈 소스 정보'에 있습니다. 기본 프리셋도 널리 쓰이는 값을 옮긴 것이고, 출처는 [docs/features/equalizer.md](docs/features/equalizer.md#기본-프리셋의-출처)에 있습니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다.

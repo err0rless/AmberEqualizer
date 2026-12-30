@@ -1,16 +1,25 @@
 //! Drives the complete UI with simulated input.
 
+mod clicks;
+#[cfg(target_os = "linux")]
+mod glass;
+mod motion;
+#[cfg(target_os = "linux")]
+mod pictures;
+#[cfg(target_os = "linux")]
+mod screen;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use eframe::egui::{
-    Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Vec2, ViewportEvent, ViewportId, pos2,
-    vec2,
+    Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Shape, Vec2, ViewportEvent,
+    ViewportId, pos2, vec2,
 };
-use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, HarnessBuilder};
 use eq_audio::{Facts, Mode, Use};
 
 use super::*;
@@ -36,6 +45,14 @@ impl Ui {
     }
 
     fn open(dir: PathBuf, setup: impl FnOnce(&mut DemoBackend)) -> Self {
+        Self::start(dir, setup, |harness| harness)
+    }
+
+    fn start(
+        dir: PathBuf,
+        setup: impl FnOnce(&mut DemoBackend),
+        configure: impl FnOnce(HarnessBuilder<App>) -> HarnessBuilder<App>,
+    ) -> Self {
         let mut backend = DemoBackend::new();
         setup(&mut backend);
         let log = backend.log.clone();
@@ -44,17 +61,17 @@ impl Ui {
         let mut styled = false;
         let harness = Harness::builder()
             .with_size([1180.0, 760.0])
-            .with_step_dt(1.0 / 60.0)
-            .build_state(
-                move |ctx, app: &mut App| {
-                    if !std::mem::replace(&mut styled, true) {
-                        theme::apply(ctx);
-                        return;
-                    }
-                    app.show(ctx);
-                },
-                app,
-            );
+            .with_step_dt(1.0 / 60.0);
+        let harness = configure(harness).build_state(
+            move |ctx, app: &mut App| {
+                if !std::mem::replace(&mut styled, true) {
+                    theme::apply(ctx);
+                    return;
+                }
+                app.show(ctx);
+            },
+            app,
+        );
         let mut this = Self { harness, log, dir };
         this.run();
         this
@@ -74,16 +91,32 @@ impl Ui {
         self.run();
     }
 
+    /// In points, unlike what the harness says.
+    fn rect(&self, label: &str) -> Rect {
+        self.harness.get_by_label(label).rect() / self.harness.ctx.pixels_per_point()
+    }
+
     fn center(&self, label: &str) -> Pos2 {
-        self.harness.get_by_label(label).rect().center()
+        self.rect(label).center()
+    }
+
+    /// Where these words are painted, even if they can hardly be seen yet.
+    fn places(&self, words: &str) -> Vec<Rect> {
+        let shapes = self.harness.output().shapes.iter();
+        let texts = shapes.filter(|clipped| match &clipped.shape {
+            Shape::Text(text) => text.galley.text() == words,
+            _ => false,
+        });
+        texts.map(|c| c.shape.visual_bounding_rect()).collect()
     }
 
     /// A row of the preset list, as opposed to the title of the same name.
     fn preset(&self, name: &str) -> Pos2 {
         let nodes = self.harness.get_all_by_label(name);
-        let mut rects = nodes.map(|n| n.rect());
+        let scale = self.harness.ctx.pixels_per_point();
+        let mut rects = nodes.map(|n| n.rect() / scale);
         rects
-            .find(|r| r.right() <= 248.0)
+            .find(|r| r.right() <= 256.0)
             .expect("the preset is listed")
             .center()
     }
@@ -125,17 +158,33 @@ impl Ui {
         self.run();
     }
 
+    fn wheel(&mut self, at: Pos2, notches: f32) {
+        self.event(Event::PointerMoved(at));
+        self.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, notches),
+            modifiers: Modifiers::NONE,
+        });
+        self.run();
+    }
+
     /// Position of a band's node in the graph.
     fn node(&self, freq: f32, db: f32) -> Pos2 {
-        let graph = self.harness.get_by_label("주파수 응답 그래프").rect();
-        let left = graph.left() + 40.0;
-        let width = graph.width() - 58.0;
-        let top = graph.top() + 14.0;
-        let height = graph.height() - 42.0;
+        let graph = self.rect("주파수 응답 그래프");
+        let left = graph.left() + 46.0;
+        let width = graph.width() - 76.0;
+        let top = graph.top() + 4.0;
+        let height = graph.height() - 28.0;
         pos2(
             left + (freq / 20.0).ln() / 1000f32.ln() * width,
             top + height / 2.0 - db / 18.0 * height / 2.0,
         )
+    }
+
+    /// The same for a band of the present preset.
+    fn node_of(&mut self, index: usize) -> Pos2 {
+        let band = self.app().model.session.profile.bands[index];
+        self.node(band.freq, band.gain_db)
     }
 
     fn gains(&mut self) -> Vec<f32> {
@@ -179,27 +228,52 @@ fn dragging_a_node_is_one_undo_step() {
 fn sliders_react_to_drag_wheel_and_double_click() {
     let mut ui = Ui::new("slider");
     let at = ui.center("250 Hz 주변만");
-    ui.drag(at, vec2(0.0, -30.0));
+    ui.drag(at, vec2(0.0, -60.0));
     let dragged = ui.gains()[3];
     assert!(dragged > 5.0 && dragged < 10.0, "{dragged}");
+    assert_eq!(ui.app().model.session.profile.bands[3].freq, 250.0);
 
-    ui.event(Event::PointerMoved(at));
-    ui.event(Event::MouseWheel {
-        unit: MouseWheelUnit::Line,
-        delta: vec2(0.0, 2.0),
-        modifiers: Modifiers::NONE,
-    });
-    ui.run();
+    // The node is further up, this is its line.
+    ui.wheel(at, 2.0);
     assert!((ui.gains()[3] - dragged - 1.0).abs() < 1e-4);
     ui.double_click(at);
     assert_eq!(ui.gains()[3], 0.0);
 }
 
 #[test]
+fn the_wheel_on_a_node_changes_its_width() {
+    let mut ui = Ui::new("width");
+    let node = ui.node(250.0, 0.0);
+    let q = |ui: &mut Ui| ui.app().model.session.profile.bands[3].q;
+    let before = q(&mut ui);
+    ui.wheel(node, 2.0);
+    assert!(q(&mut ui) < 0.9 * before);
+    ui.wheel(node, -2.0);
+    assert!((q(&mut ui) - before).abs() < 0.02);
+    assert_eq!(ui.gains(), [0.0; 10]);
+}
+
+#[test]
+fn quick_clicks_on_two_nodes_only_select() {
+    let mut ui = Ui::new("two-nodes");
+    ui.app().model.select_preset("factory.rock");
+    ui.run();
+    let before = ui.gains();
+    let nodes = [ui.node_of(1), ui.node_of(2)];
+    for (i, at) in nodes.into_iter().enumerate() {
+        ui.event(Event::PointerMoved(at));
+        ui.button(at, true);
+        ui.button(at, false);
+        assert_eq!(ui.app().model.selected_band, Some(i + 1));
+    }
+    assert_eq!(ui.gains(), before);
+}
+
+#[test]
 fn leveling_is_part_of_the_preset() {
     let mut ui = Ui::new("leveling");
     let at = ui.center("작은 소리 키우기");
-    ui.drag(at, vec2(0.0, -40.0));
+    ui.drag(at, vec2(100.0, 0.0));
     let leveling = ui.app().model.session.profile.leveling;
     assert!(leveling > 0.2 && leveling < 0.6, "{leveling}");
     let sent = ui.log.borrow().apo.clone().unwrap().unwrap();
@@ -279,7 +353,7 @@ fn relay_asks_for_another_default_device() {
     let mut ui = Ui::new("relay");
     ui.click("설정하기");
     ui.click("설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)");
-    ui.click("헤드폰(FiiO K11)  (현재 기본 출력)");
+    ui.click("헤드폰(FiiO K11) (현재 기본 출력)");
     assert_eq!(
         ui.log.borrow().mode,
         Mode::Relay {
@@ -288,6 +362,18 @@ fn relay_asks_for_another_default_device() {
     );
     let dialog_and_banner = ui.harness.get_all_by_label("소리 설정 열기").count();
     assert_eq!(dialog_and_banner, 2);
+}
+
+#[test]
+fn a_long_name_does_not_hide_which_output_is_the_default() {
+    let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
+    let mut ui = Ui::with("relay-long", |b| b.devices[0].name = name.into());
+    ui.click("설정하기");
+    ui.click("설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)");
+    let row = ui.rect(&format!("{name} (현재 기본 출력)"));
+    let notes = ui.places("현재 기본 출력");
+    assert_eq!(notes.len(), 1);
+    assert!(row.contains_rect(notes[0]), "{row:?} {notes:?}");
 }
 
 #[test]
@@ -475,6 +561,8 @@ fn a_test_recording_plays_the_result_with_current_settings() {
 fn tone_and_volume_are_sent_to_the_microphone() {
     let mut ui = microphone_page("tone");
     ui.click("마이크 소음 제거");
+    let middle = pos2(590.0, 300.0);
+    ui.wheel(middle, -20.0);
     ui.click("또렷하게");
     ui.click("음량 자동 맞춤 사용");
     let wanted = VoiceConfig {
@@ -637,8 +725,8 @@ fn secondary_click(ui: &mut Ui, pos: Pos2) {
 #[test]
 fn bands_can_be_deleted_from_both_menus() {
     let mut ui = Ui::new("menus");
-    let slider = ui.center("250 Hz 주변만");
-    secondary_click(&mut ui, slider);
+    let line = ui.center("250 Hz 주변만") + vec2(0.0, 60.0);
+    secondary_click(&mut ui, line);
     ui.click("삭제");
     assert_eq!(ui.gains().len(), 9);
     let node = ui.node(1000.0, 0.0);
@@ -688,7 +776,9 @@ fn a_toast_never_undoes_a_later_edit() {
     assert_eq!(ui.gains(), edited);
 
     ui.click("록");
-    ui.drag(at, vec2(0.0, -10.0));
+    let node = ui.node_of(2);
+    ui.drag(node, vec2(0.0, -30.0));
+    assert!(ui.app().model.is_modified());
     assert!(ui.harness.query_by_label("실행 취소").is_none());
 }
 
@@ -704,16 +794,13 @@ fn leveling_can_be_set_with_the_keyboard() {
 #[test]
 fn the_wheel_scrolls_the_microphone_page() {
     let mut ui = microphone_page("wheel");
-    let at = ui.center("소음 제거 강도");
-    ui.event(Event::PointerMoved(at));
-    ui.event(Event::MouseWheel {
-        unit: MouseWheelUnit::Line,
-        delta: vec2(0.0, -3.0),
-        modifiers: Modifiers::NONE,
-    });
+    ui.harness.set_size(vec2(980.0, 640.0));
     ui.run();
+    let at = ui.center("소음 제거 강도");
+    ui.wheel(at, -3.0);
     let voice = &ui.app().model.session.microphone.voice;
     assert_eq!(voice.suppression, 1.0);
+    assert!(ui.center("소음 제거 강도").y < at.y - 20.0);
 }
 
 fn command(ui: &mut Ui, command: TrayCommand) {
@@ -1066,7 +1153,7 @@ fn volumes_belong_to_the_running_game() {
     let slider = ui.harness.get_by_label("Spotify 음량").rect();
     let at = |t: f32| {
         pos2(
-            slider.left() + 5.0 + (slider.width() - 10.0) * t,
+            slider.left() + 14.0 + (slider.width() - 28.0) * t,
             slider.center().y,
         )
     };
@@ -1206,15 +1293,23 @@ fn long_names_leave_room_for_the_rest() {
     let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
     let mut ui = Ui::with("long", |b| {
         b.devices[0].name = name.into();
+        b.devices[0].has_apo = true;
         b.microphones[0].name = name.into();
     });
     ui.harness.set_size(vec2(980.0, 640.0));
     for page in [Page::Sound, Page::Microphone] {
         ui.app().page = page;
         ui.run();
-        let tab = ui.harness.get_by_label("설정").rect();
-        let button = ui.harness.get_by_label(name).rect();
-        assert!(button.left() > tab.right() && button.height() < 40.0);
+        let tabs = ui.rect("소리").union(ui.rect("설정"));
+        let devices = ui.harness.get_all_by_label(name).map(|n| n.rect());
+        let devices: Vec<Rect> = devices.collect();
+        // The microphone is on the left and the output on the right.
+        assert_eq!(devices.len(), 2);
+        for device in devices {
+            assert!(!device.intersects(tabs), "{device:?} {tabs:?}");
+            assert!(ui.harness.ctx.content_rect().contains_rect(device));
+            assert!(device.width() > 100.0 && device.height() < 60.0);
+        }
     }
     ui.app().page = Page::Sound;
     let model = &mut ui.app().model;
@@ -1225,6 +1320,15 @@ fn long_names_leave_room_for_the_rest() {
     ui.run();
     let note = ui.harness.get_by_label("수정됨").rect();
     assert!(note.width() > 30.0, "{note:?}");
+
+    // A dialog does not grow with the name in it.
+    ui.app().dialog = Some(Dialog::Output);
+    ui.run();
+    let (close, wide) = (ui.rect("닫기"), ui.rect("소리 설정 열기"));
+    assert!(
+        (close.right() - wide.right()).abs() < 1.0,
+        "{close:?} {wide:?}"
+    );
 }
 
 #[test]

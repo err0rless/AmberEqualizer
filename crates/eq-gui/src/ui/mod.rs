@@ -1,10 +1,16 @@
 pub mod bands;
+pub mod chrome;
+pub mod clicks;
 pub mod dialogs;
 pub mod games;
+pub mod glass;
 pub mod graph;
+pub mod icons;
+pub mod menus;
 pub mod microphone;
+pub mod motion;
 pub mod page;
+pub mod presets;
 pub mod settings;
-pub mod sidebar;
 pub mod volume;
 pub mod widgets;

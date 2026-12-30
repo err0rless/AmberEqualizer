@@ -11,6 +11,7 @@ Windows용 게임·음악 이퀄라이저입니다. Rust와 egui로 만들고, W
 | **개발** | |
 | [docs/development/build-and-test.md](docs/development/build-and-test.md) | 코드를 고칠 때마다: 명령, 완료 기준, 화면 캡처, 하드웨어 시험 |
 | [docs/development/conventions.md](docs/development/conventions.md) | 코드를 고칠 때마다: 커밋, 코드, 화면 문구, 넘지 말아야 할 선 |
+| [docs/development/design.md](docs/development/design.md) | 화면을 고칠 때: 배치, 유리, 움직임, 컨트롤 |
 | [docs/development/recipes.md](docs/development/recipes.md) | 설정, 페이지, 프리셋, 필터 매개변수, 플러그인 규약을 추가하거나 바꿀 때 |
 | **기능** | |
 | [docs/features/equalizer.md](docs/features/equalizer.md) | 필터, 동적 조절점, 작은 소리 키우기, 프리셋, 가져오기 |

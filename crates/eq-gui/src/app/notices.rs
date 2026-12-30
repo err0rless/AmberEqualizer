@@ -15,15 +15,6 @@ fn notice(remedy: Remedy, text: impl Into<String>) -> Option<Notice> {
 }
 
 impl App {
-    /// What is wrong on the current page.
-    pub(super) fn notice(&self) -> Option<Notice> {
-        match self.page {
-            Page::Sound => self.sound_notice(),
-            Page::Microphone => self.microphone_notice(),
-            Page::Volume | Page::Games | Page::Settings => None,
-        }
-    }
-
     pub(super) fn remedy(&mut self, ctx: &Context, remedy: Remedy) {
         match remedy {
             Remedy::SetUp(page) | Remedy::ShowSetup(page) => self.open(match page {

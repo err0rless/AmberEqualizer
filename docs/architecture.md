@@ -50,7 +50,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 - [model.rs](../crates/eq-gui/src/model.rs): UI 없는 상태와 규칙. `Session`이 저장되는 모든 설정이고, 실행 취소는 `Snapshot`(프로필과 프리셋)에만 적용됩니다. 장치별 소리는 [outputs.rs](../crates/eq-gui/src/outputs.rs)가 나눠 보관합니다.
 - [backend.rs](../crates/eq-gui/src/backend.rs): UI와 시스템 사이의 `Backend` 트레이트. 실제 구현은 `backend/system.rs`, 시험과 Linux용은 `backend/demo.rs`입니다.
 - [app.rs](../crates/eq-gui/src/app.rs)와 `app/`: 둘을 잇는 `App`. 주제별 파일이 `impl App`을 나눠 갖습니다.
-- `ui/`: 그리기만 합니다. 상태를 `View`로 받아 `Action`을 돌려주고, 실행은 `app/`이 합니다.
+- `ui/`: 그리기만 합니다. 상태를 `View`로 받아 `Action`을 돌려주고, 실행은 `app/`이 합니다. 배치와 움직임은 [화면 디자인](development/design.md)에 있습니다.
 
 `App::show`의 한 프레임 순서입니다.
 
@@ -61,6 +61,8 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 5. `sync_audio`: 세션이 요구하는 상태 `wanted()`를 마지막으로 적용한 `Applied`와 비교해, 다를 때만 적용
 
 UI 코드는 `session`의 값만 바꾸면 됩니다. 오디오를 직접 호출하지 말고 `sync_audio`가 반영하게 합니다.
+
+`draw`는 페이지, 아래 막대, 대화상자, 알림 순서로 그립니다. 뒤에 그리는 유리에는 앞에 그린 것이 비치므로 순서가 중요합니다.
 
 창이 숨겨지면 `draw`를 뺀 나머지만 실행됩니다. 창이 없어도 동작해야 하는 일은 `draw` 안에 넣지 않습니다.
 

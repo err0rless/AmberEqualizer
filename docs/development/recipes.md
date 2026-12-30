@@ -16,13 +16,13 @@
 
 ## 페이지 추가
 
-1. [app.rs](../../crates/eq-gui/src/app.rs)의 `Page`에 추가합니다. `match`가 빠진 곳은 컴파일러가 알려 줍니다.
-2. `ui/`에 `View`를 받아 `Action`을 돌려주는 `show`를 만들고, `app/`에서 실행합니다.
+1. [app.rs](../../crates/eq-gui/src/app.rs)의 `Page`에 추가합니다. `match`가 빠진 곳은 컴파일러가 알려 줍니다. 탭의 아이콘과 이름은 [app/views.rs](../../crates/eq-gui/src/app/views.rs)의 `PAGES`에 넣습니다.
+2. `ui/`에 `View`를 받아 `Action`을 돌려주는 `show`를 만들고, `app/`에서 실행합니다. 내용은 `page::column` 안에 `group`으로 묶습니다([화면 디자인](design.md)).
 3. 페이지를 떠날 때 끝나야 하는 일은 `leave_page`에 넣습니다.
 
 ## 기본 프리셋 추가
 
-[preset.rs](../../crates/eq-core/src/preset.rs)의 `factory_presets()`에 추가합니다. `factory.*` ID는 세션과 게임 목록에 저장되므로 기존 ID를 바꾸거나 다른 뜻으로 다시 쓰지 않습니다.
+[preset.rs](../../crates/eq-core/src/preset.rs)의 `factory_presets()`에 추가합니다. 값은 [출처가 있는 것](../features/equalizer.md#기본-프리셋의-출처)만 쓰고, 설명을 ` · 출처`로 끝냅니다. `factory.*` ID는 세션과 게임 목록에 저장되므로 기존 ID를 바꾸거나 다른 뜻으로 다시 쓰지 않습니다.
 
 ## 필터 매개변수 추가
 

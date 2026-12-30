@@ -1,14 +1,16 @@
 //! The page for presets that follow the running game.
 
 use eframe::egui::{
-    Align2, ComboBox, FontId, Popup, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align2, FontId, Rect, RectAlign, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_core::Profile;
 use eq_core::measurement::Measurement;
 
-use super::page::{card, column, heading, note, row};
+use super::menus::{self, choice, item, menu, picker};
+use super::page::{caption, cell, column, group, heading, note, row, separator};
 use super::widgets::{
     Emphasis, Icon, button, icon_button, labelled_icon_button, progress, short_freq, signed_db,
+    switch,
 };
 use crate::backend::OpenProgram;
 use crate::games::Games;
@@ -41,65 +43,86 @@ pub struct View<'a> {
 
 pub fn show(ui: &mut Ui, games: &mut Games, view: &View) -> Option<Action> {
     let mut action = None;
-    column(ui, |ui| {
-        status(ui, games, view, &mut action);
-        let mut removed = None;
-        for index in 0..games.list.len() {
-            card(ui, |ui| {
-                if game(ui, games, index, view, &mut action) {
-                    removed = Some(index);
-                }
-            });
+    let mut added = None;
+    let programs = view.programs.iter().filter(|p| !games.has(&p.name));
+    let programs: Vec<&OpenProgram> = programs.collect();
+    column(
+        ui,
+        "게임",
+        |ui| added = add_button(ui, &programs),
+        |ui| {
+            group(ui, "state", |ui| state(ui, games, view));
+            caption(ui, "내 게임");
+            if games.list.is_empty() {
+                group(ui, "none", |ui| {
+                    cell(ui, |ui| {
+                        note(ui, "게임을 추가하면 그 게임의 프리셋을 고를 수 있습니다.")
+                    });
+                });
+            }
+            let mut removed = None;
+            for index in 0..games.list.len() {
+                let program = games.list[index].program.clone();
+                group(ui, program, |ui| {
+                    if game(ui, games, index, view, &mut action) {
+                        removed = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = removed {
+                games.list.remove(index);
+            }
+        },
+    );
+    action.or(added)
+}
+
+/// `programs` are those that are open and not in the list yet.
+fn add_button(ui: &mut Ui, programs: &[&OpenProgram]) -> Option<Action> {
+    let mut action = None;
+    let add = labelled_icon_button(ui, Icon::Plus, "게임 추가", Emphasis::Normal, true);
+    if add.clicked() {
+        action = Some(Action::ListPrograms);
+    }
+    menu(&add, RectAlign::BOTTOM_END, |ui| {
+        for program in programs {
+            let name = format!("{}  ({})", shortened(&program.title), program.name);
+            if item(ui, &name).clicked() {
+                action = Some(Action::Add(OpenProgram::clone(program)));
+            }
         }
-        if let Some(index) = removed {
-            games.list.remove(index);
+        if !programs.is_empty() {
+            menus::separator(ui);
+        }
+        if item(ui, "실행 파일에서 선택").clicked() {
+            action = Some(Action::Browse);
         }
     });
     action
 }
 
-fn status(ui: &mut Ui, games: &Games, view: &View, action: &mut Option<Action>) {
-    let active = games.active().filter(|_| games.enabled);
-    let (title, text) = match active {
-        _ if !games.enabled => (
-            "꺼져 있습니다".into(),
-            "켜면 게임을 실행할 때 그 게임의 프리셋으로 바뀝니다.",
-        ),
-        Some(game) if view.is_bypassed => (
-            format!("{} 실행 중", game.name),
-            "이퀄라이저가 꺼져 있어 소리는 바뀌지 않습니다. 소리 화면에서 켜세요.",
-        ),
-        Some(game) => (
-            format!("{} 실행 중", game.name),
-            "게임을 끄면 원래 쓰던 소리로 돌아갑니다. 게임 중에 직접 고른 다른 프리셋은 그대로 둡니다.",
-        ),
-        None => (
-            "게임을 기다리는 중입니다".into(),
-            "게임을 켜면 프리셋이 바뀌고, 끄면 원래 쓰던 소리로 돌아갑니다. 함께 켠 음악과 Discord에도 적용됩니다.",
-        ),
-    };
-    card(ui, |ui| {
-        heading(ui, &title, text, |ui| {
-            let add = labelled_icon_button(ui, Icon::Plus, "게임 추가", Emphasis::Normal, true);
-            if add.clicked() {
-                *action = Some(Action::ListPrograms);
-            }
-            Popup::menu(&add).show(|ui| {
-                ui.set_min_width(260.0);
-                let programs = view.programs.iter().filter(|p| !games.has(&p.name));
-                for program in programs {
-                    let text = format!("{}  ({})", shortened(&program.title), program.name);
-                    if ui.button(text).clicked() {
-                        *action = Some(Action::Add(program.clone()));
-                    }
-                }
-                ui.separator();
-                if ui.button("실행 파일에서 선택").clicked() {
-                    *action = Some(Action::Browse);
-                }
-            });
+/// The switch, and what goes on at the moment.
+fn state(ui: &mut Ui, games: &mut Games, view: &View) {
+    let text = "게임을 켜면 그 게임의 프리셋으로 바뀌고, 끄면 원래 쓰던 소리로 돌아갑니다. 함께 켠 음악과 Discord에도 적용됩니다.";
+    cell(ui, |ui| {
+        heading(ui, "게임별 자동 전환", text, |ui| {
+            switch(ui, &mut games.enabled, "게임별 자동 전환");
         });
     });
+    let Some(game) = games.active().filter(|_| games.enabled) else {
+        return;
+    };
+    separator(ui, 0.0);
+    let title = format!("{} 실행 중", game.name);
+    let title = RichText::new(title)
+        .font(theme::semibold(15.0))
+        .color(theme::ACCENT);
+    let text = if view.is_bypassed {
+        "이퀄라이저가 꺼져 있어 소리는 바뀌지 않습니다. 아래에서 켜세요."
+    } else {
+        "게임 중에 직접 고른 다른 프리셋은 게임을 꺼도 그대로 둡니다."
+    };
+    cell(ui, |ui| row(ui, title, text, |_| {}));
 }
 
 fn shortened(title: &str) -> String {
@@ -133,45 +156,45 @@ fn game(
     let title = RichText::new(&game.name)
         .font(theme::semibold(15.0))
         .color(color);
-    row(ui, title, &game.program, |ui| {
-        remove = icon_button(ui, Icon::Trash, &format!("{} 빼기", game.name), true).clicked();
-        // The box centres itself by this height.
-        ui.spacing_mut().interact_size.y = 28.0;
-        let current = view.presets.iter().find(|(id, _)| *id == game.preset);
-        ComboBox::from_id_salt(("preset", index))
-            .selected_text(current.map_or("프리셋 선택", |(_, name)| name))
-            .width(180.0)
-            .show_ui(ui, |ui| {
+    cell(ui, |ui| {
+        row(ui, title, &game.program, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            remove = icon_button(ui, Icon::Trash, &format!("{} 빼기", game.name), true).clicked();
+            let label = format!("{} 소리 측정", game.name);
+            let others_run = matches!(view.measuring, Some((_, measuring::View::Running(..))))
+                || measured.is_some();
+            let measure = button(ui, "소리 측정", Emphasis::Normal, !others_run);
+            measure.widget_info(|| WidgetInfo::labeled(WidgetType::Button, !others_run, &label));
+            if measure.clicked() {
+                *action = Some(Action::OpenMeasuring(game.program.clone()));
+            }
+            let current = view.presets.iter().find(|(id, _)| *id == game.preset);
+            let current = current.map_or("프리셋 선택", |(_, name)| name);
+            let label = format!("{} 프리셋", game.name);
+            picker(ui, &label, current, 190.0, |ui| {
                 for (id, name) in &view.presets {
-                    ui.selectable_value(&mut game.preset, id.to_string(), *name);
+                    if choice(ui, name, *id == game.preset).clicked() {
+                        game.preset = id.to_string();
+                    }
                 }
             });
-        let label = format!("{} 소리 측정", game.name);
-        let others_run =
-            matches!(view.measuring, Some((_, measuring::View::Running(..)))) || measured.is_some();
-        let measure = button(ui, "소리 측정", Emphasis::Normal, !others_run);
-        measure.widget_info(|| WidgetInfo::labeled(WidgetType::Button, !others_run, &label));
-        if measure.clicked() {
-            *action = Some(Action::OpenMeasuring(game.program.clone()));
+        });
+        if measured.is_none()
+            && let Some(advice) = game.advice()
+        {
+            note(ui, advice);
         }
     });
-    match measured {
-        Some(state) => {
-            let base = (view.profile)(&game.preset).unwrap_or_default();
-            measurement(ui, state, &base, action);
-        }
-        None => {
-            if let Some(advice) = game.advice() {
-                note(ui, advice);
-            }
-        }
+    if let Some(state) = measured {
+        let base = (view.profile)(&game.preset).unwrap_or_default();
+        separator(ui, 0.0);
+        cell(ui, |ui| measurement(ui, state, &base, action));
     }
     remove
 }
 
 /// The steps of a measurement and its result.
 fn measurement(ui: &mut Ui, state: &measuring::View, base: &Profile, action: &mut Option<Action>) {
-    ui.separator();
     match state {
         measuring::View::Guide => {
             let text = "발소리와 총소리를 비교해 프리셋 값을 제안합니다.";
@@ -279,10 +302,10 @@ fn chart(ui: &mut Ui, profile: &Profile) {
     for (i, band) in profile.bands.iter().enumerate() {
         let x = rect.left() + (i as f32 + 0.5) * slot;
         let end = zero - band.gain_db * DB;
-        let bar = Rect::from_two_pos(pos2(x - 10.0, zero), pos2(x + 10.0, end));
+        let bar = Rect::from_two_pos(pos2(x - 9.0, zero), pos2(x + 9.0, end));
         let raises = band.gain_db > 0.0;
         let color = if raises { theme::ACCENT } else { theme::MUTED };
-        painter.rect_filled(bar, 2.0, color);
+        painter.rect_filled(bar, 5.0, color);
         let (align, y) = if raises {
             (Align2::CENTER_BOTTOM, end - 2.0)
         } else {

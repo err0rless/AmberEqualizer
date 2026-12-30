@@ -24,8 +24,9 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIcon, DestroyIcon, EnumWindows, FindWindowW, GetIconInfo, GetWindowTextW,
     GetWindowThreadProcessId, HICON, ICONINFO, IsIconic, IsWindowVisible, MB_ICONERROR,
-    MessageBoxW, PostMessageW, PrivateExtractIconsW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow, WM_PAINT,
+    MessageBoxW, PostMessageW, PrivateExtractIconsW, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+    ShowWindow, SystemParametersInfoW, WM_PAINT,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
@@ -74,6 +75,21 @@ pub fn show_error(title: &str, text: &str) {
             MB_ICONERROR,
         );
     }
+}
+
+/// Whether the user wants to see animations, as set in Windows.
+pub fn has_animations() -> bool {
+    let mut on = BOOL(1);
+    // SAFETY: the pointer is valid for the duration of the call.
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.is_err() || on.as_bool()
 }
 
 /// Opens a program, a website or a page of the Windows settings.
@@ -153,7 +169,7 @@ impl MainWindow {
 
     /// Makes the title bar part of the app surface (Windows 11).
     pub fn style_title_bar(self) {
-        let [r, g, b, _] = theme::SIDEBAR.to_array();
+        let [r, g, b, _] = theme::CANVAS.to_array();
         self.set_attribute(DWMWA_CAPTION_COLOR, u32::from_le_bytes([r, g, b, 0]));
     }
 
