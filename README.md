@@ -73,7 +73,7 @@ AmberEQ doesn't open game processes or read their memory. Whether a game's publi
 
 **Steps**
 
-1. Download `rust-eq.exe` from the [latest release](https://github.com/err0rless/AmberEqualizer/releases/latest), or [build](#building) it yourself.
+1. Download `amber-eq.exe` from the [latest release](https://github.com/err0rless/AmberEqualizer/releases/latest), or [build](#building) it yourself.
 2. Put it in a folder where it can stay, and run it. It is a single file with no installer. It isn't signed, so Windows may show a warning. If you want to run it anyway, choose **More info**, then **Run anyway**.
 3. Press **Install** to get Equalizer APO. When its list of devices opens, check your output device and microphone. Restart your PC if you are asked to.
 4. Turn on noise removal on the **Mic** page, and turn off noise suppression in Discord. Using both can blur your voice.
@@ -107,7 +107,7 @@ flowchart LR
 | `rust-eq.txt` in the config folder of Equalizer APO | The sound in use |
 | `config.txt` in the same folder | Gets `Include: rust-eq.txt` as its first line. A backup is saved as `config.txt.rust-eq.bak` before the first change |
 
-The program and its folders are called `rust-eq`, a name from before the app became AmberEQ.
+The folders are called `rust-eq`, a name from before the app became AmberEQ.
 
 </details>
 
@@ -117,7 +117,7 @@ The Windows program is built from WSL. You need Rust 1.89 or later in WSL, and t
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
-scripts/build-windows.sh              # dist/rust-eq.exe
+scripts/build-windows.sh              # dist/amber-eq.exe
 ```
 
 To test:

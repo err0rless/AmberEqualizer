@@ -14,7 +14,7 @@ Publish a release only when the user asks for one. Pushing commits doesn't make 
 
 | File | Contents |
 | --- | --- |
-| `rust-eq.exe` | The app, with the plugin inside. Keep the name: automatic start and existing shortcuts point to it |
+| `amber-eq.exe` | The app, with the plugin inside. Keep the name: automatic start and existing shortcuts point to it. Until v2 it was `rust-eq.exe` ([what happens to those](../features/background.md#starting)) |
 | `THIRD-PARTY-LICENSES.txt` | The licenses of all Rust crates in the app, which have to be passed on with it. Written by [licenses.py](../../scripts/licenses.py) |
 
 The exe isn't signed, so Windows may warn before the first start. The README says so.
@@ -30,7 +30,7 @@ The exe isn't signed, so Windows may warn before the first start. The README say
    ```sh
    scripts/build-windows.sh
    scripts/licenses.py
-   strings dist/rust-eq.exe | grep -F "$HOME"     # must print nothing
+   strings dist/amber-eq.exe | grep -F "$HOME"     # must print nothing
    ```
 
    `windows-cargo.sh` removes the paths of this computer from the exe. If the last command prints something, don't publish the file.
@@ -46,15 +46,15 @@ The exe isn't signed, so Windows may warn before the first start. The README say
 6. **Release:** Write the notes to a file and publish. `gh` needs `gh auth login` once.
 
    ```sh
-   gh release create vN dist/rust-eq.exe dist/THIRD-PARTY-LICENSES.txt \
+   gh release create vN dist/amber-eq.exe dist/THIRD-PARTY-LICENSES.txt \
        --repo err0rless/AmberEqualizer --verify-tag --title "AmberEQ vN" --notes-file NOTES.md
    ```
 
-7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/rust-eq.exe`. The link in the README, `releases/latest`, now leads to the new release.
+7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. The link in the README, `releases/latest`, now leads to the new release.
 
 ## Notes of a release
 
 - In English and for users: what is new, what was fixed, and what they have to do. `git log --format=%s vM..vN` lists the commits since the release before, `vM`. Leave out refactoring, tests and documents.
 - Name what wasn't verified if it matters to users ([known-issues.md](../known-issues.md)).
-- End with the SHA-256 of `rust-eq.exe`.
+- End with the SHA-256 of `amber-eq.exe`.
 - The rules for commits hold here too: no AI agent as an author and no "generated with" line.

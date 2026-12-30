@@ -16,9 +16,9 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | [eq-audio](../crates/eq-audio/src/lib.rs) | WASAPI, the settings files of Equalizer APO, the microphone thread, volumes of programs | Mostly `cfg(windows)` |
 | [eq-bridge](../crates/eq-bridge/src/lib.rs) | The VST2 plugin DLL that Equalizer APO loads inside `audiodg.exe`, and the shared memory protocol | Only the shared memory needs Windows |
 | [eq-voice](../crates/eq-voice/src/lib.rs) | Noise removal, telling voices apart, tone and volume. Has its own SIMD neural network inference | Any |
-| [eq-gui](../crates/eq-gui/src/main.rs) | The egui window, the tray, saving the session. The executable is `rust-eq` | On Linux with a demo backend |
+| [eq-gui](../crates/eq-gui/src/main.rs) | The egui window, the tray, saving the session. The executable is `amber-eq` | On Linux with a demo backend |
 
-`eq-bridge` is both a DLL (`cdylib`) and a library (`rlib`) that `eq-audio` uses. [build.rs](../crates/eq-gui/build.rs) puts the built DLL into `rust-eq.exe`, together with the icon and name that Windows shows in the taskbar menu and in Explorer. Both are defined in [logo.rs](../crates/eq-gui/src/logo.rs). The icon of the executable is always the default logo (`Logo::Gem`).
+`eq-bridge` is both a DLL (`cdylib`) and a library (`rlib`) that `eq-audio` uses. [build.rs](../crates/eq-gui/build.rs) puts the built DLL into `amber-eq.exe`, together with the icon and name that Windows shows in the taskbar menu and in Explorer. Both are defined in [logo.rs](../crates/eq-gui/src/logo.rs). The icon of the executable is always the default logo (`Logo::Gem`).
 
 ## The path of the sound
 

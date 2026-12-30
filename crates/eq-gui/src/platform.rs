@@ -4,6 +4,7 @@ mod menu;
 mod programs;
 
 use std::io;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::ColorImage;
 use eq_core::{Language, tr};
@@ -29,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
-use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
 
 use crate::logo::Logo;
 use crate::mute;
@@ -142,6 +143,41 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 fn autostart_command() -> io::Result<String> {
     let program = std::env::current_exe()?;
     Ok(format!("\"{}\" {}", program.display(), crate::MINIMIZED))
+}
+
+/// The name of the program file up to version 2.
+const OLD_FILE: &str = "rust-eq.exe";
+
+/// The place of the file with the old name that this one has come after.
+pub fn predecessor(program: &Path) -> PathBuf {
+    program.with_file_name(OLD_FILE)
+}
+
+/// Whether an entry starts the file with the old name although this one has taken its
+/// place: next to it, or because it is gone.
+fn is_outdated(entry: &str, program: &Path, exists: impl Fn(&Path) -> bool) -> bool {
+    let path = entry
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'));
+    let Some((path, _)) = path else { return false };
+    let is_same = |path: &str, other: &Path| path.eq_ignore_ascii_case(&other.to_string_lossy());
+    let old = Path::new(path);
+    let is_old = old
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(OLD_FILE));
+    is_old && (is_same(path, &predecessor(program)) || !exists(old))
+}
+
+/// Keeps the app starting with Windows after its file got another name. Whether the user
+/// has switched that off in the task manager stays as it is.
+pub fn adopt_autostart() -> io::Result<()> {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let key = user.open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE | KEY_SET_VALUE)?;
+    let entry: String = key.get_value(crate::ID)?;
+    if is_outdated(&entry, &std::env::current_exe()?, Path::exists) {
+        key.set_value(crate::ID, &autostart_command()?)?;
+    }
+    Ok(())
 }
 
 /// Whether this program starts when the user signs in. An entry for a copy
@@ -339,4 +375,21 @@ unsafe fn pixels(bitmap: HBITMAP, [width, height]: [usize; 2]) -> Option<ColorIm
         }
     }
     Some(ColorImage::from_rgba_unmultiplied([width, height], &bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_start_follows_the_new_name_of_the_file() {
+        let new = Path::new(r"C:\Apps\amber-eq.exe");
+        let outdated = |entry: &str, is_there: bool| is_outdated(entry, new, |_| is_there);
+        assert!(outdated(r#""C:\Apps\rust-eq.exe" --minimized"#, true));
+        assert!(outdated(r#""D:\Old\rust-eq.exe" --minimized"#, false));
+        // Another copy that the user still has, and the present file.
+        assert!(!outdated(r#""D:\Old\rust-eq.exe" --minimized"#, true));
+        assert!(!outdated(r#""C:\Apps\amber-eq.exe" --minimized"#, false));
+        assert!(!outdated("something else", false));
+    }
 }

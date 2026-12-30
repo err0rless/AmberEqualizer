@@ -30,6 +30,7 @@ The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../cr
 
 - 'Start with Windows' runs the app with `--minimized`. eframe shows the window after the first frame, so it is hidden after two frames (`hide_in`).
 - Only one instance runs (`SingleInstance` in [platform.rs](../../crates/eq-gui/src/platform.rs)), unless `RUST_EQ_DATA` is set.
+- Up to v2 the file was called `rust-eq.exe`. `adopt_autostart` in [platform.rs](../../crates/eq-gui/src/platform.rs) moves the entry for automatic start to the present file if the old one lies next to it or is gone, and [shortcut.rs](../../crates/eq-gui/src/shortcut.rs) does the same for an icon pinned to the taskbar next to it. Other shortcuts stay with the old file. The app never deletes it.
 
 ## Language
 

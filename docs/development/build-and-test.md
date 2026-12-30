@@ -10,7 +10,7 @@ Development happens in WSL, cross-building for Windows. Windows needs the Visual
 | Lint for Linux | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Test on Linux | `cargo test --workspace` |
 | Lint for Windows | `scripts/windows-cargo.sh clippy -p eq-gui -p eq-audio -p eq-bridge --all-targets -- -D warnings` |
-| Release file | `scripts/build-windows.sh` (`dist/rust-eq.exe`). Publishing is in [releases.md](releases.md) |
+| Release file | `scripts/build-windows.sh` (`dist/amber-eq.exe`). Publishing is in [releases.md](releases.md) |
 | Test run | `scripts/windows-dev-run.sh [--fresh]` |
 | Screenshot | `scripts/windows-shot.sh NAME "ACTIONS"` |
 | Draw without a window | `cargo test -p eq-gui pictures::pictures -- --ignored` ([how](#drawing-without-a-window)) |

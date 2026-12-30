@@ -35,8 +35,8 @@ fn main() {
         let version = ["MAJOR", "MINOR", "PATCH"]
             .map(|name| part(format!("CARGO_PKG_VERSION_{name}")).expect("set by cargo"));
         let icons = logo::Logo::ALL.map(|logo| move |size: u16| logo.paint(size.into()));
-        let file = out.join("rust-eq.res");
-        let data = resources::compile(logo::NAME, "rust-eq.exe", version, &ICON_SIZES, &icons);
+        let file = out.join("amber-eq.res");
+        let data = resources::compile(logo::NAME, "amber-eq.exe", version, &ICON_SIZES, &icons);
         fs::write(&file, data).expect("OUT_DIR is writable");
         println!("cargo::rustc-link-arg-bins={}", file.display());
     }

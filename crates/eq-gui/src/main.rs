@@ -41,7 +41,11 @@ fn main() -> eframe::Result {
     } else {
         match platform::SingleInstance::acquire(logo::NAME) {
             None => return Ok(()),
-            instance => instance,
+            instance => {
+                // Most users have no such entry.
+                let _ = platform::adopt_autostart();
+                instance
+            }
         }
     };
     let result = run();

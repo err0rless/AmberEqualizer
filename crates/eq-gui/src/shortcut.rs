@@ -17,8 +17,8 @@ use crate::logo::Logo;
 
 const PINNED: &str = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";
 
-/// Gives the pinned icon of this program another logo, if there is one. Nothing depends
-/// on it, so failures are ignored.
+/// Gives the pinned icon of this program another logo, if there is one, and the present
+/// name of the file. Nothing depends on it, so failures are ignored.
 pub fn show(logo: Logo) {
     let work = move || {
         // SAFETY: balanced below, on the same thread.
@@ -51,11 +51,12 @@ fn update(logo: Logo) -> std::io::Result<()> {
 
 /// `index` is the position of the icon in the program file.
 fn set_icon(shortcut: &Path, program: &Path, index: i32) -> Result<()> {
-    let is_program = |path: &[u16]| {
+    let old = crate::platform::predecessor(program);
+    let read = |path: &[u16]| {
         let length = path.iter().position(|&unit| unit == 0);
-        let path = String::from_utf16_lossy(&path[..length.unwrap_or(path.len())]);
-        (path.eq_ignore_ascii_case(&program.to_string_lossy()), path)
+        String::from_utf16_lossy(&path[..length.unwrap_or(path.len())])
     };
+    let is = |path: &str, file: &Path| path.eq_ignore_ascii_case(&file.to_string_lossy());
     let file = HSTRING::from(shortcut);
     // SAFETY: COM is initialised, and all buffers and strings outlive the calls.
     unsafe {
@@ -64,17 +65,25 @@ fn set_icon(shortcut: &Path, program: &Path, index: i32) -> Result<()> {
         stored.Load(&file, STGM_READWRITE)?;
         let mut path = [0; 1024];
         link.GetPath(&mut path, ptr::null_mut(), 0)?;
-        if !is_program(&path).0 {
+        let path = read(&path);
+        let is_old = is(&path, &old);
+        if !is_old && !is(&path, program) {
             return Ok(());
         }
         let (mut path, mut current) = ([0; 1024], 0);
         link.GetIconLocation(&mut path, &mut current)?;
-        let (is_ours, path) = is_program(&path);
+        let path = read(&path);
         // An icon from elsewhere was chosen by the user.
-        if current == index || !(is_ours || path.is_empty()) {
+        let is_ours = path.is_empty() || is(&path, program) || is(&path, &old);
+        if !is_old && (current == index || !is_ours) {
             return Ok(());
         }
-        link.SetIconLocation(&HSTRING::from(program), index)?;
+        if is_old {
+            link.SetPath(&HSTRING::from(program))?;
+        }
+        if is_ours {
+            link.SetIconLocation(&HSTRING::from(program), index)?;
+        }
         stored.Save(&file, true)?;
         let flags = SHCNF_PATHW | SHCNF_FLUSHNOWAIT;
         SHChangeNotify(SHCNE_UPDATEITEM, flags, Some(file.as_ptr().cast()), None);

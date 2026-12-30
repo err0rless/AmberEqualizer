@@ -1,4 +1,4 @@
-# Development helper: drives and captures the rust-eq window without moving the
+# Development helper: drives and captures the AmberEQ window without moving the
 # user's cursor. Coordinates are client pixels. Every button message directly
 # follows a move because Windows reports the pointer as gone in between, which
 # also cancels a click, so all messages of a click are posted at once.
@@ -37,7 +37,7 @@ public static class U {
 }
 "@
 [void][U]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process rust-eq -ErrorAction Stop | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Select-Object -First 1 }
+$p = if ($ProcessId) { Get-Process -Id $ProcessId } else { Get-Process amber-eq -ErrorAction Stop | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Select-Object -First 1 }
 if (-not $p) { throw "the development instance is not running" }
 $h = [U]::Find($p.Id)
 if ($h -eq [IntPtr]::Zero) { throw "no window" }

@@ -9,12 +9,12 @@ dir=$(wslpath "$temp")/rust-eq-dev
 mkdir -p "$dir/apo"
 # Only ever stops the instance started from this directory.
 (cd "$dir" && powershell.exe -NoProfile -Command \
-    'Get-Process rust-eq -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Stop-Process; Start-Sleep -Milliseconds 300')
+    'Get-Process amber-eq -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\rust-eq-dev\*" } | Stop-Process; Start-Sleep -Milliseconds 300')
 [[ ${1:-} == --fresh ]] && rm -rf "$dir/data" "$dir/apo" && mkdir -p "$dir/apo"
-cp dist/rust-eq.exe "$dir/rust-eq.exe"
+cp dist/amber-eq.exe "$dir/amber-eq.exe"
 cp scripts/windows-shot.ps1 "$dir/"
 export RUST_EQ_DATA="$temp\\rust-eq-dev\\data" RUST_EQ_APO_CONFIG="$temp\\rust-eq-dev\\apo"
 export WSLENV=RUST_EQ_DATA:RUST_EQ_APO_CONFIG
 cd "$dir"
-nohup ./rust-eq.exe >"$dir/log.txt" 2>&1 &
+nohup ./amber-eq.exe >"$dir/log.txt" 2>&1 &
 sleep 2.5

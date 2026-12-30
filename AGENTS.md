@@ -1,6 +1,6 @@
 # AmberEQ
 
-The name on screen is AmberEQ. The repository, the executable, the folders and the registry use `rust-eq`. Changing those would lose the user's settings and automatic start.
+The name on screen is AmberEQ. The executable is `amber-eq.exe`. The repository, the folders and the registry use `rust-eq`. Changing those would lose the user's settings and automatic start.
 
 A Windows app that removes noise from the microphone and equalizes games and music. It is written in Rust with egui, developed in WSL and cross-built for Windows. This file is the map of [docs/](docs). Read only what the task needs.
 
