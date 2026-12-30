@@ -5,8 +5,7 @@ use std::ops::RangeInclusive;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, DragValue, Event, FontId, Galley,
     Layout, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
-    epaint::shape_transform::adjust_colors, layers::ShapeIdx, lerp, pos2, vec2,
+    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, layers::ShapeIdx, lerp, pos2, vec2,
 };
 
 use super::glass::{self, Look};
@@ -93,15 +92,8 @@ pub fn endless<R>(ui: &mut Ui, list: ScrollArea, add: impl FnOnce(&mut Ui) -> R)
             let shapes = graphics.entry(layer);
             for i in start.0..shapes.next_idx().0 {
                 shapes.mutate_shape(ShapeIdx(i), |clipped| {
-                    let clarity = clarity(clipped.shape.visual_bounding_rect().center().y);
-                    if clarity < 1.0 {
-                        adjust_colors(&mut clipped.shape, move |color| {
-                            // It stands for the colour of the text, which is there as well.
-                            if *color != Color32::PLACEHOLDER {
-                                *color = color.gamma_multiply(clarity);
-                            }
-                        });
-                    }
+                    let middle = clipped.shape.visual_bounding_rect().center().y;
+                    motion::thin(&mut clipped.shape, clarity(middle));
                 });
             }
         });

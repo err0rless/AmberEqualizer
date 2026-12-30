@@ -49,7 +49,7 @@ impl App {
         self.bar(ui, window);
         if self.page != before {
             let picture = Picture::of(&ctx, layer, start..end);
-            motion::leave(&ctx, picture, None);
+            motion::leave(&ctx, picture);
             let is_further = self.page as u8 > before as u8;
             self.turn = if is_further { 1.0 } else { -1.0 };
         }
@@ -428,15 +428,15 @@ impl App {
                     })
                 })
             });
-        let (undo, place) = shown.inner;
+        let undo = shown.inner;
         let is_over = is_done || toast.until <= now || undo.as_ref().is_some_and(Response::clicked);
         if !is_over {
             ctx.request_repaint_after(Duration::from_secs_f64(toast.until - now));
             self.toast = Some(toast);
             return;
         }
-        let picture = Picture::of(ctx, shown.response.layer_id, 0..usize::MAX);
-        motion::leave(ctx, picture, motion::way_back(Some(from), place));
+        // It shrinks back from then on.
+        ctx.request_repaint();
         if is_done || !undo.is_some_and(|undo| undo.clicked()) {
             return;
         }

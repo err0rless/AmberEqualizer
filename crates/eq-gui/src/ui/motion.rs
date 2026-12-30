@@ -8,8 +8,11 @@ use std::f32::consts::TAU;
 use std::ops::Range;
 
 use eframe::egui::{
-    Context, Id, LayerId, Order, Pos2, Rect, Shape, Ui, Vec2, emath::TSTransform,
-    epaint::ClippedShape, layers::ShapeIdx, lerp, pos2, vec2,
+    Align2, Color32, Context, Id, LayerId, Order, Pos2, Rect, Shape, Ui, Vec2,
+    emath::TSTransform,
+    epaint::{ClippedShape, shape_transform::adjust_colors},
+    layers::ShapeIdx,
+    pos2, vec2,
 };
 
 use super::glass::{self, Look};
@@ -95,6 +98,15 @@ impl Bob {
     pub fn is_at_rest(&self, least: f32) -> bool {
         self.place.abs() < least && self.speed.abs() < 12.0 * least
     }
+
+    /// Comes to rest, or asks for another frame.
+    fn rest(&mut self, ctx: &Context, least: f32) {
+        if is_still(ctx) || self.is_at_rest(least) {
+            *self = Self::default();
+        } else {
+            ctx.request_repaint();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -155,11 +167,7 @@ fn pull(ctx: &Context, id: Id, (start, target): (f32, f32), is_held: bool, sprin
     } else {
         0.003
     };
-    if is_still(ctx) || hanging.bob.is_at_rest(least) {
-        hanging.bob = Bob::default();
-    } else {
-        ctx.request_repaint();
-    }
+    hanging.bob.rest(ctx, least);
     ctx.data_mut(|data| data.insert_temp(id, hanging));
     target + hanging.bob.place
 }
@@ -258,17 +266,39 @@ impl Morph {
         )
     }
 
-    /// Letters keep their shape on the way.
+    /// A list unfolds at its button. Anything else gets larger as a whole, so no letter is
+    /// cut in two.
     fn content(&self) -> TSTransform {
-        let scale = lerp(0.8..=1.0, self.t.min(1.0));
-        let way = self.rect().center() - self.to.center();
-        TSTransform::from_translation(way) * scaling(self.to.center(), scale)
+        let is_near = |gap: f32| (0.0..8.0).contains(&gap);
+        let rect = self.rect();
+        let share = rect.size() / self.to.size();
+        let (scale, hinge) = if is_near(self.to.top() - self.from.bottom()) {
+            (share.x, Align2::CENTER_TOP)
+        } else if is_near(self.from.top() - self.to.bottom()) {
+            (share.x, Align2::CENTER_BOTTOM)
+        } else {
+            (share.min_elem(), Align2::CENTER_CENTER)
+        };
+        let end = hinge.pos_in_rect(&self.to);
+        let way = hinge.pos_in_rect(&rect) - end;
+        // It is never smaller than this once it can be seen.
+        TSTransform::from_translation(way) * scaling(end, scale.clamp(EMPTY, 1.0))
+    }
+
+    /// Shows a part of the contents the way it is now.
+    fn apply(&self, part: &mut ClippedShape) {
+        part.transform(self.content());
+        part.clip_rect = part.clip_rect.intersect(self.rect());
+        thin(&mut part.shape, clarity(self.t));
     }
 }
 
+/// How far a panel is before its contents can be seen.
+const EMPTY: f32 = 0.3;
+
 /// Of the contents on their way.
 fn clarity(t: f32) -> f32 {
-    ((t - 0.3) / 0.5).clamp(0.0, 1.0)
+    ((t - EMPTY) / 0.5).clamp(0.0, 1.0)
 }
 
 /// Of the panel, which is there before its contents.
@@ -281,59 +311,74 @@ fn beginning(to: Rect) -> Rect {
     Rect::from_center_size(to.center(), to.size() * 0.9)
 }
 
+/// Makes something more transparent that is painted already.
+pub fn thin(shape: &mut Shape, opacity: f32) {
+    if opacity < 1.0 {
+        adjust_colors(shape, move |color| {
+            // It stands for the colour of the text, which is there as well.
+            if *color != Color32::PLACEHOLDER {
+                *color = color.gamma_multiply(opacity);
+            }
+        });
+    }
+}
+
 /// A panel of glass around its contents. It grows out of `from`, and flows into another
-/// size when the contents change.
+/// size when the contents change. Once it is no longer shown it shrinks back, however
+/// far it has come.
 pub fn emerge<R>(
     ui: &mut Ui,
     id: Id,
     from: Option<Rect>,
     look: Look,
     add: impl FnOnce(&mut Ui) -> R,
-) -> (R, Rect) {
-    let ctx = ui.ctx().clone();
-    let is_sizing = ui.is_sizing_pass();
-    let t = if is_sizing {
-        1.0
-    } else {
-        appear(&ctx, id, Spring::LIVELY)
-    };
+) -> R {
+    if ui.is_sizing_pass() {
+        return ui.scope(add).inner;
+    }
+    let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
+    let frame = ctx.cumulative_frame_nr();
+    // It may still be on its way back.
+    let last = Ghosts::take(&ctx, id).filter(|ghost| ghost.frame + 1 >= frame);
+    let mut left = last.map_or(Bob::default(), |ghost| ghost.left);
+    left.place -= 1.0;
+    left.follow(Spring::LIVELY.step(&ctx));
+    left.rest(&ctx, 0.003);
+    left.place += 1.0;
+    let t = left.place;
+
     glass::capture(ui.painter());
     let slot = ui.painter().add(Shape::Noop);
-    let clarity = clarity(t);
-    let inner = ui.scope(|ui| {
-        ui.multiply_opacity(clarity);
-        add(ui)
-    });
+    let inner = ui.scope(add);
     let to = inner.response.rect;
-    if !is_sizing {
-        let size = vec2(
-            follow(&ctx, id.with("width"), to.width(), Spring::SNAPPY),
-            follow(&ctx, id.with("height"), to.height(), Spring::SNAPPY),
-        );
-        let is_flowing = size != to.size();
-        let morph = Morph {
-            from: from.unwrap_or_else(|| beginning(to)),
-            to: Rect::from_center_size(to.center(), size),
-            t,
-        };
-        let mut painter = ui.painter().clone();
-        painter.multiply_opacity(cover(t));
-        glass::fill(&painter, slot, morph.rect(), look);
-        if t != 1.0 || is_flowing {
-            let (rect, content) = (morph.rect(), morph.content());
-            ctx.graphics_mut(|graphics| {
-                let list = graphics.entry(ui.layer_id());
-                let (start, end) = (ShapeIdx(slot.0 + 1), list.next_idx());
-                list.transform_range(start, end, content);
-                for i in start.0..end.0 {
-                    list.mutate_shape(ShapeIdx(i), |shape| {
-                        shape.clip_rect = shape.clip_rect.intersect(rect);
-                    });
-                }
-            });
-        }
+    let size = vec2(
+        follow(&ctx, id.with("width"), to.width(), Spring::SNAPPY),
+        follow(&ctx, id.with("height"), to.height(), Spring::SNAPPY),
+    );
+    let morph = Morph {
+        from: from.unwrap_or_else(|| beginning(to)),
+        to: Rect::from_center_size(to.center(), size),
+        t,
+    };
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(cover(t));
+    glass::fill(&painter, slot, morph.rect(), look);
+    let ghost = Ghost {
+        panel: Some((id, morph)),
+        picture: Picture::of(&ctx, layer, slot.0..usize::MAX),
+        left,
+        frame,
+    };
+    Ghosts::add(&ctx, ghost);
+    if t != 1.0 || size != to.size() {
+        ctx.graphics_mut(|graphics| {
+            let list = graphics.entry(layer);
+            for i in slot.0 + 1..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(i), |shape| morph.apply(shape));
+            }
+        });
     }
-    (inner.inner, to)
+    inner.inner
 }
 
 /// What a part of the UI looks like, without anything that can be clicked.
@@ -375,99 +420,109 @@ impl Picture {
     }
 }
 
-/// Something that has gone and fades.
+/// Something that fades, or a panel that will do so once it is no longer shown.
 #[derive(Clone)]
 struct Ghost {
+    /// Where a panel shrinks to. Anything else fades where it is.
+    panel: Option<(Id, Morph)>,
     picture: Picture,
-    /// Where it was, and what it shrinks into.
-    places: Option<[Rect; 2]>,
+    /// 1 while it is all there.
     left: Bob,
+    /// The last one in which it was painted.
     frame: u64,
 }
 
 #[derive(Clone, Default)]
 struct Ghosts(Vec<Ghost>);
 
-/// Lets something fade away. It shrinks from the first of the places into the second.
-pub fn leave(ctx: &Context, picture: Picture, places: Option<[Rect; 2]>) {
-    if is_still(ctx) {
-        return;
+impl Ghosts {
+    fn with<R>(ctx: &Context, act: impl FnOnce(&mut Vec<Ghost>) -> R) -> R {
+        ctx.data_mut(|data| act(&mut data.get_temp_mut_or_default::<Self>(Id::NULL).0))
     }
+
+    fn add(ctx: &Context, ghost: Ghost) {
+        Self::with(ctx, |ghosts| ghosts.push(ghost));
+    }
+
+    fn take(ctx: &Context, id: Id) -> Option<Ghost> {
+        let is_it = |ghost: &Ghost| ghost.panel.is_some_and(|(panel, _)| panel == id);
+        Self::with(ctx, |ghosts| {
+            let index = ghosts.iter().position(is_it)?;
+            Some(ghosts.remove(index))
+        })
+    }
+}
+
+/// Lets something fade away.
+pub fn leave(ctx: &Context, picture: Picture) {
     let ghost = Ghost {
+        panel: None,
         picture,
-        places,
         left: Bob::at(1.0),
         frame: ctx.cumulative_frame_nr(),
     };
-    ctx.data_mut(|data| {
-        let ghosts: &mut Ghosts = data.get_temp_mut_or_default(Id::NULL);
-        ghosts.0.push(ghost);
-    });
+    Ghosts::add(ctx, ghost);
     ctx.request_repaint();
-}
-
-/// The places for [`leave`] when it goes to where it has come from.
-pub fn way_back(from: Option<Rect>, to: Rect) -> Option<[Rect; 2]> {
-    Some([to, from.unwrap_or_else(|| beginning(to))])
 }
 
 /// Paints everything that is fading on this level. Returns whether there was something.
 pub fn fade(ctx: &Context, order: Order) -> bool {
-    let ghosts: Option<Ghosts> = ctx.data(|data| data.get_temp(Id::NULL));
-    let Some(mut ghosts) = ghosts.filter(|g| !g.0.is_empty()) else {
-        return false;
-    };
     let frame = ctx.cumulative_frame_nr();
     let step = Spring::QUICK.step(ctx);
-    let mut has_painted = false;
-    for ghost in &mut ghosts.0 {
-        if ghost.picture.layer.order != order {
-            continue;
+    let is_still = is_still(ctx);
+    let mut is_fading = false;
+    let mut ghosts = Ghosts::with(ctx, std::mem::take);
+    ghosts.retain_mut(|ghost| {
+        // It has just been painted.
+        if ghost.picture.layer.order != order || ghost.frame == frame {
+            return true;
         }
-        if ghost.frame + 1 < frame {
-            // Nobody looked for a while.
-            ghost.left = Bob::default();
-        } else if ghost.frame != frame {
-            // In the frame in which it goes it is still there.
-            ghost.frame = frame;
-            ghost.left.follow(step);
-            ghost.paint(ctx);
-            has_painted = true;
+        let is_late = ghost.frame + 1 < frame;
+        ghost.frame = frame;
+        ghost.left.follow(step);
+        if is_still || is_late || ghost.left.is_at_rest(0.02) {
+            return false;
         }
-    }
-    ghosts.0.retain(|g| !g.left.is_at_rest(0.02));
-    if !ghosts.0.is_empty() {
+        ghost.paint(ctx);
+        is_fading = true;
+        true
+    });
+    Ghosts::with(ctx, |all| all.append(&mut ghosts));
+    if is_fading {
         ctx.request_repaint();
     }
-    ctx.data_mut(|data| data.insert_temp(Id::NULL, ghosts));
-    has_painted
+    is_fading
 }
 
 impl Ghost {
     fn paint(&self, ctx: &Context) {
         let t = self.left.place.clamp(0.0, 1.0);
-        let morph = self.places.map(|[to, from]| Morph { from, to, t });
         let painter = ctx.layer_painter(self.picture.layer);
-        let (mut panel, mut content) = (painter.clone(), painter.clone());
-        panel.set_opacity(if morph.is_some() { cover(t) } else { t });
-        content.set_opacity(if morph.is_some() { clarity(t) } else { t });
+        let morph = self.panel.map(|(_, morph)| Morph { t, ..morph });
         let mut has_glass = false;
         for part in &self.picture.parts {
             match part {
                 Part::Glass(rect, look) => {
-                    if !std::mem::replace(&mut has_glass, true) {
+                    let is_first = !std::mem::replace(&mut has_glass, true);
+                    if is_first {
                         glass::capture(&painter);
                     }
-                    let rect = morph.map_or(*rect, |morph| morph.rect());
-                    glass::panel(&panel, rect, *look);
+                    let mut painter = painter.clone();
+                    painter.set_opacity(morph.map_or(t, |_| cover(t)));
+                    let rect = match morph {
+                        Some(morph) if is_first => morph.rect(),
+                        Some(morph) => morph.content().mul_rect(*rect),
+                        None => *rect,
+                    };
+                    glass::panel(&painter, rect, *look);
                 }
-                Part::Shape(clipped) => {
-                    let mut shape = clipped.clone();
-                    if let Some(morph) = morph {
-                        shape.transform(morph.content());
-                        shape.clip_rect = shape.clip_rect.intersect(morph.rect());
+                Part::Shape(shape) => {
+                    let mut shape = shape.clone();
+                    match morph {
+                        Some(morph) => morph.apply(&mut shape),
+                        None => thin(&mut shape.shape, t),
                     }
-                    content.with_clip_rect(shape.clip_rect).add(shape.shape);
+                    painter.with_clip_rect(shape.clip_rect).add(shape.shape);
                 }
             }
         }

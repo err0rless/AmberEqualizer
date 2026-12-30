@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use super::glass::Look;
 use super::icons::{Icon, paint_sized_icon};
-use super::motion::{self, Picture};
+use super::motion;
 use super::widgets::{Touch, elided, elided_text, endless, focus_ring};
 use crate::theme;
 
@@ -36,24 +36,16 @@ pub fn show(popup: Popup, add: impl FnOnce(&mut Ui)) {
     let longest = longest(ctx.content_rect(), from);
     // The pointer is only a point.
     let from = from.expand2((Vec2::splat(24.0) - from.size()).max(Vec2::ZERO) / 2.0);
-    let look = Look::MENU;
-    let shown = popup.gap(GAP).frame(Frame::NONE).show(|ui| {
-        motion::emerge(ui, id.with("menu"), Some(from), look, |ui| {
+    popup.gap(GAP).frame(Frame::NONE).show(|ui| {
+        motion::emerge(ui, id.with("menu"), Some(from), Look::MENU, |ui| {
             Frame::NONE.inner_margin(MARGIN).show(ui, |ui| {
                 // Not only the room of the last frame, as there may be more items now.
                 ui.set_max_height(longest);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 endless(ui, ScrollArea::vertical().max_height(longest), add);
             });
-        })
-        .1
+        });
     });
-    if let Some(shown) = shown
-        && shown.response.should_close()
-    {
-        let picture = Picture::of(&ctx, shown.response.layer_id, 0..usize::MAX);
-        motion::leave(&ctx, picture, motion::way_back(Some(from), shown.inner));
-    }
 }
 
 /// How high the list may be. What does not fit scrolls.

@@ -10,7 +10,7 @@ use eq_voice::Enroller;
 
 use super::glass::Look;
 use super::menus::choice;
-use super::motion::{self, Picture, Spring};
+use super::motion::{self, Spring};
 use super::page;
 use super::widgets::{
     Emphasis, Icon, button, close_button, paint_icon, progress, switch, text, wide_button,
@@ -131,7 +131,7 @@ pub fn show(
                     .inner
             })
         });
-    let (mut outcome, place) = modal.inner;
+    let mut outcome = modal.inner;
     // A click next to the dialog must not discard what the user has entered.
     let keeps_input = matches!(
         dialog,
@@ -144,8 +144,8 @@ pub fn show(
         outcome = Outcome::Close;
     }
     if !outcome.keeps_open() {
-        let picture = Picture::of(ctx, modal.response.layer_id, 0..usize::MAX);
-        motion::leave(ctx, picture, motion::way_back(from, place));
+        // It shrinks back from then on.
+        ctx.request_repaint();
     }
     outcome
 }

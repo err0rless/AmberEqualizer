@@ -185,6 +185,125 @@ fn what_fades_away_is_in_nobodys_way() {
     assert!(ui.harness.query_by_label("오픈 소스 정보").is_none());
 }
 
+/// Where these words are painted, even if they can hardly be seen yet.
+fn places(ui: &Ui, words: &str) -> Vec<Rect> {
+    let shapes = ui.harness.output().shapes.iter();
+    let texts = shapes.filter(|clipped| match &clipped.shape {
+        Shape::Text(text) => text.galley.text() == words,
+        _ => false,
+    });
+    texts.map(|c| c.shape.visual_bounding_rect()).collect()
+}
+
+#[test]
+fn a_menu_shrinks_back_however_it_is_closed() {
+    const ITEM: &str = "음성 채팅";
+    type Way<'a> = (&'a str, &'a dyn Fn(&mut Ui));
+    let mut ui = quiet("way-back", |_| {});
+    ui.app().page = Page::Games;
+    settle(&mut ui, "the page");
+    let other = ui.center("오버워치 프리셋");
+    let name = "배틀그라운드 프리셋";
+    let button = ui.center(name);
+    let ways: [Way; 5] = [
+        ("its button", &|ui| tap(ui, button)),
+        ("the keyboard", &|ui| {
+            ui.harness.get_by_label(name).focus();
+            ui.harness.step();
+            ui.harness.key_press(Key::Space);
+        }),
+        ("Escape", &|ui| ui.harness.key_press(Key::Escape)),
+        ("a click next to it", &|ui| tap(ui, pos2(20.0, 400.0))),
+        ("another menu", &|ui| tap(ui, other)),
+    ];
+    for (what, close) in ways {
+        tap(&mut ui, button);
+        settle(&mut ui, "a menu");
+        let row = ui.center(ITEM);
+        let is_there = |place: Rect| place.distance_to_pos(row) < 50.0;
+        let is_painted = |ui: &Ui| places(ui, ITEM).into_iter().any(is_there);
+        let is_open = |ui: &Ui| {
+            let scale = ui.harness.ctx.pixels_per_point();
+            let mut items = ui.harness.query_all_by_label(ITEM);
+            items.any(|item| is_there(item.rect() / scale))
+        };
+        assert!(is_painted(&ui) && is_open(&ui));
+        close(&mut ui);
+        ui.harness.step();
+        assert!(!is_open(&ui), "{what} leaves it open");
+        assert!(is_painted(&ui), "{what} takes it away at once");
+        ui.key(Modifiers::NONE, Key::Escape);
+        settle(&mut ui, what);
+        assert!(places(&ui, ITEM).is_empty(), "{what} leaves something");
+    }
+}
+
+#[test]
+fn a_dialog_turns_around_where_it_is() {
+    let mut ui = quiet("turn", |_| {});
+    ui.app().page = Page::Settings;
+    settle(&mut ui, "the page");
+    let row = ui.center("오픈 소스 정보");
+    let place = |ui: &Ui| {
+        let places = places(ui, "DPDFNet · 소음 제거");
+        places.first().map(Rect::center)
+    };
+    tap(&mut ui, row);
+    while place(&ui).is_none() {
+        ui.harness.step();
+    }
+    let start = place(&ui).unwrap();
+    settle(&mut ui, "a dialog");
+    let whole = place(&ui).unwrap().distance(start);
+    // How far it has come, from 0 to 1.
+    let way = |ui: &Ui| place(ui).map(|place| place.distance(start) / whole);
+    ui.key(Modifiers::NONE, Key::Escape);
+    settle(&mut ui, "its end");
+    assert_eq!(way(&ui), None);
+
+    tap(&mut ui, row);
+    while way(&ui).is_none_or(|way| way < 0.4) {
+        ui.harness.step();
+    }
+    let mut last = way(&ui).unwrap();
+    assert!(last < 0.6, "{last}");
+    ui.harness.key_press(Key::Escape);
+    for _ in 0..4 {
+        ui.harness.step();
+        let now = way(&ui).unwrap();
+        // It does not lose its speed at once.
+        assert!(now < last + 0.1, "from {last} to {now}");
+        last = now;
+    }
+    assert!(last < 0.2, "{last}");
+}
+
+#[test]
+fn a_menu_that_is_opened_again_does_not_start_over() {
+    let mut ui = quiet("again", |_| {});
+    ui.app().page = Page::Games;
+    settle(&mut ui, "the page");
+    let button = ui.center("배틀그라운드 프리셋");
+    let height = |ui: &Ui| places(ui, "음성 채팅").first().map(|place| place.top());
+    tap(&mut ui, button);
+    while height(&ui).is_none() {
+        ui.harness.step();
+    }
+    let start = height(&ui).unwrap();
+    settle(&mut ui, "a menu");
+    let end = height(&ui).unwrap();
+
+    tap(&mut ui, button);
+    tap(&mut ui, button);
+    for _ in 0..30 {
+        let way = (height(&ui).unwrap() - start) / (end - start);
+        assert!(way > 0.15, "{way}");
+        ui.harness.step();
+    }
+    settle(&mut ui, "a menu that is opened again");
+    assert_eq!(height(&ui), Some(end));
+}
+
 #[test]
 fn a_node_can_be_dragged_while_the_curve_is_on_its_way() {
     let mut ui = Ui::new("early-drag");
