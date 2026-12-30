@@ -2,13 +2,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::lateness::{Lateness, Verdict};
 use crate::protocol::{Section, Sender, TIMEOUT_MS};
 
-/// The app is woken for every block, but its filter works in steps of 10 ms and needs
-/// a few milliseconds for each. So it gets at least this part of a second.
-const SHORTEST_WAIT: u32 = 100;
-/// If more time would have saved sound twice within this time, the app gets it.
-const PATIENCE_MS: u64 = 60_000;
 const FADE_SECONDS: f32 = 0.008;
 /// Longest time between two instances that get the same block. The clock moves in
 /// steps of up to 16 ms, and one may fall between the two.
@@ -27,15 +23,7 @@ fn is_silent(audio: &[f32]) -> bool {
 pub struct Stream {
     sender: Option<Sender>,
     sample_rate: u32,
-    /// Time the app has to return a block, in samples.
-    delay: usize,
-    /// It gets twice as much as usual.
-    extended: bool,
-    /// Whether the app has delivered since the stream started or went on.
-    delivers: bool,
-    gap: Gap,
-    /// When more time would last have helped.
-    last_miss: Option<u64>,
+    lateness: Lateness,
     /// Share of the processed and the original signal in the output.
     processed: f32,
     original: f32,
@@ -47,27 +35,12 @@ pub struct Stream {
     wet: Vec<f32>,
 }
 
-/// Whether the app is late.
-#[derive(Clone, Copy, PartialEq)]
-enum Gap {
-    No,
-    /// So far by less than the time it could still get. Holds the samples since the
-    /// gap started or was last counted as a miss.
-    Short(usize),
-    /// It hangs or starts again. More time would not help.
-    Long,
-}
-
 impl Stream {
     fn new(sample_rate: u32, block: usize) -> Self {
         Self {
             sender: None,
             sample_rate,
-            delay: 0,
-            extended: false,
-            delivers: false,
-            gap: Gap::No,
-            last_miss: None,
+            lateness: Lateness::new(sample_rate),
             processed: 0.0,
             original: 0.0,
             last_caller: 0,
@@ -81,66 +54,6 @@ impl Stream {
     /// Whether `input` is the block that another instance just delivered.
     fn repeats(&self, input: &[f32], now: u64) -> bool {
         now.saturating_sub(self.last_time) <= SAME_BLOCK_MS && self.last_input == input
-    }
-
-    /// The usual time for the app, in whole blocks. One is enough if it is not short.
-    fn wait(&self, block: usize) -> usize {
-        let shortest = self.sample_rate.div_ceil(SHORTEST_WAIT) as usize;
-        shortest.div_ceil(block) * block
-    }
-
-    /// Waits at least as long as the app needs. Never goes back: that would skip
-    /// sound.
-    fn extend_delay(&mut self, block: usize) {
-        let times = if self.extended { 2 } else { 1 };
-        self.delay = self.delay.max(self.wait(block) * times);
-    }
-
-    /// The app has to deliver first before it can be late.
-    fn expect_nothing(&mut self) {
-        self.delivers = false;
-        self.gap = Gap::No;
-    }
-
-    /// Keeps count of the gaps after a block of this length. `arrived` tells whether
-    /// the app would be in time with twice the usual wait. Returns true if it gets
-    /// that from now on.
-    fn is_too_slow(
-        &mut self,
-        section: &Section,
-        block: usize,
-        ready: bool,
-        arrived: bool,
-        now: u64,
-    ) -> bool {
-        self.delivers |= ready;
-        if !self.delivers {
-            return false;
-        }
-        let wait = self.wait(block);
-        let mut missed = false;
-        self.gap = match self.gap {
-            before if ready => {
-                missed = matches!(before, Gap::Short(_));
-                Gap::No
-            }
-            Gap::No => {
-                section.count_gap();
-                Gap::Short(0)
-            }
-            // Being late all the time counts again and again.
-            Gap::Short(since) if arrived => {
-                missed = since + block >= wait;
-                Gap::Short(if missed { 0 } else { since + block })
-            }
-            _ => Gap::Long,
-        };
-        if !missed || self.extended {
-            return false;
-        }
-        let last = self.last_miss.replace(now);
-        self.extended = last.is_some_and(|last| now.saturating_sub(last) < PATIENCE_MS);
-        self.extended
     }
 
     fn process(&mut self, caller: usize, section: &Section, now: u64, audio: &mut [f32]) {
@@ -164,33 +77,41 @@ impl Stream {
             let app = section.app_alive(now);
             self.original = if app { 0.0 } else { 1.0 };
             self.processed = 0.0;
-            self.expect_nothing();
+            self.lateness.expect_nothing();
         }
         // Without a free slot the microphone stays unprocessed.
         let Some(mut sender) = self.sender else {
             self.last_output.clone_from(&self.last_input);
             return;
         };
-        self.extend_delay(audio.len());
+        self.lateness.allow(audio.len());
         sender.send(section, audio, now);
         self.sender = Some(sender);
 
         self.wet.resize(audio.len(), 0.0);
-        let mut ready = sender.processed(section, self.delay as u64, &mut self.wet);
-        let longer = self.delay + self.wait(audio.len());
-        let arrived = sender.is_ready(section, longer as u64);
+        let delay = self.lateness.delay() as u64;
+        let mut ready = sender.processed(section, delay, &mut self.wet);
         let alive = section.app_alive(now);
-        if !alive {
-            self.expect_nothing();
-        } else if self.is_too_slow(section, audio.len(), ready, arrived, now) {
-            self.extend_delay(audio.len());
-            ready = sender.processed(section, self.delay as u64, &mut self.wet);
-            if ready {
-                self.gap = Gap::No;
+        if alive {
+            let longer = self.lateness.longer(audio.len()) as u64;
+            let arrived = sender.is_ready(section, longer);
+            match self.lateness.judge(audio.len(), ready, arrived, now) {
+                Verdict::Fine => {}
+                Verdict::NewGap => section.count_gap(),
+                Verdict::MoreTime => {
+                    let delay = self.lateness.delay() as u64;
+                    ready = sender.processed(section, delay, &mut self.wet);
+                    if ready {
+                        self.lateness.recover();
+                    }
+                }
             }
+        } else {
+            self.lateness.expect_nothing();
         }
-        sender.announce_delay(section, self.delay as u64);
-        sender.original(section, self.delay as u64, audio);
+        let delay = self.lateness.delay() as u64;
+        sender.announce_delay(section, delay);
+        sender.original(section, delay, audio);
         // While the app is merely late, silence is better than a noise burst.
         let processed_goal = if alive && ready { 1.0 } else { 0.0 };
         let original_goal = if alive { 0.0 } else { 1.0 };
@@ -535,26 +456,6 @@ mod tests {
         assert_eq!(rig.section.gaps(), 1);
     }
 
-    #[test]
-    fn the_app_gets_at_least_10_ms() {
-        let registry = Registry::new();
-        let section = Section::boxed();
-        let mut tap = Tap::new(1);
-        for (rate, block, delay) in [
-            (48_000, 128, 512),
-            (48_000, 240, 480),
-            (48_000, 480, 480),
-            (44_100, 441, 441),
-            (48_000, 1024, 1024),
-            (96_000, 480, 960),
-        ] {
-            tap.process(&registry, &section, rate, 1000, &mut vec![0.5; block]);
-            let stream = tap.stream.take().unwrap();
-            assert_eq!(lock(&stream).delay, delay);
-            registry.leave(&section, stream);
-        }
-    }
-
     /// Lets an app return blocks of 128 samples, except those in `late`. Returns the
     /// gaps and the delay at the end.
     fn short_blocks(late: impl Fn(usize) -> bool) -> (u64, usize) {
@@ -575,7 +476,7 @@ mod tests {
                 backlog.clear();
             }
         }
-        let delay = lock(tap.stream.as_ref().unwrap()).delay;
+        let delay = lock(tap.stream.as_ref().unwrap()).lateness.delay();
         (section.gaps(), delay)
     }
 

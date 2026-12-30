@@ -17,6 +17,7 @@ pub const LEVELING: &str = "Level";
 pub const CHECK: &str = "Check";
 
 pub mod dynamics;
+mod lateness;
 pub mod protocol;
 mod role;
 #[cfg_attr(not(windows), path = "shared_elsewhere.rs")]
