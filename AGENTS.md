@@ -21,14 +21,15 @@ Windows용 게임·음악 이퀄라이저입니다. Rust와 egui로 만들고, W
 | [docs/features/games.md](docs/features/games.md) | 게임별 자동 전환, 게임 소리 측정 |
 | [docs/features/volume.md](docs/features/volume.md) | 프로그램별 음량, 통화할 때 줄이기 |
 | [docs/features/microphone.md](docs/features/microphone.md) | 소음 제거, 내 목소리만, 음색과 음량, 신경망 추론 |
-| [docs/features/background.md](docs/features/background.md) | 트레이, 자동 시작, 종료 |
+| [docs/features/background.md](docs/features/background.md) | 트레이, 자동 시작, 종료, 언어, 로고 |
 
 사용자를 위한 소개는 [README.md](README.md)에 있습니다.
 
 ## 항상 지킬 것
 
-- 커밋은 Conventional Commits 영어 제목만 씁니다. 본문과 꼬리말은 넣지 않습니다.
+- 커밋은 Conventional Commits 영어 제목만 씁니다. 본문과 꼬리말은 넣지 않습니다. AI 에이전트를 공동 작성자로 올리거나 생성 문구를 넣지 않습니다. 커밋과 PR 모두, 모든 에이전트에 해당합니다.
 - 커밋 전에 `cargo fmt`, clippy(`-D warnings`), 관련 시험을 통과시킵니다. `cfg(windows)` 코드는 Linux에서 컴파일되지 않으므로 `scripts/windows-cargo.sh clippy`까지 돌립니다.
 - Windows 시험은 `scripts/windows-dev-run.sh`의 별도 인스턴스로만 합니다. 사용자의 설치본, 실제 Equalizer APO 설정, 직접 시작하지 않은 프로그램은 요청 없이 건드리지 않습니다.
 - 실시간 오디오 경로에서는 기다리거나 파일을 읽고 쓰지 않습니다. `eq-bridge`의 패닉은 밖으로 나가면 안 됩니다.
+- 화면 문구는 한국어와 영어를 함께 씁니다.
 - 동작이 바뀌면 같은 커밋에서 관련 문서도 고칩니다.

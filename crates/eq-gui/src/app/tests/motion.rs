@@ -86,7 +86,7 @@ fn everything_comes_to_rest() {
     let at = tab(&ui, "설정");
     tap(&mut ui, at);
     settle(&mut ui, "the settings");
-    let at = ui.center("번지는 소리 로고");
+    let at = ui.center("파동 로고");
     tap(&mut ui, at);
     settle(&mut ui, "a logo");
     let at = tab(&ui, "소리");

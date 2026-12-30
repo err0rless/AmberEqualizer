@@ -6,6 +6,7 @@ use eframe::egui::{
     Align, CornerRadius, Frame, Id, Label, Layout, Margin, Mesh, Painter, Rect, RichText,
     ScrollArea, Sense, Shape, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
 };
+use eq_core::tr;
 
 use super::chrome;
 use super::clicks;
@@ -184,7 +185,7 @@ pub fn row(ui: &mut Ui, title: RichText, text: &str, controls: impl FnOnce(&mut 
 pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, text: &str) {
     cell(ui, |ui| {
         heading(ui, title, text, |ui| {
-            switch(ui, on, &format!("{title} 사용"));
+            switch(ui, on, &tr!("{title} 사용", "Use: {title}"));
         });
     });
 }

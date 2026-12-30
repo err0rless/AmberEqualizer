@@ -18,7 +18,7 @@ use eframe::egui::{
     Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
-use eq_core::{Analyzer, Follower, Profile};
+use eq_core::{Analyzer, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
 
@@ -296,8 +296,8 @@ impl App {
     fn save(&mut self, ctx: &Context) {
         if self.model.can_overwrite() {
             let result = self.step(Model::save);
-            if self.report(ctx, "저장하지 못했습니다", result) {
-                self.notify(ctx, "저장했습니다", None);
+            if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
+                self.notify(ctx, tr("저장했습니다", "Saved"), None);
             }
         } else if self.model.is_modified() {
             self.ask_for_name();
@@ -317,7 +317,14 @@ impl App {
                 self.step(|m| m.select_preset(&id));
                 if loses_edits {
                     let undo = ToastUndo::Edit(self.model.revision());
-                    self.notify(ctx, "저장하지 않은 변경을 닫았습니다", Some(undo));
+                    self.notify(
+                        ctx,
+                        tr(
+                            "저장하지 않은 변경을 취소했습니다",
+                            "Discarded unsaved changes",
+                        ),
+                        Some(undo),
+                    );
                 } else {
                     // The way back to a deleted preset stays open.
                     self.toast
@@ -338,14 +345,18 @@ impl App {
             }
             Action::Duplicate(id) => {
                 let result = self.step(|m| m.duplicate_preset(&id));
-                self.report(ctx, "복제하지 못했습니다", result);
+                self.report(ctx, tr("복제하지 못했습니다", "Couldn't duplicate"), result);
             }
             Action::Export(id) => self.export(ctx, &id),
             Action::Delete(id) => {
                 let name = self.model.library().get(&id).map(|p| p.name.clone());
                 let result = self.step(|m| m.delete_preset(&id));
-                if self.report(ctx, "삭제하지 못했습니다", result) {
-                    let text = format!("'{}' 프리셋을 삭제했습니다", name.unwrap_or_default());
+                if self.report(ctx, tr("삭제하지 못했습니다", "Couldn't delete"), result) {
+                    let text = tr!(
+                        "'{}' 프리셋을 삭제했습니다",
+                        "Deleted the preset '{}'",
+                        name.unwrap_or_default()
+                    );
                     self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
                 }
             }
@@ -354,33 +365,63 @@ impl App {
 
     fn undo(&mut self, ctx: &Context) {
         let result = self.model.undo();
-        self.report(ctx, "실행 취소를 저장하지 못했습니다", result);
+        self.report(
+            ctx,
+            tr("실행 취소를 저장하지 못했습니다", "Couldn't save the undo"),
+            result,
+        );
     }
 
     fn redo(&mut self, ctx: &Context) {
         let result = self.model.redo();
-        self.report(ctx, "다시 실행을 저장하지 못했습니다", result);
+        self.report(
+            ctx,
+            tr("다시 실행을 저장하지 못했습니다", "Couldn't save the redo"),
+            result,
+        );
     }
 
     fn import(&mut self, ctx: &Context, path: &Path) {
         let text = match std::fs::read(path) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => return self.notify(ctx, format!("파일을 열지 못했습니다: {e}"), None),
+            Err(e) => {
+                return self.notify(
+                    ctx,
+                    tr!("파일을 열지 못했습니다: {e}", "Couldn't open the file: {e}"),
+                    None,
+                );
+            }
         };
         let Some(import) = eq_core::apo::parse(&text) else {
-            return self.notify(ctx, "지원하는 필터가 없는 파일입니다", None);
+            return self.notify(
+                ctx,
+                tr(
+                    "파일에 사용할 수 있는 필터가 없습니다",
+                    "The file has no filters that can be used",
+                ),
+                None,
+            );
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let count = import.profile.bands.len();
         let result = self.step(|m| m.add_preset(&name, import.profile));
-        if self.report(ctx, "프리셋을 저장하지 못했습니다", result) {
-            let mut text = format!("필터 {count}개를 가져왔습니다");
+        if self.report(
+            ctx,
+            tr("프리셋을 저장하지 못했습니다", "Couldn't save the preset"),
+            result,
+        ) {
+            let mut text = tr!("필터 {count}개를 가져왔습니다", "Imported filters: {count}");
             if import.skipped > 0 {
-                text += &format!(" (지원하지 않는 {}줄은 제외)", import.skipped);
+                text += &tr!(
+                    " (지원하지 않는 {}줄 제외)",
+                    " (unsupported lines skipped: {})",
+                    import.skipped
+                );
             }
             if import.limited > 0 {
-                text += &format!(
-                    ". 값 {}개는 조절 범위를 넘어 원래와 소리가 다를 수 있습니다",
+                text += &tr!(
+                    ". 값 {}개는 조절 범위를 넘어 원래와 다르게 들릴 수 있습니다",
+                    ". Values limited to the range here: {}. It may sound different from the original",
                     import.limited
                 );
             }
@@ -400,8 +441,8 @@ impl App {
         let text = eq_core::apo::export(&preset.profile);
         if let Some(path) = self.backend.pick_export(&format!("{name}.txt")) {
             let result = std::fs::write(path, text);
-            if self.report(ctx, "내보내지 못했습니다", result) {
-                self.notify(ctx, "내보냈습니다", None);
+            if self.report(ctx, tr("내보내지 못했습니다", "Couldn't export"), result) {
+                self.notify(ctx, tr("내보냈습니다", "Exported"), None);
             }
         }
     }
@@ -519,41 +560,63 @@ impl App {
             {
                 // The output in use has nothing to do with it.
                 let (_, result) = self.model.store_preset(&name, profile);
-                if self.report(ctx, "저장하지 못했습니다", result) {
-                    self.notify(ctx, "새 프리셋을 저장했습니다", None);
+                if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
+                    self.notify(
+                        ctx,
+                        tr("새 프리셋을 저장했습니다", "Saved the new preset"),
+                        None,
+                    );
                 }
             }
             Outcome::SaveAs(name, profile, _) => {
                 let session = &self.model.session;
                 let is_game = session.games.before(session.preset_id.as_ref()).is_some();
                 let game = session.games.active().filter(|_| is_game);
-                let game = game.map(|g| g.name.clone());
+                let game = game.map(|g| g.title().to_string());
                 let result = self.step(|m| m.add_preset(&name, profile));
                 // Who tunes the sound of a game wants to have it the next time.
                 let session = &mut self.model.session;
                 if let (Some(_), Some(id)) = (&game, &session.preset_id) {
                     session.games.set_active_preset(id);
                 }
-                if self.report(ctx, "저장하지 못했습니다", result) {
+                if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
                     let text = match game {
-                        Some(game) => format!("새 프리셋을 저장하고 {game}에 지정했습니다"),
-                        None => "새 프리셋을 저장했습니다".into(),
+                        Some(game) => tr!(
+                            "새 프리셋을 저장하고 {game}에 지정했습니다",
+                            "Saved the new preset for {game}"
+                        ),
+                        None => tr("새 프리셋을 저장했습니다", "Saved the new preset").into(),
                     };
                     self.notify(ctx, text, None);
                 }
             }
             Outcome::Rename { id, name } => {
                 let result = self.model.rename_preset(&id, &name);
-                self.report(ctx, "이름을 바꾸지 못했습니다", result);
+                self.report(
+                    ctx,
+                    tr("이름을 바꾸지 못했습니다", "Couldn't rename"),
+                    result,
+                );
             }
             Outcome::Quit => self.quit(ctx),
             Outcome::OpenDeviceSelector => {
                 let result = self.backend.open_apo_device_selector();
-                self.report(ctx, "장치 선택 도구를 열지 못했습니다", result);
+                self.report(
+                    ctx,
+                    tr(
+                        "장치 선택 도구를 열지 못했습니다",
+                        "Couldn't open the device selector",
+                    ),
+                    result,
+                );
             }
             Outcome::OpenApoWebsite => {
                 let result = self.backend.open_apo_website();
-                self.report(ctx, "브라우저를 열지 못했습니다", result);
+                self.report(
+                    ctx,
+                    tr("브라우저를 열지 못했습니다", "Couldn't open the browser"),
+                    result,
+                );
             }
             Outcome::OpenSoundSettings => self.open_sound_settings(ctx),
         }
@@ -566,7 +629,14 @@ impl App {
 
     fn open_sound_settings(&mut self, ctx: &Context) {
         let result = self.backend.open_sound_settings();
-        self.report(ctx, "소리 설정을 열지 못했습니다", result);
+        self.report(
+            ctx,
+            tr(
+                "소리 설정을 열지 못했습니다",
+                "Couldn't open the sound settings",
+            ),
+            result,
+        );
     }
 }
 

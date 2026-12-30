@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tr;
+
 #[derive(Debug)]
 pub enum LoadError {
     Io(io::Error),
@@ -22,9 +24,11 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "{e}"),
-            Self::Corrupt { backup } => {
-                write!(f, "파일이 손상되어 {}(으)로 옮겼습니다", backup.display())
-            }
+            Self::Corrupt { backup } => f.write_str(&tr!(
+                "파일이 손상되어 따로 보관했습니다: {}",
+                "The file was damaged and has been set aside: {}",
+                backup.display()
+            )),
         }
     }
 }

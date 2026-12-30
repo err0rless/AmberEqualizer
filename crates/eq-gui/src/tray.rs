@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use eq_core::tr;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -244,10 +245,16 @@ impl State {
                 let mut data = self.data(window);
                 data.uFlags |= NIF_INFO;
                 data.dwInfoFlags = NIIF_NONE;
-                copy(&mut data.szInfoTitle, "계속 동작하고 있습니다");
+                copy(
+                    &mut data.szInfoTitle,
+                    tr("계속 동작하고 있습니다", "Still running"),
+                );
                 copy(
                     &mut data.szInfo,
-                    "이 아이콘을 누르면 창이 다시 열립니다. 완전히 끄려면 우클릭 후 종료를 누르세요.",
+                    tr(
+                        "이 아이콘을 누르면 창이 다시 열립니다. 완전히 끄려면 우클릭 후 종료를 누르세요.",
+                        "Click this icon to open the window again. To quit completely, right-click it and choose Quit.",
+                    ),
                 );
                 self.notify(NIM_MODIFY, &data);
             }
@@ -345,13 +352,17 @@ fn pick(window: HWND, content: &TrayMenu) -> Result<Option<Choice>> {
             AppendMenuW(menu, MF_STRING | flags, choices.len(), &text)
         };
         let line = |menu| AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        add(menu, "열기", false, Choice::Open)?;
+        add(menu, tr("열기", "Open"), false, Choice::Open)?;
         SetMenuDefaultItem(menu, 0, 1)?;
         line(menu)?;
         for (text, on, command) in [
-            ("이퀄라이저", content.equalizer, TrayCommand::Equalizer),
             (
-                "마이크 소음 제거",
+                tr("이퀄라이저", "Equalizer"),
+                content.equalizer,
+                TrayCommand::Equalizer,
+            ),
+            (
+                tr("마이크 소음 제거", "Microphone noise removal"),
                 content.microphone,
                 TrayCommand::Microphone,
             ),
@@ -369,9 +380,15 @@ fn pick(window: HWND, content: &TrayMenu) -> Result<Option<Choice>> {
                 add(presets, name, current, Choice::Command(command))?;
             }
         }
-        AppendMenuW(menu, MF_POPUP, presets.0 as usize, w!("프리셋"))?;
+        let title = HSTRING::from(tr("프리셋", "Presets"));
+        AppendMenuW(menu, MF_POPUP, presets.0 as usize, &title)?;
         line(menu)?;
-        add(menu, "종료", false, Choice::Command(TrayCommand::Quit))?;
+        add(
+            menu,
+            tr("종료", "Quit"),
+            false,
+            Choice::Command(TrayCommand::Quit),
+        )?;
 
         let mut at = POINT::default();
         GetCursorPos(&mut at)?;

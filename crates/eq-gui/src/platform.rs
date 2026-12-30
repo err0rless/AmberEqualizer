@@ -4,10 +4,12 @@ use std::io;
 use std::path::Path;
 
 use eframe::egui::ColorImage;
+use eq_core::{Language, tr};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
 };
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute,
     DwmSetWindowAttribute,
@@ -50,7 +52,10 @@ impl SingleInstance {
                 // Windows also keeps us from showing the window of that one.
                 show_error(
                     title,
-                    "이미 관리자 권한으로 실행 중입니다. 알림 영역의 아이콘을 눌러 여세요.",
+                    tr(
+                        "이미 관리자 권한으로 실행 중입니다. 작업 표시줄 오른쪽의 아이콘을 눌러 여세요.",
+                        "It is already running as administrator. Open it with its icon at the right end of the taskbar.",
+                    ),
                 );
                 return None;
             };
@@ -63,6 +68,17 @@ impl SingleInstance {
             }
             None
         }
+    }
+}
+
+/// The one that Windows itself is shown in, or English if there is no version for it.
+pub fn language() -> Language {
+    const PRIMARY: u16 = 0x3ff;
+    const KOREAN: u16 = 0x12;
+    // SAFETY: plain call.
+    match unsafe { GetUserDefaultUILanguage() } & PRIMARY {
+        KOREAN => Language::Korean,
+        _ => Language::English,
     }
 }
 

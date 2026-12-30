@@ -1,6 +1,7 @@
 //! The page for voice isolation.
 
 use eframe::egui::{Align, Layout, RichText, Ui, vec2};
+use eq_core::tr;
 use eq_voice::{LockState, Tone};
 
 use super::page::{
@@ -50,7 +51,7 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
     let mut action = None;
     column(
         ui,
-        "마이크",
+        tr("마이크", "Microphone"),
         |_| {},
         |ui| {
             if let Some((text, remedy)) = view.notice {
@@ -63,21 +64,24 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
             }
             group(ui, "status", |ui| status(ui, mic, view, &mut action));
             group(ui, "test", |ui| test(ui, mic, view, &mut action));
-            caption(ui, "막을 소리");
+            caption(ui, tr("막을 소리", "What to block"));
             group(ui, "noise", |ui| {
                 cell(ui, |ui| suppression(ui, mic));
                 separator(ui, 0.0);
                 cell(ui, |ui| only_me(ui, mic, view, &mut action));
             });
-            caption(ui, "내 목소리");
+            caption(ui, tr("내 목소리", "My voice"));
             group(ui, "voice", |ui| {
                 cell(ui, |ui| tone(ui, mic));
                 separator(ui, 0.0);
                 switch_row(
                     ui,
                     &mut mic.voice.leveling,
-                    "음량 자동 맞춤",
-                    "작게 말해도 크게 말해도 비슷한 음량으로 전달합니다. Discord의 자동 증폭 조정은 꺼 두세요.",
+                    tr("음량 자동 맞춤", "Even out my volume"),
+                    tr(
+                        "작게 말해도 크게 말해도 비슷한 음량으로 전달합니다. Discord의 '자동 증폭 조정'은 꺼 두세요.",
+                        "Sends your voice at a similar volume whether you speak softly or loudly. Turn off Automatic Gain Control in Discord.",
+                    ),
                 );
             });
         },
@@ -91,56 +95,101 @@ fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
     let Some(device) = view.device.as_ref().filter(|_| mic.enabled) else {
         return if mic.enabled {
             (
-                "마이크가 연결되어 있지 않습니다",
-                "다시 연결하면 자동으로 이어집니다.".into(),
+                tr(
+                    "마이크가 연결되어 있지 않습니다",
+                    "No microphone is connected",
+                ),
+                tr(
+                    "다시 연결하면 자동으로 이어집니다.",
+                    "It continues by itself once you reconnect it.",
+                )
+                .into(),
             )
         } else {
             (
-                "꺼져 있습니다",
-                "켜면 Discord와 게임에 전달되는 마이크 소음을 지웁니다.".into(),
+                tr("꺼져 있습니다", "Off"),
+                tr(
+                    "켜면 Discord와 게임에 전달되는 마이크 소음을 지웁니다.",
+                    "Turn on to remove the noise that Discord and games pick up.",
+                )
+                .into(),
             )
         };
     };
     if view.notice.is_some() {
-        return ("아직 적용되지 않습니다", "위의 안내를 따라 주세요.".into());
+        return (
+            tr("아직 적용되지 않았습니다", "Not working yet"),
+            tr("위의 안내를 따라 주세요.", "Follow the steps above.").into(),
+        );
     }
     if !view.in_use {
         return (
-            "설정되어 있습니다",
-            format!(
-                "Discord에서 말하면 여기에 막대가 나타납니다. 나타나지 않으면 Discord의 입력 장치가 {device}인지 확인하고, 그래도 안 되면 PC를 재부팅하세요."
+            tr("설정되어 있습니다", "Ready"),
+            tr!(
+                "Discord에서 말하면 여기에 막대가 나타납니다. 나타나지 않으면 Discord의 입력 장치가 {device}인지 확인하고, 그래도 안 되면 PC를 재부팅하세요.",
+                "Speak in Discord and a bar appears here. If it doesn't, make sure that {device} is the input device in Discord. If that doesn't help, restart your PC."
             ),
         );
     }
     match (only_me, view.lock) {
         (true, LockState::Closed) => (
-            "다른 사람 목소리를 막는 중입니다",
-            "내가 말하면 다시 전달합니다.".into(),
+            tr(
+                "다른 사람의 목소리를 막고 있습니다",
+                "Blocking other voices",
+            ),
+            tr(
+                "내가 말하면 다시 전달합니다.",
+                "Speak and you are heard again.",
+            )
+            .into(),
         ),
         (true, LockState::Starting) => (
-            "등록한 목소리를 불러오는 중입니다",
-            "잠시 뒤부터 다른 사람 목소리를 막습니다.".into(),
+            tr("등록한 목소리를 불러오고 있습니다", "Loading your voice"),
+            tr(
+                "잠시 뒤부터 다른 사람의 목소리를 막습니다.",
+                "Other voices will be blocked in a moment.",
+            )
+            .into(),
         ),
         (true, _) => (
-            "내 목소리만 전달하는 중입니다",
-            "이 앱을 종료하면 원래 마이크 소리로 돌아갑니다.".into(),
+            tr("내 목소리만 전달하고 있습니다", "Sending only your voice"),
+            tr(
+                "앱을 종료하면 원래 마이크 소리로 돌아갑니다.",
+                "After quitting the app, your microphone sounds as before.",
+            )
+            .into(),
         ),
         (false, _)
             if mic.voice.suppression == 0.0
                 && (mic.voice.leveling || mic.voice.tone != Tone::Off) =>
         {
             (
-                "목소리를 다듬어 전달하는 중입니다",
-                "소음 제거는 0%라서 소음은 남습니다.".into(),
+                tr("목소리를 다듬어 전달하고 있습니다", "Improving your voice"),
+                tr(
+                    "소음 제거가 0%라서 소음은 그대로 남습니다.",
+                    "Noise removal is at 0%, so the noise remains.",
+                )
+                .into(),
             )
         }
         (false, _) if mic.voice.suppression == 0.0 => (
-            "소리를 그대로 전달하는 중입니다",
-            "소음 제거가 0%입니다. 아래에서 강도를 올리세요.".into(),
+            tr(
+                "소리를 그대로 전달하고 있습니다",
+                "Sending the sound as it is",
+            ),
+            tr(
+                "소음 제거가 0%입니다. 아래에서 강도를 올리세요.",
+                "Noise removal is at 0%. Raise it below.",
+            )
+            .into(),
         ),
         (false, _) => (
-            "소음을 지우는 중입니다",
-            "다른 사람 목소리도 막으려면 아래에서 내 목소리를 등록하세요.".into(),
+            tr("소음을 지우고 있습니다", "Removing noise"),
+            tr(
+                "다른 사람의 목소리도 막으려면 아래에서 내 목소리를 등록하세요.",
+                "To block other voices too, enroll your voice below.",
+            )
+            .into(),
         ),
     }
 }
@@ -149,14 +198,15 @@ fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Ac
     let (title, text) = summary(mic, view);
     cell(ui, |ui| {
         heading(ui, title, &text, |ui| {
-            if !mic.enabled && button(ui, "켜기", Emphasis::Primary, true).clicked() {
+            if !mic.enabled && button(ui, tr("켜기", "Turn on"), Emphasis::Primary, true).clicked()
+            {
                 mic.enabled = true;
             }
         });
         if mic.enabled && view.in_use {
             ui.add_space(2.0);
-            meter(ui, "마이크", view.input, false);
-            meter(ui, "상대방에게", view.output, true);
+            meter(ui, tr("마이크", "Microphone"), view.input, false);
+            meter(ui, tr("상대방에게", "Others hear"), view.output, true);
         }
     });
     if mic.enabled && !view.autostart {
@@ -164,11 +214,24 @@ fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Ac
         cell(ui, |ui| {
             let size = vec2(ui.available_width(), theme::CONTROL_HEIGHT);
             ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                if button(ui, "자동 시작 켜기", Emphasis::Normal, true).clicked() {
+                if button(
+                    ui,
+                    tr("자동 시작 켜기", "Start with Windows"),
+                    Emphasis::Normal,
+                    true,
+                )
+                .clicked()
+                {
                     *action = Some(Action::Autostart(true));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    note(ui, "PC를 다시 켜면 이 앱도 켜야 소음 제거가 이어집니다.");
+                    note(
+                        ui,
+                        tr(
+                            "PC를 다시 켰을 때도 소음을 지우려면 이 앱이 켜져 있어야 합니다.",
+                            "After a restart, noise is only removed once this app is running.",
+                        ),
+                    );
                 });
             });
         });
@@ -206,8 +269,11 @@ fn suppression(ui: &mut Ui, mic: &mut Microphone) {
     let percent = format!("{:.0}%", mic.voice.suppression * 100.0);
     heading(
         ui,
-        "소음 제거",
-        "키보드, 마우스, 선풍기, 울림을 지웁니다. Discord의 소음 제거는 꺼 두세요.",
+        tr("소음 제거", "Noise removal"),
+        tr(
+            "키보드, 마우스, 선풍기 소리와 울림을 지웁니다. Discord의 소음 제거는 꺼 두세요.",
+            "Removes keyboard, mouse and fan noise, and echo. Turn off noise suppression in Discord.",
+        ),
         |ui| {
             ui.label(RichText::new(percent).font(theme::semibold(15.0)));
         },
@@ -215,8 +281,11 @@ fn suppression(ui: &mut Ui, mic: &mut Microphone) {
     range(
         ui,
         &mut mic.voice.suppression,
-        "소음 제거 강도",
-        ["원래 소리 그대로", "최대한 조용하게"],
+        tr("소음 제거 강도", "Strength of noise removal"),
+        [
+            tr("원래 소리 그대로", "Original sound"),
+            tr("최대한 조용하게", "As quiet as possible"),
+        ],
         mic.enabled,
     );
 }
@@ -224,38 +293,71 @@ fn suppression(ui: &mut Ui, mic: &mut Microphone) {
 fn only_me(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Action>) {
     let enrolled = mic.voice.print.is_some();
     let text = if enrolled {
-        "내가 말하지 않을 때 다른 사람 소리를 막습니다. 동시에 말하거나 목소리가 비슷하면 들릴 수 있습니다."
+        tr(
+            "내가 말하지 않을 때 다른 사람의 목소리를 막습니다. 동시에 말하거나 목소리가 비슷하면 들릴 수 있습니다.",
+            "Blocks other people while you are silent. They may be heard if you talk at the same time or sound alike.",
+        )
     } else {
-        "옆 사람 목소리를 막습니다. 먼저 내 목소리를 한 번 들려주세요."
+        tr(
+            "주변 사람의 목소리를 막습니다. 먼저 내 목소리를 등록하세요.",
+            "Blocks people near you. Enroll your voice first.",
+        )
     };
-    heading(ui, "다른 사람 목소리 막기", text, |ui| {
-        if enrolled {
-            switch(ui, &mut mic.voice.lock, "다른 사람 목소리 막기 사용");
-            if button(ui, "다시 등록", Emphasis::Normal, view.has_device()).clicked() {
-                *action = Some(Action::Enroll);
-            }
-            if button(ui, "등록 삭제", Emphasis::Normal, true).clicked() {
-                mic.voice.print = None;
-                mic.voice.lock = false;
-            }
-        } else {
-            // One main button at a time: switching it on comes first.
-            let emphasis = if mic.enabled {
-                Emphasis::Primary
+    heading(
+        ui,
+        tr("다른 사람 목소리 막기", "Block other voices"),
+        text,
+        |ui| {
+            if enrolled {
+                switch(
+                    ui,
+                    &mut mic.voice.lock,
+                    tr("다른 사람 목소리 막기 사용", "Use: Block other voices"),
+                );
+                if button(
+                    ui,
+                    tr("다시 등록", "Enroll again"),
+                    Emphasis::Normal,
+                    view.has_device(),
+                )
+                .clicked()
+                {
+                    *action = Some(Action::Enroll);
+                }
+                if button(ui, tr("등록 삭제", "Delete voice"), Emphasis::Normal, true).clicked()
+                {
+                    mic.voice.print = None;
+                    mic.voice.lock = false;
+                }
             } else {
-                Emphasis::Normal
-            };
-            if button(ui, "내 목소리 등록", emphasis, view.has_device()).clicked() {
-                *action = Some(Action::Enroll);
+                // One main button at a time: switching it on comes first.
+                let emphasis = if mic.enabled {
+                    Emphasis::Primary
+                } else {
+                    Emphasis::Normal
+                };
+                if button(
+                    ui,
+                    tr("내 목소리 등록", "Enroll my voice"),
+                    emphasis,
+                    view.has_device(),
+                )
+                .clicked()
+                {
+                    *action = Some(Action::Enroll);
+                }
             }
-        }
-    });
+        },
+    );
     if enrolled && mic.voice.lock {
         range(
             ui,
             &mut mic.voice.strictness,
-            "구분 기준",
-            ["내 목소리가 끊기지 않게", "다른 사람을 확실히 막기"],
+            tr("구분 기준", "How strictly to tell voices apart"),
+            [
+                tr("내 목소리가 끊기지 않게", "Never cut me off"),
+                tr("다른 사람을 확실히 막기", "Block others for sure"),
+            ],
             mic.enabled,
         );
     }
@@ -263,17 +365,29 @@ fn only_me(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<A
 
 fn tone(ui: &mut Ui, mic: &mut Microphone) {
     let text = match mic.voice.tone {
-        Tone::Off => "마이크의 소리를 그대로 둡니다.",
-        Tone::Auto => "목소리를 들으면서 먹먹하거나 얇은 소리를 서서히 고칩니다.",
-        Tone::Clear => "저음을 줄이고 발음이 잘 들리게 합니다.",
-        Tone::Warm => "저음을 살리고 날카로운 소리를 줄입니다.",
+        Tone::Off => tr(
+            "마이크 소리를 그대로 둡니다.",
+            "Leaves the sound of your microphone as it is.",
+        ),
+        Tone::Auto => tr(
+            "목소리를 들으며 먹먹하거나 얇은 소리를 조금씩 고칩니다.",
+            "Listens to your voice and gradually fixes a muffled or thin sound.",
+        ),
+        Tone::Clear => tr(
+            "저음을 줄여 발음을 또렷하게 합니다.",
+            "Less bass, so that you are easier to understand.",
+        ),
+        Tone::Warm => tr(
+            "저음을 살리고 날카로운 소리를 줄입니다.",
+            "More bass and less sharpness.",
+        ),
     };
-    heading(ui, "음색 보정", text, |ui| {
+    heading(ui, tr("음색 보정", "Tone"), text, |ui| {
         let tones = [
-            (Tone::Off, "끄기"),
-            (Tone::Auto, "자동"),
-            (Tone::Clear, "또렷하게"),
-            (Tone::Warm, "부드럽게"),
+            (Tone::Off, tr("끄기", "Off")),
+            (Tone::Auto, tr("자동", "Auto")),
+            (Tone::Clear, tr("또렷하게", "Clear")),
+            (Tone::Warm, tr("부드럽게", "Warm")),
         ];
         segmented(ui, &mut mic.voice.tone, &tones);
     });
@@ -282,55 +396,87 @@ fn tone(ui: &mut Ui, mic: &mut Microphone) {
 fn test(ui: &mut Ui, mic: &Microphone, view: &View, action: &mut Option<Action>) {
     cell(ui, |ui| {
         let text = match view.test {
-            TestState::Empty => format!(
-                "{TEST_SECONDS}초 동안 녹음해 음량과 소음을 판정하고, 상대방이 듣는 소리를 들려줍니다."
+            TestState::Empty => tr!(
+                "{TEST_SECONDS}초 동안 녹음해 음량과 소음을 확인하고, 상대방에게 들리는 소리를 들려줍니다.",
+                "Records for {TEST_SECONDS} seconds, checks volume and noise, and plays what others hear."
             ),
-            TestState::Recording(_) => "평소처럼 말하면서 키보드도 눌러 보세요.".into(),
-            TestState::Processing => "처리하는 중입니다.".into(),
-            TestState::Ready(_) if !mic.enabled => {
-                "지금은 꺼져 있어 상대방에게는 처리 전 소리가 들립니다.".into()
-            }
-            TestState::Ready(_) => "아래의 설정을 바꾸고 다시 들어 볼 수 있습니다.".into(),
+            TestState::Recording(_) => tr(
+                "평소처럼 말하면서 키보드도 눌러 보세요.",
+                "Speak as usual, and type on your keyboard too.",
+            )
+            .into(),
+            TestState::Processing => tr("처리하고 있습니다.", "Processing.").into(),
+            TestState::Ready(_) if !mic.enabled => tr(
+                "지금은 소음 제거가 꺼져 있어 상대방에게 '처리 전' 소리가 들립니다.",
+                "Noise removal is off, so others hear the 'Before' version.",
+            )
+            .into(),
+            TestState::Ready(_) => tr(
+                "아래 설정을 바꾸면서 다시 들어 볼 수 있습니다.",
+                "Change the settings below and listen again.",
+            )
+            .into(),
         };
-        heading(ui, "마이크 상태 확인", &text, |ui| match view.test {
-            TestState::Empty => {
-                if labelled_icon_button(
-                    ui,
-                    Icon::Mic,
-                    "녹음 시작",
-                    Emphasis::Normal,
-                    view.has_device(),
-                )
-                .clicked()
-                {
-                    *action = Some(Action::Record);
-                }
-            }
-            TestState::Recording(_) => {
-                if labelled_icon_button(ui, Icon::Stop, "취소", Emphasis::Normal, true).clicked()
-                {
-                    *action = Some(Action::Stop);
-                }
-            }
-            TestState::Processing => spinner(ui),
-            TestState::Ready(playing) => {
-                if button(ui, "다시 녹음", Emphasis::Normal, view.has_device()).clicked() {
-                    *action = Some(Action::Record);
-                }
-                for (heard, name) in [(Heard::Processed, "처리 후"), (Heard::Original, "처리 전")]
-                {
-                    let active = playing == Some(heard);
-                    let icon = if active { Icon::Stop } else { Icon::Play };
-                    if labelled_icon_button(ui, icon, name, Emphasis::Normal, true).clicked() {
-                        *action = Some(if active {
-                            Action::Stop
-                        } else {
-                            Action::Play(heard)
-                        });
+        heading(
+            ui,
+            tr("마이크 상태 확인", "Test your microphone"),
+            &text,
+            |ui| match view.test {
+                TestState::Empty => {
+                    if labelled_icon_button(
+                        ui,
+                        Icon::Mic,
+                        tr("녹음 시작", "Record"),
+                        Emphasis::Normal,
+                        view.has_device(),
+                    )
+                    .clicked()
+                    {
+                        *action = Some(Action::Record);
                     }
                 }
-            }
-        });
+                TestState::Recording(_) => {
+                    if labelled_icon_button(
+                        ui,
+                        Icon::Stop,
+                        tr("취소", "Cancel"),
+                        Emphasis::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        *action = Some(Action::Stop);
+                    }
+                }
+                TestState::Processing => spinner(ui),
+                TestState::Ready(playing) => {
+                    if button(
+                        ui,
+                        tr("다시 녹음", "Record again"),
+                        Emphasis::Normal,
+                        view.has_device(),
+                    )
+                    .clicked()
+                    {
+                        *action = Some(Action::Record);
+                    }
+                    for (heard, name) in [
+                        (Heard::Processed, tr("처리 후", "After")),
+                        (Heard::Original, tr("처리 전", "Before")),
+                    ] {
+                        let active = playing == Some(heard);
+                        let icon = if active { Icon::Stop } else { Icon::Play };
+                        if labelled_icon_button(ui, icon, name, Emphasis::Normal, true).clicked() {
+                            *action = Some(if active {
+                                Action::Stop
+                            } else {
+                                Action::Play(heard)
+                            });
+                        }
+                    }
+                }
+            },
+        );
         if let TestState::Recording(done) = view.test {
             progress(ui, done, theme::ACCENT);
         }

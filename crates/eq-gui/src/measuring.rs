@@ -1,5 +1,6 @@
 //! Records a game while the player does what sounds tell them to.
 
+use eq_core::tr;
 use std::f32::consts::TAU;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -229,15 +230,18 @@ impl Measuring {
 
 fn explain(flaw: Flaw) -> &'static str {
     match flaw {
-        Flaw::Silent => {
-            "게임에서 소리가 나지 않았습니다. 게임의 음량을 확인하고, 측정하는 동안 게임 창을 앞에 두세요."
-        }
-        Flaw::NoSteps => {
-            "발소리가 주변 소리에 묻혔습니다. 조용한 곳에서 웅크리지 말고 뛰어다니며 다시 재세요."
-        }
-        Flaw::NoShots => {
-            "총소리가 발소리보다 크지 않았습니다. 삑 소리가 세 번 난 뒤에 소음기 없는 총을 계속 쏘세요."
-        }
+        Flaw::Silent => tr(
+            "게임에서 소리가 나지 않았습니다. 게임 음량을 확인하고, 측정하는 동안 게임 창을 앞에 두세요.",
+            "The game made no sound. Check its volume and keep its window in front while measuring.",
+        ),
+        Flaw::NoSteps => tr(
+            "발소리가 주변 소리에 묻혔습니다. 조용한 곳에서 웅크리지 말고 뛰면서 다시 측정하세요.",
+            "Your footsteps were lost in other sounds. Measure again somewhere quiet, running and not crouching.",
+        ),
+        Flaw::NoShots => tr(
+            "총소리가 발소리보다 크지 않았습니다. 삑 소리가 세 번 나면 소음기 없는 총을 계속 쏘세요.",
+            "The gunshots weren't louder than the footsteps. After three beeps, keep firing a gun without a suppressor.",
+        ),
     }
 }
 

@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, DragValue, EventFilter, Id, Key, Label, Rect,
     Response, RichText, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, lerp, pos2, vec2,
 };
-use eq_core::{Band, FilterKind, Follower, Profile, gain_to_db, ranges};
+use eq_core::{Band, FilterKind, Follower, Profile, gain_to_db, ranges, tr};
 
 use super::clicks::{self, double_clicked};
 use super::glass::{self, Look};
@@ -30,23 +30,41 @@ pub const STEP_DB: f32 = 0.5;
 
 pub fn kind_name(kind: FilterKind) -> &'static str {
     match kind {
-        FilterKind::Peak => "주변만",
-        FilterKind::LowShelf => "아래 전체",
-        FilterKind::HighShelf => "위 전체",
-        FilterKind::HighPass => "아래 자르기",
-        FilterKind::LowPass => "위 자르기",
-        FilterKind::Notch => "한 점 제거",
+        FilterKind::Peak => tr("주변만", "Bell"),
+        FilterKind::LowShelf => tr("아래 전체", "Low shelf"),
+        FilterKind::HighShelf => tr("위 전체", "High shelf"),
+        FilterKind::HighPass => tr("아래 자르기", "Low cut"),
+        FilterKind::LowPass => tr("위 자르기", "High cut"),
+        FilterKind::Notch => tr("한 점 제거", "Notch"),
     }
 }
 
 fn kind_hint(kind: FilterKind) -> &'static str {
     match kind {
-        FilterKind::Peak => "지정한 주파수 주변만 올리거나 내립니다",
-        FilterKind::LowShelf => "지정한 주파수 아래를 전체적으로 조절합니다",
-        FilterKind::HighShelf => "지정한 주파수 위를 전체적으로 조절합니다",
-        FilterKind::HighPass => "지정한 주파수 아래를 잘라냅니다",
-        FilterKind::LowPass => "지정한 주파수 위를 잘라냅니다",
-        FilterKind::Notch => "지정한 주파수만 좁게 제거합니다",
+        FilterKind::Peak => tr(
+            "고른 주파수 주변만 올리거나 내립니다",
+            "Raises or lowers the sound around the frequency",
+        ),
+        FilterKind::LowShelf => tr(
+            "고른 주파수 아래를 전체적으로 올리거나 내립니다",
+            "Raises or lowers everything below the frequency",
+        ),
+        FilterKind::HighShelf => tr(
+            "고른 주파수 위를 전체적으로 올리거나 내립니다",
+            "Raises or lowers everything above the frequency",
+        ),
+        FilterKind::HighPass => tr(
+            "고른 주파수 아래를 잘라냅니다",
+            "Removes everything below the frequency",
+        ),
+        FilterKind::LowPass => tr(
+            "고른 주파수 위를 잘라냅니다",
+            "Removes everything above the frequency",
+        ),
+        FilterKind::Notch => tr(
+            "고른 주파수만 좁게 없앱니다",
+            "Removes just the frequency itself",
+        ),
     }
 }
 
@@ -81,13 +99,28 @@ pub fn editor(ui: &mut Ui, rect: Rect, model: &mut Model, live: Option<&Follower
     let can_add = model.can_add_band();
     let add = within(ui, rows[0], true, |ui| {
         let add = if selected.is_some() {
-            icon_button(ui, Icon::Plus, "조절점 추가", can_add)
+            icon_button(ui, Icon::Plus, tr("조절점 추가", "Add point"), can_add)
         } else {
-            labelled_icon_button(ui, Icon::Plus, "조절점 추가", Emphasis::Normal, can_add)
+            labelled_icon_button(
+                ui,
+                Icon::Plus,
+                tr("조절점 추가", "Add point"),
+                Emphasis::Normal,
+                can_add,
+            )
         };
-        let add = add.on_disabled_hover_text("조절점은 최대 20개입니다");
+        let add = add.on_disabled_hover_text(tr(
+            "조절점은 20개까지 추가할 수 있습니다",
+            "You can have up to 20 points",
+        ));
         if let Some(index) = selected
-            && icon_button(ui, Icon::Trash, "조절점 삭제 (Delete)", true).clicked()
+            && icon_button(
+                ui,
+                Icon::Trash,
+                tr("조절점 삭제 (Delete)", "Delete point (Delete)"),
+                true,
+            )
+            .clicked()
         {
             model.remove_band(index);
             clicks::note_change(ui.ctx());
@@ -120,7 +153,10 @@ fn hints(ui: &mut Ui, rows: [Rect; 3]) {
         ui.painter(),
         at,
         Align2::LEFT_CENTER,
-        "점을 끌어 소리를 바꾸세요",
+        tr(
+            "점을 끌어 소리를 바꾸세요",
+            "Drag a point to shape the sound",
+        ),
         theme::semibold(15.0),
         theme::TEXT,
     );
@@ -128,8 +164,14 @@ fn hints(ui: &mut Ui, rows: [Rect; 3]) {
     ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
         for hint in [
-            "위로 끌면 그 소리가 커지고, 아래로 끌면 작아집니다. 점 위에서 휠을 돌리면 범위가 바뀝니다.",
-            "점을 고르면 큰 소리가 날 때만 줄이거나, 조용할 때만 키우게 할 수 있습니다.",
+            tr(
+                "위로 끌면 그 소리가 커지고 아래로 끌면 작아집니다. 점 위에서 휠을 돌리면 범위가 바뀝니다.",
+                "Drag up to make that part louder, down to make it quieter. Scroll over a point to change its width.",
+            ),
+            tr(
+                "점을 선택하면 큰 소리만 줄이거나 작은 소리만 키우게 할 수 있습니다.",
+                "Select a point to make it act only on loud or only on quiet sounds.",
+            ),
         ] {
             let hint = RichText::new(hint).color(theme::MUTED).size(13.0);
             ui.add(Label::new(hint).wrap());
@@ -143,16 +185,23 @@ fn what(ui: &mut Ui, rect: Rect, model: &mut Model, index: usize) {
     within(ui, rect, false, |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let band = &mut model.session.profile.bands[index];
-        switch(ui, &mut band.enabled, "조절점 사용").on_hover_text("이 조절점 켜기/끄기");
-        picker(ui, "적용 범위", kind_name(kind), 132.0, |ui| {
-            for option in FilterKind::ALL {
-                let response = choice(ui, kind_name(option), option == kind);
-                if response.clicked() {
-                    kind = option;
+        switch(ui, &mut band.enabled, tr("조절점 사용", "Use point"))
+            .on_hover_text(tr("이 조절점 켜기/끄기", "Turn this point on or off"));
+        picker(
+            ui,
+            tr("적용 범위", "Type"),
+            kind_name(kind),
+            132.0,
+            |ui| {
+                for option in FilterKind::ALL {
+                    let response = choice(ui, kind_name(option), option == kind);
+                    if response.clicked() {
+                        kind = option;
+                    }
+                    response.on_hover_text(kind_hint(option));
                 }
-                response.on_hover_text(kind_hint(option));
-            }
-        });
+            },
+        );
     });
     model.set_kind(index, kind);
 }
@@ -167,20 +216,20 @@ fn values(ui: &mut Ui, rect: Rect, band: &mut Band) {
             .speed(speed)
             .max_decimals(0)
             .suffix(" Hz");
-        field(ui, "주파수", width, freq);
+        field(ui, tr("주파수", "Freq."), width, freq);
         if band.kind.has_gain() {
             let gain = DragValue::new(&mut band.gain_db)
                 .range(ranges::GAIN)
                 .speed(0.05)
                 .fixed_decimals(1)
                 .suffix(" dB");
-            field(ui, "크기", width, gain);
+            field(ui, tr("크기", "Gain"), width, gain);
         }
         let q = DragValue::new(&mut band.q)
             .range(ranges::Q)
             .speed(0.01)
             .fixed_decimals(2);
-        field(ui, "좁기", width, q);
+        field(ui, tr("좁기", "Q"), width, q);
     });
 }
 
@@ -193,11 +242,20 @@ fn hint(ui: &mut Ui, text: &str) {
 fn when(ui: &mut Ui, band: &mut Band, level_db: Option<f32>) {
     if !band.kind.has_gain() {
         ui.add_space(4.0);
-        return hint(ui, "이 종류는 소리 크기와 상관없이 항상 적용됩니다.");
+        return hint(
+            ui,
+            tr(
+                "이 종류는 소리 크기와 관계없이 항상 적용됩니다.",
+                "This type always applies, however loud the sound is.",
+            ),
+        );
     }
     let was_dynamic = band.threshold_db.is_some();
     let mut is_dynamic = was_dynamic;
-    let options = [(false, "항상"), (true, "소리에 따라")];
+    let options = [
+        (false, tr("항상", "Always")),
+        (true, tr("소리에 따라", "By level")),
+    ];
     segmented(ui, &mut is_dynamic, &options);
     if is_dynamic != was_dynamic {
         band.threshold_db = is_dynamic.then_some(Band::DEFAULT_THRESHOLD);
@@ -205,15 +263,33 @@ fn when(ui: &mut Ui, band: &mut Band, level_db: Option<f32>) {
     let raises = band.gain_db > 0.0;
     let Some(threshold) = &mut band.threshold_db else {
         ui.add_space(4.0);
-        return hint(ui, "소리 크기와 상관없이 항상 적용합니다.");
+        return hint(
+            ui,
+            tr(
+                "소리 크기와 관계없이 항상 적용합니다.",
+                "Applies however loud the sound is.",
+            ),
+        );
     };
     let rest = ui.available_rect_before_wrap();
     within(ui, rest, true, |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         let (suffix, hint) = if raises {
-            (" dB보다 작을 때", "이보다 작은 소리만 키웁니다")
+            (
+                tr(" dB보다 작을 때", " dB and below"),
+                tr(
+                    "이보다 작은 소리만 키웁니다",
+                    "Boosts only sounds quieter than this",
+                ),
+            )
         } else {
-            (" dB보다 클 때", "이보다 큰 소리만 줄입니다")
+            (
+                tr(" dB보다 클 때", " dB and above"),
+                tr(
+                    "이보다 큰 소리만 줄입니다",
+                    "Lowers only sounds louder than this",
+                ),
+            )
         };
         let value = DragValue::new(threshold)
             .range(ranges::THRESHOLD)
@@ -228,9 +304,12 @@ fn when(ui: &mut Ui, band: &mut Band, level_db: Option<f32>) {
             &ranges::THRESHOLD,
             level_db,
             raises,
-            "기준 크기",
+            tr("기준 크기", "Threshold"),
         )
-        .on_hover_text("막대는 지금 이 소리의 크기입니다. 손잡이를 끌어 기준을 정합니다");
+        .on_hover_text(tr(
+            "막대는 지금 나는 소리의 크기입니다. 손잡이를 끌어 기준을 정하세요",
+            "The bar shows how loud this part is now. Drag the handle to set the threshold",
+        ));
     });
 }
 
@@ -238,20 +317,23 @@ fn when(ui: &mut Ui, band: &mut Band, level_db: Option<f32>) {
 pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
     let band = &mut model.session.profile.bands[index];
     let toggle = if band.enabled {
-        "조절점 끄기"
+        tr("조절점 끄기", "Turn point off")
     } else {
-        "조절점 켜기"
+        tr("조절점 켜기", "Turn point on")
     };
     if item(ui, toggle).clicked() {
         band.enabled = !band.enabled;
     }
     if band.kind.has_gain() {
-        if item(ui, "크기 0으로").clicked() {
+        if item(ui, tr("크기 0으로", "Set gain to 0")).clicked() {
             band.gain_db = 0.0;
         }
         let (text, threshold) = match band.threshold_db {
-            Some(_) => ("항상 적용", None),
-            None => ("소리에 따라 적용", Some(Band::DEFAULT_THRESHOLD)),
+            Some(_) => (tr("항상 적용", "Always apply"), None),
+            None => (
+                tr("소리에 따라 적용", "Apply by level"),
+                Some(Band::DEFAULT_THRESHOLD),
+            ),
         };
         if item(ui, text).clicked() {
             band.threshold_db = threshold;
@@ -259,7 +341,7 @@ pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
     }
     let mut kind = band.kind;
     separator(ui);
-    heading(ui, "적용 범위");
+    heading(ui, tr("적용 범위", "Type"));
     for option in FilterKind::ALL {
         if choice(ui, kind_name(option), option == kind).clicked() {
             kind = option;
@@ -267,7 +349,7 @@ pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
     }
     model.set_kind(index, kind);
     separator(ui);
-    if danger(ui, "삭제").clicked() {
+    if danger(ui, tr("삭제", "Delete")).clicked() {
         model.remove_band(index);
     }
 }
@@ -435,16 +517,19 @@ fn leveling(ui: &mut Ui, rect: Rect, model: &mut Model) {
     let mut percent = *amount * 100.0;
     let shown = |percent: f32| {
         if percent == 0.0 {
-            "꺼짐".into()
+            tr("꺼짐", "Off").into()
         } else {
             format!("{percent:.0}%")
         }
     };
     let color = slider_color(enabled && *amount > 0.0);
-    let name = "작은 소리 키우기";
+    let name = tr("작은 소리 키우기", "Boost quiet sounds");
     let response = bar(ui, rect, name, &PERCENT, &mut percent, shown, color);
     *amount = percent / 100.0;
-    response.on_hover_text("발소리처럼 작은 소리는 키우고 큰 소리는 그대로 둡니다");
+    response.on_hover_text(tr(
+        "발소리처럼 작은 소리만 키우고 큰 소리는 그대로 둡니다",
+        "Makes quiet sounds like footsteps louder and leaves loud ones alone",
+    ));
 }
 
 fn slider_color(on: bool) -> Color32 {
@@ -465,12 +550,24 @@ fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model) {
     }
     if profile.auto_preamp {
         let text = left.with_min_x(left.left() + 6.0);
-        labels(ui, text, "전체 음량", &shown(effective), theme::TEXT);
+        labels(
+            ui,
+            text,
+            tr("전체 음량", "Output gain"),
+            &shown(effective),
+            theme::TEXT,
+        );
         let response = ui.interact(left, Id::new("preamp"), Sense::hover());
         response.on_hover_text(if effective == 0.0 {
-            "키운 소리가 없어 전체 음량을 그대로 둡니다"
+            tr(
+                "키운 소리가 없어 전체 음량을 낮추지 않았습니다",
+                "Nothing is boosted, so the volume stays as it is",
+            )
         } else {
-            "키운 소리가 깨지지 않게 전체를 이만큼 낮췄습니다. 작게 들리면 Windows 볼륨을 올리세요."
+            tr(
+                "소리가 깨지지 않도록 키운 만큼 전체 음량을 낮췄습니다. 작게 들리면 Windows 음량을 올리세요.",
+                "Lowered by as much as you boost, to avoid distortion. If it's too quiet, turn up the Windows volume.",
+            )
         });
         return;
     }
@@ -485,10 +582,21 @@ fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model) {
         (true, false) => theme::ACCENT,
     };
     let mut gain = effective;
-    let response = bar(ui, left, "전체 음량", &PREAMP, &mut gain, shown, color);
+    let response = bar(
+        ui,
+        left,
+        tr("전체 음량", "Output gain"),
+        &PREAMP,
+        &mut gain,
+        shown,
+        color,
+    );
     profile.preamp_db = gain;
     if too_loud {
-        response.on_hover_text("큰 소리가 깨질 수 있습니다. 낮추거나 자동으로 두세요.");
+        response.on_hover_text(tr(
+            "큰 소리가 깨질 수 있습니다. 값을 낮추거나 자동으로 두세요.",
+            "Loud sounds may distort. Lower this or set it to Auto.",
+        ));
     }
 }
 
@@ -497,8 +605,14 @@ fn automatic(ui: &mut Ui, rect: Rect, on: &mut bool) -> bool {
     let response = ui.interact(rect, Id::new("automatic"), Sense::click());
     let was_clicked = response.clicked();
     *on ^= was_clicked;
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *on, "전체 음량 자동"));
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Checkbox,
+            true,
+            *on,
+            tr("전체 음량 자동", "Automatic output gain"),
+        )
+    });
     let touch = Touch::of(ui, &response);
     let t = motion::on(ui.ctx(), response.id, *on, Spring::QUICK);
     let lit = theme::ACCENT.gamma_multiply(0.24);
@@ -510,14 +624,17 @@ fn automatic(ui: &mut Ui, rect: Rect, on: &mut bool) -> bool {
         ui.painter(),
         rect.center(),
         Align2::CENTER_CENTER,
-        "자동",
+        tr("자동", "Auto"),
         theme::semibold(13.0),
         theme::MUTED.lerp_to_gamma(theme::ACCENT, t),
     );
     focus_ring(ui, &response, rect, radius);
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("키운 만큼 전체를 낮춰 소리가 깨지지 않게 합니다");
+        .on_hover_text(tr(
+            "소리가 깨지지 않도록 키운 만큼 전체 음량을 낮춥니다",
+            "Lowers the volume by as much as you boost, to avoid distortion",
+        ));
     was_clicked
 }
 
@@ -536,7 +653,7 @@ fn output_meter(ui: &mut Ui, rect: Rect, meter: &LevelMeter) {
     labels(
         ui,
         rect.with_min_x(rect.left() + 6.0),
-        "출력",
+        tr("출력", "Level"),
         &value,
         color,
     );
@@ -551,11 +668,19 @@ fn output_meter(ui: &mut Ui, rect: Rect, meter: &LevelMeter) {
     };
     level_bar(ui.painter(), track, meter.level(), color);
     let response = ui.interact(rect, Id::new("meter"), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "출력 레벨"));
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Other, true, tr("출력 레벨", "Output level"))
+    });
     response.on_hover_text(if limiting {
-        "소리가 너무 커서 리미터가 줄이고 있습니다. 전체 음량을 낮추세요."
+        tr(
+            "소리가 너무 커서 자동으로 줄이고 있습니다. 전체 음량을 낮추세요.",
+            "Too loud, so the limiter is holding it back. Lower the output gain.",
+        )
     } else {
-        "현재 출력 크기입니다"
+        tr(
+            "지금 나가는 소리의 크기입니다",
+            "How loud the output is now",
+        )
     });
 }
 

@@ -73,7 +73,7 @@ RUST_EQ_SCRIPT="run 60; shot sound; click 음량; run 4; shot turning; run 60; s
 
 - 동작: `page 이름`, `click 이름`, `hover 이름`, `focus 이름`, `preset 이름`, `menu 이름`(오른쪽 클릭), `menu preset 이름`, `move`, `press`, `release`, `drag`, `double`(좌표), `wheel`, `key`, `text`, `gone`(포인터가 나감), `close`(창 닫기), `run 프레임`, `wait 밀리초`, `shot 이름`. 이름은 화면 낭독기가 읽는 이름입니다.
 - 움직임이 끝나려면 `run 60`이면 충분합니다. 짧게 나누면 전환하는 중간을 볼 수 있습니다.
-- `RUST_EQ_SYSTEM`은 시스템의 상태를 쉼표로 이은 것입니다: `apo`(Equalizer APO가 적용됨), `missing`(설치되지 않음), `broken`(오류), `long`(긴 장치 이름), `empty`(소리 내는 프로그램 없음), `call`(통화 중), `game`(게임 실행 중).
+- `RUST_EQ_SYSTEM`은 시스템의 상태를 쉼표로 이은 것입니다: `apo`(Equalizer APO가 적용됨), `missing`(설치되지 않음), `broken`(오류), `long`(긴 장치 이름), `english`(영어 화면), `empty`(소리 내는 프로그램 없음), `call`(통화 중), `game`(게임 실행 중).
 - `RUST_EQ_SCALE`은 배율이고 기본값은 1.5입니다.
 - 같은 파일의 `time_for_a_frame`은 한 프레임을 계산하는 시간을 잽니다. `--release`로 돌립니다.
 

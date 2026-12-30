@@ -3,6 +3,7 @@
 use eframe::egui::Popup;
 
 use super::*;
+use crate::games::Game;
 
 /// By somebody who is not so quick that nothing has moved in between.
 fn click_twice(ui: &mut Ui, at: Pos2) {
@@ -110,7 +111,7 @@ fn only_one_game_is_taken_away() {
         "a harmless place"
     );
     let games = &ui.app().model.session.games.list;
-    let games: Vec<_> = games.iter().map(|g| g.name.as_str()).collect();
+    let games: Vec<_> = games.iter().map(Game::title).collect();
     assert_eq!(games, ["배틀그라운드"]);
 }
 

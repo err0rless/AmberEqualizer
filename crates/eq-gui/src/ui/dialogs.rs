@@ -5,7 +5,7 @@ use eframe::egui::{
     Modal, Order, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
-use eq_core::Profile;
+use eq_core::{Profile, tr};
 use eq_voice::Enroller;
 
 use super::clicks;
@@ -190,20 +190,27 @@ fn content(
     match dialog {
         Dialog::Output => output(ui, session, system),
         Dialog::SaveAs(name, profile, owner) => {
-            match name_form(ui, "새 프리셋 저장", name, take_focus) {
+            match name_form(
+                ui,
+                tr("새 프리셋 저장", "Save new preset"),
+                name,
+                take_focus,
+            ) {
                 Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone(), owner.clone()),
                 Form::Cancel => Outcome::Close,
                 Form::Editing => Outcome::Open,
             }
         }
-        Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, take_focus) {
-            Form::Submit => Outcome::Rename {
-                id: id.clone(),
-                name: name.trim().into(),
-            },
-            Form::Cancel => Outcome::Close,
-            Form::Editing => Outcome::Open,
-        },
+        Dialog::Rename { id, name } => {
+            match name_form(ui, tr("이름 변경", "Rename"), name, take_focus) {
+                Form::Submit => Outcome::Rename {
+                    id: id.clone(),
+                    name: name.trim().into(),
+                },
+                Form::Cancel => Outcome::Close,
+                Form::Editing => Outcome::Open,
+            }
+        }
         Dialog::ConfirmClose {
             relaying,
             microphone,
@@ -255,7 +262,7 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, take_focus: bool) ->
     title(ui, heading);
     ui.add_space(8.0);
     let mut output = TextEdit::singleline(name)
-        .hint_text("프리셋 이름")
+        .hint_text(tr("프리셋 이름", "Preset name"))
         .char_limit(40)
         .margin(Margin::symmetric(14, 11))
         .font(theme::regular(15.0))
@@ -275,8 +282,8 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, take_focus: bool) ->
     let entered = output.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let valid = !name.trim().is_empty();
     let buttons = [
-        ("취소", Emphasis::Normal, true),
-        ("저장", Emphasis::Primary, valid),
+        (tr("취소", "Cancel"), Emphasis::Normal, true),
+        (tr("저장", "Save"), Emphasis::Primary, valid),
     ];
     match footer(ui, &buttons) {
         Some(0) => Form::Cancel,
@@ -287,24 +294,34 @@ fn name_form(ui: &mut Ui, heading: &str, name: &mut String, take_focus: bool) ->
 }
 
 fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
-    title(ui, "종료할까요?");
+    title(ui, tr("종료할까요?", "Quit?"));
     ui.add_space(4.0);
     if relaying {
         muted(
             ui,
-            "지금 방식은 앱이 켜져 있을 때만 소리가 납니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다.",
+            tr(
+                "지금 쓰는 방식은 앱이 켜져 있을 때만 동작합니다. 종료하면 Windows 기본 출력 장치에서만 소리가 납니다.",
+                "The way you are using now needs the app. After quitting, sound only plays on the Windows default output.",
+            ),
         );
     }
     if microphone {
         muted(
             ui,
-            "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다.",
+            tr(
+                "지금 마이크를 쓰고 있습니다. 종료하면 상대방에게 소음까지 그대로 들립니다.",
+                "Your microphone is in use. After quitting, others will hear the noise again.",
+            ),
         );
     }
     let buttons = [
-        ("취소", Emphasis::Normal, true),
-        ("종료", Emphasis::Normal, true),
-        ("창만 닫기", Emphasis::Primary, true),
+        (tr("취소", "Cancel"), Emphasis::Normal, true),
+        (tr("종료", "Quit"), Emphasis::Normal, true),
+        (
+            tr("창만 닫기", "Close window only"),
+            Emphasis::Primary,
+            true,
+        ),
     ];
     match footer(ui, &buttons) {
         Some(0) => Outcome::Close,
@@ -327,7 +344,7 @@ fn closable_title(ui: &mut Ui, text: &str) -> bool {
     ui.horizontal(|ui| {
         title(ui, text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            close_button(ui, "닫기").clicked()
+            close_button(ui, tr("닫기", "Close")).clicked()
         })
         .inner
     })
@@ -335,37 +352,64 @@ fn closable_title(ui: &mut Ui, text: &str) -> bool {
 }
 
 fn microphone(ui: &mut Ui, system: &System) -> Outcome {
-    if closable_title(ui, "마이크에 적용하기") {
+    if closable_title(ui, tr("마이크에 적용하기", "Set up the microphone")) {
         return Outcome::Close;
     }
     if !system.apo_installed {
-        return install_apo(ui, "마이크는 Capture devices 탭에서").unwrap_or(Outcome::Open);
+        return install_apo(
+            ui,
+            tr(
+                "마이크는 Capture devices 탭에서",
+                "Check your microphone on the Capture devices tab",
+            ),
+        )
+        .unwrap_or(Outcome::Open);
     }
     let Some(device) = system.microphone else {
-        muted(ui, "마이크가 연결되어 있지 않습니다.");
+        muted(
+            ui,
+            tr(
+                "마이크가 연결되어 있지 않습니다.",
+                "No microphone is connected.",
+            ),
+        );
         return Outcome::Open;
     };
     if device.has_apo {
         ui.add_space(4.0);
         if system.needs_reboot {
-            page::state(ui, false, "PC를 재부팅하면 적용됩니다", None);
+            page::state(
+                ui,
+                false,
+                tr("PC를 재부팅하면 적용됩니다", "Restart your PC to apply it"),
+                None,
+            );
         } else {
             set_up(ui, device, system);
         }
         muted(
             ui,
-            "이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다. 앱을 종료하면 원래 마이크 소리로 돌아갑니다.",
+            tr(
+                "앱이 켜져 있는 동안 Discord와 게임에 적용됩니다. 앱을 종료하면 원래 마이크 소리로 돌아갑니다.",
+                "Works in Discord and games while this app is running. After quitting, your microphone sounds as before.",
+            ),
         );
         return Outcome::Open;
     }
     muted(
         ui,
-        &format!(
-            "{}에 한 번만 설정하면 됩니다. 이 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다.",
+        &tr!(
+            "{}에 한 번만 설정하면 됩니다. 앱이 켜져 있는 동안 Discord와 게임에 적용됩니다.",
+            "Set up {} once. It then works in Discord and games while this app is running.",
             device.name
         ),
     );
-    select_device(ui, "Capture devices 탭에서", device).unwrap_or(Outcome::Open)
+    select_device(
+        ui,
+        tr("Capture devices 탭에서", "On the Capture devices tab"),
+        device,
+    )
+    .unwrap_or(Outcome::Open)
 }
 
 /// How to install Equalizer APO on a device.
@@ -374,40 +418,77 @@ fn select_device(ui: &mut Ui, place: &str, device: &Device) -> Option<Outcome> {
     steps(
         ui,
         &[
-            "설정 시작을 누르고 관리자 승인을 허용합니다.",
-            &format!("{place} {} 항목을 체크하고 확인을 누릅니다.", device.name),
-            "재부팅하라는 안내가 나오면 PC를 재부팅합니다. 이후에는 다시 할 필요가 없습니다.",
+            tr(
+                "'설정 시작'을 누르고 관리자 권한을 허용합니다.",
+                "Press 'Start setup' and allow administrator access.",
+            ),
+            &tr!(
+                "{place} {} 항목을 체크하고 확인을 누릅니다.",
+                "{place}, check {} and press OK.",
+                device.name
+            ),
+            tr(
+                "재부팅 안내가 나오면 PC를 재부팅합니다. 다음부터는 이 과정이 필요 없습니다.",
+                "Restart your PC if you are asked to. You only have to do this once.",
+            ),
         ],
     );
-    main_button(ui, "설정 시작").then_some(Outcome::OpenDeviceSelector)
+    main_button(ui, tr("설정 시작", "Start setup")).then_some(Outcome::OpenDeviceSelector)
 }
 
 /// Tells that Equalizer APO is installed on the device.
 fn set_up(ui: &mut Ui, device: &Device, system: &System) {
     if system.newly_set_up.contains(&device.id) {
-        page::state(ui, true, &format!("{}에 설정했습니다", device.name), None);
-        muted(ui, "소리에 변화가 없으면 PC를 재부팅하세요.");
+        page::state(
+            ui,
+            true,
+            &tr!("{}에 설정했습니다", "Set up on {}", device.name),
+            None,
+        );
+        muted(
+            ui,
+            tr(
+                "소리에 변화가 없으면 PC를 재부팅하세요.",
+                "If nothing changes, restart your PC.",
+            ),
+        );
     } else {
-        page::state(ui, true, &format!("{}에 적용 중입니다", device.name), None);
+        page::state(
+            ui,
+            true,
+            &tr!("{}에 적용 중입니다", "Active on {}", device.name),
+            None,
+        );
     }
 }
 
 /// Varied sentences, so that the voice print covers all kinds of sounds.
-const READING: &str = "\
+fn reading() -> &'static str {
+    tr(
+        "\
 오늘은 날씨가 맑아서 친구와 함께 강가를 천천히 걸었습니다.
 작은 카페에 들러 따뜻한 커피와 달콤한 케이크를 주문했습니다.
 창밖으로 자전거를 탄 아이들이 웃으며 지나갔습니다.
 저녁에는 집에 돌아와 좋아하는 게임을 켜고 팀원들과 이야기했습니다.
-왼쪽 통로를 조심해. 나는 뒤쪽 계단으로 빠르게 올라갈게.";
+왼쪽 통로를 조심해. 나는 뒤쪽 계단으로 빠르게 올라갈게.",
+        "\
+The weather was lovely today, so I took a slow walk along the river with a friend.
+We stopped at a small café and ordered hot coffee and a piece of chocolate cake.
+Outside, a few children rode by on their bicycles, laughing.
+In the evening I went home, started my favorite game and talked with my team.
+Watch the left hallway. I'll rush up the stairs in the back.",
+    )
+}
 
 fn enroll(ui: &mut Ui, system: &System) -> Outcome {
-    if closable_title(ui, "내 목소리 등록") {
+    if closable_title(ui, tr("내 목소리 등록", "Enroll my voice")) {
         return Outcome::Close;
     }
     muted(
         ui,
-        &format!(
-            "조용한 곳에서 아래 글을 평소 말하는 크기로 읽어 주세요. 다른 말을 해도 됩니다. 녹음한 목소리 {:.0}초는 구분에 쓰려고 이 PC에만 저장하며, '등록 삭제'를 누르면 지워집니다.",
+        &tr!(
+            "조용한 곳에서 아래 글을 평소 말하는 크기로 읽어 주세요. 다른 말을 해도 됩니다. 녹음한 {:.0}초 분량의 목소리는 다른 사람과 구분하는 데만 쓰고 이 PC에만 저장합니다. '등록 삭제'를 누르면 지워집니다.",
+            "Somewhere quiet, read this text at your normal volume. You can also say something else. {:.0} seconds of your voice are stored on this PC only, to tell you from others. 'Delete voice' removes them.",
             Enroller::SPEECH_SECONDS
         ),
     );
@@ -415,7 +496,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     well(16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
-        for line in READING.lines() {
+        for line in reading().lines() {
             ui.label(RichText::new(line).size(15.0));
         }
     });
@@ -423,9 +504,9 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     let Some(enrollment) = system.enrollment else {
         let label = if let Some(problem) = system.enroll_error {
             ui.label(RichText::new(problem).color(theme::WARNING));
-            "다시 시도"
+            tr("다시 시도", "Try again")
         } else {
-            "읽기 시작"
+            tr("읽기 시작", "Start reading")
         };
         return if main_button(ui, label) {
             Outcome::StartEnrollment
@@ -436,15 +517,18 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
     let done = enrollment.progress();
     progress(ui, done, theme::ACCENT);
     let (text, color) = match enrollment.hint() {
-        _ if done >= 1.0 => ("마무리하는 중입니다.", theme::MUTED),
+        _ if done >= 1.0 => (tr("마무리하는 중입니다.", "Finishing up."), theme::MUTED),
         Some(hint) => (hint, theme::WARNING),
         None => (
-            "듣고 있습니다. 막대가 다 찰 때까지 계속 읽어 주세요.",
+            tr(
+                "듣고 있습니다. 막대가 다 찰 때까지 계속 읽어 주세요.",
+                "Listening. Keep reading until the bar is full.",
+            ),
             theme::MUTED,
         ),
     };
     ui.label(RichText::new(text).color(color));
-    if footer(ui, &[("취소", Emphasis::Normal, true)]).is_some() {
+    if footer(ui, &[(tr("취소", "Cancel"), Emphasis::Normal, true)]).is_some() {
         Outcome::Close
     } else {
         Outcome::Open
@@ -452,30 +536,52 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
 }
 
 /// Name, purpose, and author with the licence.
-const CREDITS: [[&str; 3]; 6] = [
-    ["DPDFNet", "소음 제거", "Ceva, Apache 2.0 (16비트로 변환)"],
+fn list_of_credits() -> [[&'static str; 3]; 6] {
     [
-        "VoxLock Attunz A35",
-        "내 목소리 분리",
-        "Attunz, Apache 2.0 (16비트로 변환)",
-    ],
-    [
-        "ECAPA-TDNN 512 LM",
-        "목소리 구분",
-        "WeSpeaker, CC BY 4.0 (8비트로 변환)",
-    ],
-    [
-        "Webamp",
-        "Winamp 프리셋 값",
-        "Jordan Eldredge, MIT (github.com/captbaritone/webamp)",
-    ],
-    [
-        "EasyEffects-Presets",
-        "퍼펙트 EQ 값 (Ziyad Nazem)",
-        "Matteo Iervasi, MIT (github.com/JackHack96/EasyEffects-Presets)",
-    ],
-    ["Pretendard", "글꼴", "Kil Hyung-jin, SIL OFL 1.1"],
-];
+        [
+            "DPDFNet",
+            tr("소음 제거", "Noise removal"),
+            tr(
+                "Ceva, Apache 2.0 (16비트로 변환)",
+                "Ceva, Apache 2.0 (converted to 16 bits)",
+            ),
+        ],
+        [
+            "VoxLock Attunz A35",
+            tr("내 목소리 분리", "Separates your voice"),
+            tr(
+                "Attunz, Apache 2.0 (16비트로 변환)",
+                "Attunz, Apache 2.0 (converted to 16 bits)",
+            ),
+        ],
+        [
+            "ECAPA-TDNN 512 LM",
+            tr("목소리 구분", "Tells voices apart"),
+            tr(
+                "WeSpeaker, CC BY 4.0 (8비트로 변환)",
+                "WeSpeaker, CC BY 4.0 (converted to 8 bits)",
+            ),
+        ],
+        [
+            "Webamp",
+            tr("Winamp 프리셋 값", "Values of the Winamp presets"),
+            "Jordan Eldredge, MIT (github.com/captbaritone/webamp)",
+        ],
+        [
+            "EasyEffects-Presets",
+            tr(
+                "퍼펙트 EQ 값 (Ziyad Nazem)",
+                "Values of Perfect EQ (Ziyad Nazem)",
+            ),
+            "Matteo Iervasi, MIT (github.com/JackHack96/EasyEffects-Presets)",
+        ],
+        [
+            "Pretendard",
+            tr("글꼴", "Font"),
+            "Kil Hyung-jin, SIL OFL 1.1",
+        ],
+    ]
+}
 
 /// The licences ask to pass on these texts together with the program.
 const LICENSES: [&str; 5] = [
@@ -488,10 +594,10 @@ const LICENSES: [&str; 5] = [
 
 fn credits(ui: &mut Ui) -> Outcome {
     const LICENSES_HEIGHT: f32 = 130.0;
-    if closable_title(ui, "오픈 소스 정보") {
+    if closable_title(ui, tr("오픈 소스 정보", "Open source notices")) {
         return Outcome::Close;
     }
-    for [name, purpose, author] in CREDITS {
+    for [name, purpose, author] in list_of_credits() {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("{name} · {purpose}")).font(theme::semibold(14.0)));
         ui.add_space(-5.0);
@@ -512,7 +618,7 @@ fn credits(ui: &mut Ui) -> Outcome {
 }
 
 fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
-    if closable_title(ui, "소리에 적용하기") {
+    if closable_title(ui, tr("소리에 적용하기", "Set up the sound")) {
         return Outcome::Close;
     }
     let relay = session.method == OutputMethod::Relay;
@@ -532,11 +638,20 @@ fn output(ui: &mut Ui, session: &mut Session, system: &System) -> Outcome {
     let default = system.devices.iter().find(|d| d.is_default);
     let works = system.apo_installed && default.is_some_and(|d| d.has_apo);
     let (other, text) = if relay {
-        (OutputMethod::Apo, "지연 없는 기본 방식으로 돌아가기")
+        (
+            OutputMethod::Apo,
+            tr(
+                "지연 없는 기본 방식으로 돌아가기",
+                "Go back to the default way without delay",
+            ),
+        )
     } else if !works && system.devices.len() > 1 {
         (
             OutputMethod::Relay,
-            "설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)",
+            tr(
+                "설정 없이 임시로 써 보기 (출력 장치 2개 필요, 소리가 조금 늦음)",
+                "Try it without setup (needs 2 output devices, slight delay)",
+            ),
         )
     } else {
         // Never offer a worse way while the good one works.
@@ -556,19 +671,43 @@ fn own_sound(ui: &mut Ui, session: &Session, device: &Device) -> Option<bool> {
     let mut on = before;
     let others: Vec<&str> = outputs.others(device).collect();
     let mut text = if on {
-        "이 장치로 들을 때 바꾼 소리는 이 장치에만 적용됩니다.".to_string()
+        tr(
+            "이 장치로 들을 때 바꾼 소리는 이 장치에만 적용됩니다.",
+            "What you change while listening on this device applies to it alone.",
+        )
+        .to_string()
     } else {
-        "켜면 이 장치만의 소리를 정할 수 있습니다. 장치를 바꾸면 소리도 함께 바뀝니다.".to_string()
+        tr(
+            "켜면 이 장치만의 소리를 정할 수 있습니다. 장치를 바꾸면 소리도 함께 바뀝니다.",
+            "Turn on to give this device a sound of its own. It changes along with the device.",
+        )
+        .to_string()
     };
     if !others.is_empty() {
-        text += &format!("\n따로 설정한 다른 장치: {}", others.join(", "));
+        text += &tr!(
+            "\n개별 설정을 쓰는 다른 장치: {}",
+            "\nOther devices with their own sound: {}",
+            others.join(", ")
+        );
     }
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(8.0);
-    page::heading(ui, "이 장치만 따로 설정", &text, |ui| {
-        switch(ui, &mut on, "이 장치만 따로 설정 사용");
-    });
+    page::heading(
+        ui,
+        tr("이 장치만 따로 설정", "Own sound for this device"),
+        &text,
+        |ui| {
+            switch(
+                ui,
+                &mut on,
+                tr(
+                    "이 장치만 따로 설정 사용",
+                    "Use an own sound for this device",
+                ),
+            );
+        },
+    );
     (on != before).then_some(on)
 }
 
@@ -594,62 +733,101 @@ fn steps(ui: &mut Ui, steps: &[&str]) {
 fn install_apo(ui: &mut Ui, what: &str) -> Option<Outcome> {
     muted(
         ui,
-        "무료 프로그램 Equalizer APO를 한 번 설치하면 모든 게임과 앱에 적용됩니다.",
+        tr(
+            "무료 프로그램인 Equalizer APO를 한 번 설치하면 모든 게임과 앱에 적용됩니다.",
+            "Install the free program Equalizer APO once, and it works in all games and apps.",
+        ),
     );
     ui.add_space(8.0);
     steps(
         ui,
         &[
-            "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
-            &format!(
-                "설치 중 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다. {what} 체크하세요."
+            tr(
+                "다운로드 페이지에서 Equalizer APO를 받아 설치합니다.",
+                "Download Equalizer APO and install it.",
             ),
-            "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
+            &tr!(
+                "설치 중에 장치 목록이 나오면 사용하는 헤드폰이나 스피커를 체크합니다. {what} 체크하세요.",
+                "When a list of devices appears, check the headphones or speakers you use. {what}."
+            ),
+            tr(
+                "PC를 재부팅한 뒤 이 앱을 다시 엽니다.",
+                "Restart your PC and open this app again.",
+            ),
         ],
     );
-    main_button(ui, "다운로드 페이지").then_some(Outcome::OpenApoWebsite)
+    main_button(ui, tr("다운로드 페이지", "Download page")).then_some(Outcome::OpenApoWebsite)
 }
 
 fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
     if !system.apo_installed {
-        return install_apo(ui, "마이크 소음을 지우려면 Capture devices 탭의 마이크도");
+        return install_apo(
+            ui,
+            tr(
+                "마이크 소음을 지우려면 Capture devices 탭의 마이크도",
+                "To remove microphone noise, also check your microphone on the Capture devices tab",
+            ),
+        );
     }
     let device = system.devices.iter().find(|d| d.is_default)?;
     if device.has_apo {
         ui.add_space(4.0);
         set_up(ui, device, system);
-        muted(ui, "지연이 없고, 앱을 닫아도 유지됩니다.");
+        muted(
+            ui,
+            tr(
+                "지연이 없고, 앱을 닫아도 계속 적용됩니다.",
+                "There is no delay, and it keeps working when the app is closed.",
+            ),
+        );
         ui.add_space(4.0);
         muted(
             ui,
-            "다른 헤드폰이나 스피커로 들으려면 음량 화면에서 출력 장치를 바꾸세요.",
+            tr(
+                "다른 헤드폰이나 스피커로 들으려면 음량 화면에서 출력 장치를 바꾸세요.",
+                "To listen on other headphones or speakers, change the output device on the Volume page.",
+            ),
         );
-        return footer(ui, &[("소리 설정 열기", Emphasis::Normal, true)])
-            .map(|_| Outcome::OpenSoundSettings);
+        return footer(
+            ui,
+            &[(
+                tr("소리 설정 열기", "Open sound settings"),
+                Emphasis::Normal,
+                true,
+            )],
+        )
+        .map(|_| Outcome::OpenSoundSettings);
     }
     muted(
         ui,
-        &format!(
+        &tr!(
             "{}에 한 번만 설정하면 모든 게임과 음악에 지연 없이 적용됩니다.",
+            "Set up {} once, and it works in all games and music without delay.",
             device.name
         ),
     );
-    select_device(ui, "목록에서", device)
+    select_device(ui, tr("목록에서", "In the list"), device)
 }
 
 fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> Option<Outcome> {
     muted(
         ui,
-        "Windows 기본 출력의 소리를 보정해 실제로 듣는 장치로 보냅니다. 출력 장치가 두 개 필요하고, 앱이 켜져 있어야 합니다.",
+        tr(
+            "Windows 기본 출력의 소리를 보정해 실제로 듣는 장치로 보냅니다. 출력 장치가 두 개 필요하고, 앱이 켜져 있어야 소리가 납니다.",
+            "Takes the sound of the Windows default output, adjusts it and sends it to the device you listen on. It needs two output devices, and the app has to stay open.",
+        ),
     );
     ui.add_space(8.0);
-    ui.label(RichText::new("실제로 듣는 장치").font(theme::semibold(13.0)));
+    ui.label(
+        RichText::new(tr("실제로 듣는 장치", "The device you listen on"))
+            .font(theme::semibold(13.0)),
+    );
     well(4).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for device in system.devices {
             let selected = output.as_ref() == Some(&device.id);
             let note = if device.is_default {
-                "현재 기본 출력"
+                tr("현재 기본 출력", "Current default output")
             } else {
                 ""
             };
@@ -665,37 +843,63 @@ fn relay_details(ui: &mut Ui, output: &mut Option<String>, system: &System) -> O
             page::state(
                 ui,
                 true,
-                &format!(
-                    "{}의 소리를 중계하는 중입니다 ({:.0} ms)",
-                    source.name, system.status.latency_ms
+                &tr!(
+                    "{}의 소리를 중계하고 있습니다 ({:.0} ms)",
+                    "Relaying the sound of {} ({:.0} ms)",
+                    source.name,
+                    system.status.latency_ms
                 ),
                 None,
             );
             None
         }
         (State::SameDevice, _) if system.devices.len() < 2 => {
-            page::state(ui, false, "출력 장치가 하나뿐이라 중계할 수 없습니다", None);
+            page::state(
+                ui,
+                false,
+                tr(
+                    "출력 장치가 하나뿐이라 중계할 수 없습니다",
+                    "Relaying needs a second output device",
+                ),
+                None,
+            );
             None
         }
         (State::SameDevice, _) => {
             let open = page::state(
                 ui,
                 false,
-                "Windows 기본 출력을 다른 장치로 바꾸세요",
-                Some("소리 설정 열기"),
+                tr(
+                    "Windows 기본 출력을 다른 장치로 바꾸세요",
+                    "Set another device as the Windows default output",
+                ),
+                Some(tr("소리 설정 열기", "Open sound settings")),
             );
             page::note(
                 ui,
-                "스피커나 헤드폰이 연결되지 않은 장치를 기본 출력으로 쓰면 소리가 겹치지 않습니다.",
+                tr(
+                    "스피커나 헤드폰이 연결되지 않은 장치를 기본 출력으로 정하면 소리가 겹치지 않습니다.",
+                    "Use one without speakers or headphones as the default, so that you don't hear everything twice.",
+                ),
             );
             open.then_some(Outcome::OpenSoundSettings)
         }
         (State::NoOutput, _) => {
-            page::state(ui, false, "듣는 장치를 선택하세요", None);
+            page::state(
+                ui,
+                false,
+                tr("듣는 장치를 선택하세요", "Choose the device you listen on"),
+                None,
+            );
             None
         }
         (State::Failed(reason), _) => {
-            page::state(ui, false, &format!("재시도 중입니다: {reason}"), None);
+            page::state(
+                ui,
+                false,
+                &tr!("다시 시도하고 있습니다: {reason}", "Trying again: {reason}"),
+                None,
+            );
             None
         }
         _ => None,

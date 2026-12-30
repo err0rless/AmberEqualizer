@@ -3,6 +3,7 @@
 mod clicks;
 #[cfg(target_os = "linux")]
 mod glass;
+mod language;
 mod motion;
 #[cfg(target_os = "linux")]
 mod pictures;
@@ -1110,7 +1111,7 @@ fn the_check_names_the_reason() {
     ui.click("점검");
     let found = titles(&mut ui);
     assert_eq!(found[1].0, Verdict::Good, "{found:?}");
-    let discord = "Discord의 소리는 스피커(Realtek(R) Audio)로 나갑니다";
+    let discord = "Discord의 소리가 다른 장치로 나갑니다: 스피커(Realtek(R) Audio)";
     assert_eq!(found[2], (Verdict::Bad, discord.into()));
     assert_eq!(found.len(), 3);
     // The proof is only needed for a moment.
@@ -1308,7 +1309,7 @@ fn the_logo_can_be_chosen() {
     ui.app().page = Page::Settings;
     ui.run();
     assert_eq!(ui.log.borrow().logo, Logo::Gem);
-    ui.click("나뉜 유리 로고");
+    ui.click("곡선 로고");
     assert_eq!(ui.log.borrow().logo, Logo::Split);
     assert_eq!(ui.app().model.session.logo, Logo::Split);
 }
@@ -1542,7 +1543,7 @@ fn an_output_can_have_its_own_sound() {
     listen_to(&mut ui, "b");
     assert_eq!(ui.app().model.session.profile, steps);
 
-    ui.click("스피커(Realtek(R) Audio)  ·  따로 설정");
+    ui.click("스피커(Realtek(R) Audio)  ·  개별 설정");
     ui.click("이 장치만 따로 설정 사용");
     assert_eq!(ui.app().model.session.profile, rock);
     assert!(ui.log.borrow().own.is_empty());

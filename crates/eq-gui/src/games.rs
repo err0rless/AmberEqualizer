@@ -1,5 +1,6 @@
 //! Presets that belong to games.
 
+use eq_core::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::mixer::Volumes;
@@ -11,9 +12,16 @@ const BATTLEGROUNDS: &str = "factory.battlegrounds";
 /// A game may be gone for a moment while it restarts itself.
 const GONE_AFTER: f64 = 5.0;
 
+/// The games that have a name in each language: program, Korean, English.
+const KNOWN: [[&str; 3]; 2] = [
+    ["Overwatch.exe", "오버워치", "Overwatch"],
+    ["TslGame.exe", "배틀그라운드", "PUBG"],
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
-    pub name: String,
+    /// See [`title`](Self::title).
+    name: String,
     /// Name of its file, like `game.exe`.
     pub program: String,
     /// Id of the preset.
@@ -24,6 +32,26 @@ pub struct Game {
 }
 
 impl Game {
+    pub fn new(name: String, program: String, preset: String) -> Self {
+        Self {
+            name,
+            program,
+            preset,
+            volumes: Volumes::new(),
+        }
+    }
+
+    /// Its name as shown.
+    pub fn title(&self) -> &str {
+        let known = KNOWN.iter().find(|[program, ..]| self.is(program));
+        match known {
+            Some([_, korean, english]) if [korean, english].contains(&&&*self.name) => {
+                tr(korean, english)
+            }
+            _ => &self.name,
+        }
+    }
+
     fn is(&self, program: &str) -> bool {
         self.program.to_lowercase() == program.to_lowercase()
     }
@@ -31,13 +59,15 @@ impl Game {
     /// Settings inside the game that go with the preset.
     pub fn advice(&self) -> Option<&'static str> {
         if self.is("Overwatch.exe") {
-            Some(
-                "게임의 사운드 설정에서 오디오 믹스는 '스튜디오 레퍼런스'를 권합니다. 야간 모드와 이 앱의 '작은 소리 키우기'는 하나만 켜세요. 둘 다 켜면 소리가 두 번 눌립니다.",
-            )
+            Some(tr(
+                "게임의 사운드 설정에서 오디오 믹스를 '스튜디오 레퍼런스'로 두는 것을 권합니다. 게임의 야간 모드와 이 앱의 '작은 소리 키우기'는 하나만 켜세요. 둘 다 켜면 소리가 두 번 압축됩니다.",
+                "In the game's sound options, 'Studio Reference' is a good audio mix. Use either its night mode or 'Boost quiet sounds' here. With both, the sound is compressed twice.",
+            ))
         } else if self.is("TslGame.exe") {
-            Some(
-                "게임의 사운드 설정에서 HRTF를 켜고, Windows의 공간 음향은 끄세요. 둘 다 켜면 방향이 흐려집니다. 훈련장에서 총성으로 비교해 보세요.",
-            )
+            Some(tr(
+                "게임의 사운드 설정에서 HRTF를 켜고 Windows의 공간 음향은 끄세요. 둘 다 켜면 소리의 방향이 흐려집니다. 훈련장에서 총소리로 비교해 보세요.",
+                "Turn on HRTF in the game's sound options and turn off spatial sound in Windows. With both, directions blur. Compare them with gunshots in training mode.",
+            ))
         } else {
             None
         }
@@ -70,18 +100,12 @@ pub struct Games {
 
 impl Default for Games {
     fn default() -> Self {
-        let game = |name: &str, program: &str, preset: &str| Game {
-            name: name.into(),
-            program: program.into(),
-            preset: preset.into(),
-            volumes: Volumes::new(),
+        let game = |[program, name, _]: [&str; 3], preset: &str| {
+            Game::new(name.into(), program.into(), preset.into())
         };
         Self {
             enabled: true,
-            list: vec![
-                game("오버워치", "Overwatch.exe", OVERWATCH),
-                game("배틀그라운드", "TslGame.exe", BATTLEGROUNDS),
-            ],
+            list: vec![game(KNOWN[0], OVERWATCH), game(KNOWN[1], BATTLEGROUNDS)],
             active: None,
         }
     }

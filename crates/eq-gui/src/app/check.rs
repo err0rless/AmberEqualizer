@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use eq_audio::{Facts, Use};
+use eq_core::tr;
 
 use super::*;
 use crate::backend::Job;
@@ -97,28 +98,50 @@ impl App {
         let mut findings = Vec::new();
         let session = &self.model.session;
         if !session.enabled {
-            let off = Finding::new(Bad, "이퀄라이저가 꺼져 있습니다", "");
+            let off = Finding::new(
+                Bad,
+                tr("이퀄라이저가 꺼져 있습니다", "The equalizer is off"),
+                "",
+            );
             findings.push(off.with(Remedy::SwitchOn(Page::Sound)));
         } else if session.profile.is_neutral() {
             findings.push(Finding::new(
                 Bad,
-                "지금 설정은 소리를 바꾸지 않습니다",
-                "소리 화면에서 프리셋을 고르거나 점을 움직이세요.",
+                tr(
+                    "지금 설정은 소리를 바꾸지 않습니다",
+                    "The current settings don't change the sound",
+                ),
+                tr(
+                    "소리 화면에서 프리셋을 고르거나 점을 움직이세요.",
+                    "Pick a preset or move a point on the Sound page.",
+                ),
             ));
         } else {
-            findings.push(Finding::new(Good, "이퀄라이저가 켜져 있습니다", ""));
+            findings.push(Finding::new(
+                Good,
+                tr("이퀄라이저가 켜져 있습니다", "The equalizer is on"),
+                "",
+            ));
         }
         if let Some(notice) = self.sound_notice() {
             findings.push(Finding::new(Bad, notice.text, "").with(notice.remedy));
             return findings;
         }
         let Some(output) = self.output() else {
-            let missing = Finding::new(Bad, "출력 장치가 없습니다", "");
+            let missing = Finding::new(
+                Bad,
+                tr("출력 장치가 없습니다", "There is no output device"),
+                "",
+            );
             findings.push(missing.with(Remedy::OpenSoundSettings));
             return findings;
         };
         if session.method == OutputMethod::Relay {
-            let text = format!("{}로 소리를 보내고 있습니다", output.name);
+            let text = tr!(
+                "소리를 {}(으)로 보내고 있습니다",
+                "Sending the sound to {}",
+                output.name
+            );
             findings.push(Finding::new(Good, text, ""));
             return findings;
         }
@@ -130,19 +153,28 @@ impl App {
             findings.push(match observed.arrives {
                 Some(true) => Finding::new(
                     Good,
-                    format!("{}의 소리가 실제로 처리되고 있습니다", output.name),
+                    tr!("{}의 소리가 정상적으로 처리되고 있습니다", "Sound on {} is being processed", output.name),
                     "",
                 ),
                 Some(false) => Finding::new(
                     Bad,
-                    format!("{}에 설정했지만 소리가 처리되지 않습니다", output.name),
-                    "PC를 재부팅하세요. 그래도 같으면 설정을 다시 하세요.",
+                    tr!("{}에 설정했지만 소리가 처리되지 않습니다", "{} is set up, but its sound isn't being processed", output.name),
+                    tr(
+                        "PC를 재부팅하세요. 그래도 해결되지 않으면 설정을 다시 하세요.",
+                        "Restart your PC. If that doesn't help, set it up again.",
+                    ),
                 )
                 .with(Remedy::SetUp(Page::Sound)),
                 None => Finding::new(
                     Note,
-                    "소리가 처리되는지 확인하지 못했습니다",
-                    "다른 프로그램이 장치를 혼자 쓰고 있을 수 있습니다. 끄고 다시 점검하세요.",
+                    tr(
+                        "소리가 처리되는지 확인하지 못했습니다",
+                        "Couldn't tell whether the sound is being processed",
+                    ),
+                    tr(
+                        "다른 프로그램이 장치를 독점하고 있을 수 있습니다. 그 프로그램을 끄고 다시 점검하세요.",
+                        "Another program may have exclusive use of the device. Close it and check again.",
+                    ),
                 ),
             });
         }
@@ -151,8 +183,11 @@ impl App {
             findings.push(
                 Finding::new(
                     Bad,
-                    format!("{programs}의 소리는 {}로 나갑니다", device.name),
-                    "이퀄라이저가 없는 장치입니다. 그 프로그램의 출력 장치를 Windows 기본값으로 바꾸세요.",
+                    tr!("{programs}의 소리가 다른 장치로 나갑니다: {}", "{programs} plays on another device: {}", device.name),
+                    tr(
+                        "이퀄라이저가 적용되지 않은 장치입니다. 그 프로그램의 출력 장치를 Windows 기본값으로 바꾸세요.",
+                        "It has no equalizer. Set the program's output device to the Windows default.",
+                    ),
                 )
                 .with(Remedy::OpenSoundSettings),
             );
@@ -160,18 +195,26 @@ impl App {
         if facts.evened_out.contains(&output.id) && session.profile.leveling > 0.0 {
             findings.push(Finding::new(
                 Note,
-                "Windows의 '음량 균등화'도 켜져 있습니다",
-                "'작은 소리 키우기'와 겹치면 크고 작은 소리의 차이가 거의 없어집니다. 하나만 쓰세요.",
+                tr(
+                    "Windows의 '음량 균등화'도 켜져 있습니다",
+                    "Loudness Equalization in Windows is also on",
+                ),
+                tr(
+                    "'작은 소리 키우기'와 함께 쓰면 큰 소리와 작은 소리의 차이가 거의 없어집니다. 하나만 쓰세요.",
+                    "Together with 'Boost quiet sounds', it leaves almost no difference between loud and quiet. Use only one.",
+                ),
             ));
         }
         if observed.foreign > 0 {
             findings.push(Finding::new(
                 Note,
-                format!(
-                    "Equalizer APO에 다른 설정 {}개가 있습니다",
+                tr!("Equalizer APO에 다른 설정 {}개가 있습니다", "Other settings found in Equalizer APO: {}",
                     observed.foreign
                 ),
-                "이 앱의 소리에 더해집니다. 원하지 않으면 Equalizer APO의 config.txt에서 지우세요.",
+                tr(
+                    "이 앱의 소리에 함께 적용됩니다. 원하지 않으면 Equalizer APO의 config.txt에서 지우세요.",
+                    "They apply on top of this app. To avoid that, remove them from config.txt of Equalizer APO.",
+                ),
             ));
         }
         findings
@@ -195,15 +238,25 @@ impl App {
         for (device, programs) in elsewhere(&facts.recording, &self.mic.devices, is_ours) {
             findings.push(Finding::new(
                 Bad,
-                format!("{programs}에서 {}를 쓰고 있습니다", device.name),
-                format!("소음 제거는 {name}에만 적용됩니다. 그 프로그램의 입력 장치를 바꾸세요."),
+                tr!(
+                    "{programs}에서 다른 마이크를 쓰고 있습니다: {}",
+                    "{programs} uses another microphone: {}",
+                    device.name
+                ),
+                tr!(
+                    "소음 제거는 {name}에만 적용됩니다. 그 프로그램의 입력 장치를 바꾸세요.",
+                    "Noise removal only works on {name}. Change the input device of the program."
+                ),
             ));
         }
         let used = facts.recording.iter().any(|u| u.device == microphone.id);
         findings.push(match (self.mic.status.streams > 0, used) {
             (true, _) => Finding::new(
                 Good,
-                format!("{name}의 소음을 지우고 있습니다"),
+                tr!(
+                    "{name}의 소음을 지우고 있습니다",
+                    "Removing noise from {name}"
+                ),
                 timing(
                     self.mic.voice.delay + self.mic.status.delay,
                     self.mic.status.gaps,
@@ -211,13 +264,22 @@ impl App {
             ),
             (false, true) => Finding::new(
                 Bad,
-                format!("{name}에 설정했지만 소리가 처리되지 않습니다"),
-                "PC를 재부팅하세요.",
+                tr!(
+                    "{name}에 설정했지만 소리가 처리되지 않습니다",
+                    "{name} is set up, but its sound isn't being processed"
+                ),
+                tr("PC를 재부팅하세요.", "Restart your PC."),
             ),
             (false, false) => Finding::new(
                 Note,
-                "지금 마이크를 쓰는 프로그램이 없습니다",
-                "Discord에서 통화 중일 때 다시 점검하면 마이크까지 확인합니다.",
+                tr(
+                    "지금 마이크를 쓰는 프로그램이 없습니다",
+                    "No program is using the microphone right now",
+                ),
+                tr(
+                    "Discord로 통화하면서 다시 점검하면 마이크도 확인합니다.",
+                    "Check again during a Discord call to include the microphone.",
+                ),
             ),
         });
         findings
@@ -228,17 +290,23 @@ impl App {
 fn timing(delay: f32, gaps: u64) -> String {
     let delay = 1000.0 * delay;
     let gaps = match gaps {
-        0 => "끊긴 적이 없습니다".into(),
-        n => format!("{n}번 끊겼습니다"),
+        0 => tr("0번", "0").into(),
+        n => tr!("{n}번", "{n}"),
     };
-    format!("목소리가 약 {delay:.0}ms 늦게 나갑니다. 앱을 켠 뒤 {gaps}.")
+    tr!(
+        "목소리가 약 {delay:.0}ms 늦게 전달됩니다. 앱을 켠 뒤 끊긴 횟수: {gaps}",
+        "Your voice is sent about {delay:.0} ms late. Dropouts since the app started: {gaps}"
+    )
 }
 
 fn effects_off(device: &Device) -> Finding {
     Finding::new(
         Verdict::Bad,
-        format!("Windows에서 {}의 오디오 향상이 꺼져 있습니다", device.name),
-        "소리 설정에서 이 장치를 열고 '오디오 향상'을 '장치 기본 효과'로 바꾸세요.",
+        tr!("Windows에서 {}의 오디오 향상이 꺼져 있습니다", "Audio enhancements are off for {} in Windows", device.name),
+        tr(
+            "소리 설정에서 이 장치를 열고 '오디오 향상'을 '장치 기본 효과'로 바꾸세요.",
+            "Open the device in the sound settings and set 'Audio enhancements' to 'Device Default Effects'.",
+        ),
     )
     .with(Remedy::OpenSoundSettings)
 }
@@ -273,7 +341,7 @@ mod tests {
     #[test]
     fn tells_how_late_the_voice_is_and_how_often_it_broke_up() {
         let text = timing(0.04, 0);
-        assert!(text.contains("40ms") && text.contains("끊긴 적이 없습니다"));
-        assert!(timing(0.04, 3).contains("3번 끊겼습니다"));
+        assert!(text.contains("40ms") && text.ends_with(": 0번"));
+        assert!(timing(0.04, 3).ends_with(": 3번"));
     }
 }

@@ -1,6 +1,7 @@
 //! What the app has found out about the setup, and what the user can do about it.
 
 use crate::app::Page;
+use eq_core::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -52,13 +53,13 @@ pub enum Remedy {
 impl Remedy {
     pub fn label(self) -> &'static str {
         match self {
-            Self::SetUp(_) => "설정하기",
-            Self::ShowSetup(_) => "설정 보기",
-            Self::SwitchOn(_) => "켜기",
-            Self::Retry => "다시 시도",
-            Self::UseDefaultMicrophone => "기본 마이크 사용",
-            Self::OpenSoundSettings => "소리 설정 열기",
-            Self::Quit => "종료",
+            Self::SetUp(_) => tr("설정하기", "Set up"),
+            Self::ShowSetup(_) => tr("설정 보기", "View setup"),
+            Self::SwitchOn(_) => tr("켜기", "Turn on"),
+            Self::Retry => tr("다시 시도", "Try again"),
+            Self::UseDefaultMicrophone => tr("기본 마이크 사용", "Use default microphone"),
+            Self::OpenSoundSettings => tr("소리 설정 열기", "Open sound settings"),
+            Self::Quit => tr("종료", "Quit"),
         }
     }
 }

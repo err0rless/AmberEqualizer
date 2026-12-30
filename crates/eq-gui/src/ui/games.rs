@@ -3,8 +3,8 @@
 use eframe::egui::{
     Align2, FontId, Rect, RectAlign, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
-use eq_core::Profile;
 use eq_core::measurement::Measurement;
+use eq_core::{Profile, tr};
 
 use super::menus::{self, choice, item, menu, picker};
 use super::page::{caption, cell, column, group, heading, note, row, separator};
@@ -48,15 +48,21 @@ pub fn show(ui: &mut Ui, games: &mut Games, view: &View) -> Option<Action> {
     let programs: Vec<&OpenProgram> = programs.collect();
     column(
         ui,
-        "게임",
+        tr("게임", "Games"),
         |ui| added = add_button(ui, &programs),
         |ui| {
             group(ui, "state", |ui| state(ui, games, view));
-            caption(ui, "내 게임");
+            caption(ui, tr("내 게임", "My games"));
             if games.list.is_empty() {
                 group(ui, "none", |ui| {
                     cell(ui, |ui| {
-                        note(ui, "게임을 추가하면 그 게임의 프리셋을 고를 수 있습니다.")
+                        note(
+                            ui,
+                            tr(
+                                "게임을 추가하면 그 게임에 쓸 프리셋을 고를 수 있습니다.",
+                                "Add a game to choose a preset for it.",
+                            ),
+                        )
                     });
                 });
             }
@@ -80,7 +86,13 @@ pub fn show(ui: &mut Ui, games: &mut Games, view: &View) -> Option<Action> {
 /// `programs` are those that are open and not in the list yet.
 fn add_button(ui: &mut Ui, programs: &[&OpenProgram]) -> Option<Action> {
     let mut action = None;
-    let add = labelled_icon_button(ui, Icon::Plus, "게임 추가", Emphasis::Normal, true);
+    let add = labelled_icon_button(
+        ui,
+        Icon::Plus,
+        tr("게임 추가", "Add game"),
+        Emphasis::Normal,
+        true,
+    );
     if add.clicked() {
         action = Some(Action::ListPrograms);
     }
@@ -94,7 +106,7 @@ fn add_button(ui: &mut Ui, programs: &[&OpenProgram]) -> Option<Action> {
         if !programs.is_empty() {
             menus::separator(ui);
         }
-        if item(ui, "실행 파일에서 선택").clicked() {
+        if item(ui, tr("실행 파일에서 선택", "Choose a program file")).clicked() {
             action = Some(Action::Browse);
         }
     });
@@ -103,24 +115,42 @@ fn add_button(ui: &mut Ui, programs: &[&OpenProgram]) -> Option<Action> {
 
 /// The switch, and what goes on at the moment.
 fn state(ui: &mut Ui, games: &mut Games, view: &View) {
-    let text = "게임을 켜면 그 게임의 프리셋으로 바뀌고, 끄면 원래 쓰던 소리로 돌아갑니다. 함께 켠 음악과 Discord에도 적용됩니다.";
+    let text = tr(
+        "게임을 켜면 그 게임의 프리셋으로 바뀌고, 끄면 원래 소리로 돌아갑니다. 함께 켠 음악과 Discord에도 적용됩니다.",
+        "Starting a game switches to its preset, and closing it brings your sound back. Music and Discord playing along are affected too.",
+    );
     cell(ui, |ui| {
-        heading(ui, "게임별 자동 전환", text, |ui| {
-            switch(ui, &mut games.enabled, "게임별 자동 전환");
-        });
+        heading(
+            ui,
+            tr("게임별 자동 전환", "Switch presets automatically"),
+            text,
+            |ui| {
+                switch(
+                    ui,
+                    &mut games.enabled,
+                    tr("게임별 자동 전환", "Switch presets automatically"),
+                );
+            },
+        );
     });
     let Some(game) = games.active().filter(|_| games.enabled) else {
         return;
     };
     separator(ui, 0.0);
-    let title = format!("{} 실행 중", game.name);
+    let title = tr!("{} 실행 중", "{} is running", game.title());
     let title = RichText::new(title)
         .font(theme::semibold(15.0))
         .color(theme::ACCENT);
     let text = if view.is_bypassed {
-        "이퀄라이저가 꺼져 있어 소리는 바뀌지 않습니다. 아래에서 켜세요."
+        tr(
+            "이퀄라이저가 꺼져 있어 소리가 바뀌지 않습니다. 아래에서 켜세요.",
+            "The equalizer is off, so the sound stays the same. Turn it on below.",
+        )
     } else {
-        "게임 중에 직접 고른 다른 프리셋은 게임을 꺼도 그대로 둡니다."
+        tr(
+            "게임 중에 다른 프리셋을 직접 고르면 게임을 꺼도 그대로 유지합니다.",
+            "If you pick another preset while playing, it stays after the game.",
+        )
     };
     cell(ui, |ui| row(ui, title, text, |_| {}));
 }
@@ -153,24 +183,35 @@ fn game(
     } else {
         theme::TEXT
     };
-    let title = RichText::new(&game.name)
+    // The row changes the game meanwhile.
+    let name = game.title().to_string();
+    let title = RichText::new(&name)
         .font(theme::semibold(15.0))
         .color(color);
     cell(ui, |ui| {
         row(ui, title, &game.program, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            remove = icon_button(ui, Icon::Trash, &format!("{} 빼기", game.name), true).clicked();
-            let label = format!("{} 소리 측정", game.name);
+            remove =
+                icon_button(ui, Icon::Trash, &tr!("{} 빼기", "Remove {}", name), true).clicked();
+            let label = tr!("{} 소리 측정", "Measure {}", name);
             let others_run = matches!(view.measuring, Some((_, measuring::View::Running(..))))
                 || measured.is_some();
-            let measure = button(ui, "소리 측정", Emphasis::Normal, !others_run);
+            let measure = button(
+                ui,
+                tr("소리 측정", "Measure"),
+                Emphasis::Normal,
+                !others_run,
+            );
             measure.widget_info(|| WidgetInfo::labeled(WidgetType::Button, !others_run, &label));
             if measure.clicked() {
                 *action = Some(Action::OpenMeasuring(game.program.clone()));
             }
             let current = view.presets.iter().find(|(id, _)| *id == game.preset);
-            let current = current.map_or("프리셋 선택", |(_, name)| name);
-            let label = format!("{} 프리셋", game.name);
+            let current = current
+                .map_or(tr("프리셋 선택", "Choose a preset"), |(_, preset)| {
+                    preset
+                });
+            let label = tr!("{} 프리셋", "Preset for {}", name);
             picker(ui, &label, current, 190.0, |ui| {
                 for (id, name) in &view.presets {
                     if choice(ui, name, *id == game.preset).clicked() {
@@ -197,15 +238,31 @@ fn game(
 fn measurement(ui: &mut Ui, state: &measuring::View, base: &Profile, action: &mut Option<Action>) {
     match state {
         measuring::View::Guide => {
-            let text = "발소리와 총소리를 비교해 프리셋 값을 제안합니다.";
-            heading(ui, "게임 소리 측정", text, |ui| {
-                start_or_close(ui, "측정 시작", action);
-            });
+            let text = tr(
+                "발소리와 총소리를 비교해 발소리가 잘 들리는 값을 제안합니다.",
+                "Compares footsteps with gunshots and suggests a preset that brings out footsteps.",
+            );
+            heading(
+                ui,
+                tr("게임 소리 측정", "Measure the game"),
+                text,
+                |ui| {
+                    start_or_close(ui, tr("측정 시작", "Start"), action);
+                },
+            );
             let steps = [
-                "1. 게임을 켜고 훈련장의 조용한 곳으로 가세요.".to_string(),
-                format!("2. '측정 시작'을 누르고 {LEAD_SECONDS}초 안에 게임으로 돌아가세요."),
-                format!(
-                    "3. 삑 한 번: {}초 동안 가만히, 두 번: {}초 동안 뛰기, 세 번: {}초 동안 총 쏘기. 내려가는 소리가 나면 끝입니다.",
+                tr(
+                    "1. 게임을 켜고 훈련장의 조용한 곳으로 가세요.",
+                    "1. Start the game and find a quiet spot in training mode.",
+                )
+                .to_string(),
+                tr!(
+                    "2. '측정 시작'을 누르고 {LEAD_SECONDS}초 안에 게임으로 돌아가세요.",
+                    "2. Press 'Start' and return to the game within {LEAD_SECONDS} seconds."
+                ),
+                tr!(
+                    "3. 삑 소리가 한 번 나면 {}초 동안 가만히 있고, 두 번 나면 {}초 동안 뛰고, 세 번 나면 {}초 동안 총을 쏘세요. 낮아지는 소리가 나면 끝입니다.",
+                    "3. One beep: stand still for {} s. Two beeps: run for {} s. Three beeps: shoot for {} s. A falling tone means you're done.",
                     Stage::Idle.seconds(),
                     Stage::Steps.seconds(),
                     Stage::Shots.seconds()
@@ -214,18 +271,43 @@ fn measurement(ui: &mut Ui, state: &measuring::View, base: &Profile, action: &mu
             note(ui, &steps.join("\n"));
             note(
                 ui,
-                "게임 소리만 녹음하고 분석한 뒤 바로 지웁니다. 그동안 이퀄라이저 효과는 꺼집니다.",
+                tr(
+                    "게임 소리만 녹음하고, 분석한 뒤 바로 지웁니다. 측정하는 동안에는 이퀄라이저가 꺼집니다.",
+                    "Only the game is recorded, and the recording is deleted right after the analysis. The equalizer is off meanwhile.",
+                ),
             );
         }
         measuring::View::Running(stage, done) => {
             let (title, text) = match stage {
-                Stage::Lead => ("게임으로 돌아가세요", "삑 소리가 나면 시작합니다."),
-                Stage::Idle => ("가만히 있으세요", "주변 소리를 녹음하고 있습니다."),
-                Stage::Steps => ("뛰어다니세요", "발소리를 녹음하고 있습니다."),
-                Stage::Shots => ("총을 계속 쏘세요", "총소리를 녹음하고 있습니다."),
+                Stage::Lead => (
+                    tr("게임으로 돌아가세요", "Go back to the game"),
+                    tr("삑 소리가 나면 시작합니다.", "It starts with a beep."),
+                ),
+                Stage::Idle => (
+                    tr("가만히 있으세요", "Stand still"),
+                    tr(
+                        "주변 소리를 녹음하고 있습니다.",
+                        "Recording the surroundings.",
+                    ),
+                ),
+                Stage::Steps => (
+                    tr("뛰어다니세요", "Run around"),
+                    tr("발소리를 녹음하고 있습니다.", "Recording your footsteps."),
+                ),
+                Stage::Shots => (
+                    tr("총을 계속 쏘세요", "Keep shooting"),
+                    tr("총소리를 녹음하고 있습니다.", "Recording your gunshots."),
+                ),
             };
             heading(ui, title, text, |ui| {
-                if labelled_icon_button(ui, Icon::Stop, "취소", Emphasis::Normal, true).clicked()
+                if labelled_icon_button(
+                    ui,
+                    Icon::Stop,
+                    tr("취소", "Cancel"),
+                    Emphasis::Normal,
+                    true,
+                )
+                .clicked()
                 {
                     *action = Some(Action::CloseMeasuring);
                 }
@@ -233,9 +315,14 @@ fn measurement(ui: &mut Ui, state: &measuring::View, base: &Profile, action: &mu
             progress(ui, *done, theme::ACCENT);
         }
         measuring::View::Failed(problem) => {
-            heading(ui, "측정하지 못했습니다", problem, |ui| {
-                start_or_close(ui, "다시 측정", action);
-            });
+            heading(
+                ui,
+                tr("측정하지 못했습니다", "Couldn't measure"),
+                problem,
+                |ui| {
+                    start_or_close(ui, tr("다시 측정", "Measure again"), action);
+                },
+            );
         }
         measuring::View::Done(measurement) => result(ui, measurement, base, action),
     }
@@ -245,7 +332,7 @@ fn start_or_close(ui: &mut Ui, start: &str, action: &mut Option<Action>) {
     if button(ui, start, Emphasis::Primary, true).clicked() {
         *action = Some(Action::Measure);
     }
-    if button(ui, "닫기", Emphasis::Normal, true).clicked() {
+    if button(ui, tr("닫기", "Close"), Emphasis::Normal, true).clicked() {
         *action = Some(Action::CloseMeasuring);
     }
 }
@@ -257,12 +344,19 @@ fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<
     let (now, then) = (found.gain_db(base), found.gain_db(&suggested));
     let is_better = then > now + CLEARLY_DB;
     let title = if is_better {
-        "발소리를 더 잘 들리게 할 수 있습니다"
+        tr(
+            "발소리를 더 잘 들리게 할 수 있습니다",
+            "Footsteps can be easier to hear",
+        )
     } else {
-        "지금 프리셋으로 충분합니다"
+        tr(
+            "지금 프리셋으로 충분합니다",
+            "Your preset is already good enough",
+        )
     };
-    let text = format!(
-        "총소리에 비해 발소리가 지금 프리셋은 {} dB, 제안은 {} dB 커집니다.",
+    let text = tr!(
+        "총소리와 비교한 발소리의 크기 변화: 지금 프리셋 {} dB, 제안 {} dB",
+        "Footsteps compared with gunshots: {} dB with your preset, {} dB with the suggestion",
         signed_db(now),
         signed_db(then)
     );
@@ -272,20 +366,23 @@ fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<
         } else {
             Emphasis::Normal
         };
-        if button(ui, "저장하고 사용", emphasis, true).clicked() {
+        if button(ui, tr("저장하고 사용", "Save and use"), emphasis, true).clicked() {
             *action = Some(Action::UseSuggestion(suggested.clone()));
         }
-        if button(ui, "다시 측정", Emphasis::Normal, true).clicked() {
+        if button(ui, tr("다시 측정", "Measure again"), Emphasis::Normal, true).clicked() {
             *action = Some(Action::Measure);
         }
-        if button(ui, "닫기", Emphasis::Normal, true).clicked() {
+        if button(ui, tr("닫기", "Close"), Emphasis::Normal, true).clicked() {
             *action = Some(Action::CloseMeasuring);
         }
     });
     chart(ui, &suggested);
     note(
         ui,
-        "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다. 내 발소리로 잰 값이라 멀리 있는 적의 발소리는 다를 수 있습니다.",
+        tr(
+            "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다. 내 발소리로 측정한 값이라 멀리 있는 적의 발소리에는 다를 수 있습니다.",
+            "Grey parts are lowered only during loud gunshots, orange ones boosted only when it's quiet. This is based on your own footsteps, so distant enemies may sound different.",
+        ),
     );
 }
 

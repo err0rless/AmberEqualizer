@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use eq_core::tr;
 use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND};
 use windows::Win32::Media::Audio::{
     AudioSessionState, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow,
@@ -101,10 +102,15 @@ pub fn record(
         let result = record_until(&name, quit, &mut sink);
         result.map_err(|e| {
             if e.code() == ERROR_NOT_FOUND.to_hresult() {
-                "게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.".into()
+                tr(
+                    "게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.",
+                    "The game isn't running. Start it first.",
+                )
+                .into()
             } else {
-                format!(
+                tr!(
                     "게임 소리를 녹음하지 못했습니다. Windows 10 버전 2004 이상이 필요합니다: {}",
+                    "Couldn't record the game. This needs Windows 10 version 2004 or later: {}",
                     e.message()
                 )
             }

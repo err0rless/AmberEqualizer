@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use eq_core::storage::{patiently, write_file};
-use eq_core::{Band, Profile};
+use eq_core::{Band, Profile, tr};
 
 const OWN_FILE: &str = "rust-eq.txt";
 const MAIN_FILE: &str = "config.txt";
@@ -269,7 +269,10 @@ fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
     if content.starts_with(&[0xff, 0xfe]) || content.starts_with(&[0xfe, 0xff]) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "UTF-16으로 저장된 config.txt는 지원하지 않습니다",
+            tr(
+                "UTF-16으로 저장된 config.txt는 지원하지 않습니다",
+                "config.txt files saved as UTF-16 are not supported",
+            ),
         ));
     }
     // Equalizer APO reads a byte order mark as a part of the first command, which

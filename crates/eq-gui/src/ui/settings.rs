@@ -5,13 +5,15 @@ use eframe::egui::{
     Align2, Color32, CornerRadius, Rect, Sense, Shape, TextureHandle, Ui, Vec2, WidgetInfo,
     WidgetType, pos2, vec2,
 };
+use eq_core::{Language, language, tr};
 
 use super::motion::{self, Spring};
 use super::page::{
     caption, cell, column, findings, footnote, group, heading, separator, switch_row,
 };
 use super::widgets::{
-    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, spinner, text,
+    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, segmented, spinner,
+    text,
 };
 use crate::finding::{Finding, Remedy};
 use crate::logo::Logo;
@@ -25,6 +27,7 @@ pub enum Action {
     Check,
     Remedy(Remedy),
     Autostart(bool),
+    Language(Language),
     Credits,
 }
 
@@ -44,18 +47,21 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
     let mut action = None;
     column(
         ui,
-        "설정",
+        tr("설정", "Settings"),
         |_| {},
         |ui| {
             group(ui, "check", |ui| check(ui, view, &mut action));
-            caption(ui, "시작과 종료");
+            caption(ui, tr("시작과 종료", "Starting and closing"));
             group(ui, "background", |ui| {
                 let mut autostart = view.autostart;
                 switch_row(
                     ui,
                     &mut autostart,
-                    "PC를 켤 때 자동으로 시작",
-                    "창은 뜨지 않고 작업 표시줄 오른쪽의 아이콘으로만 시작합니다.",
+                    tr("PC를 켤 때 자동으로 시작", "Start with Windows"),
+                    tr(
+                        "창을 띄우지 않고 작업 표시줄 오른쪽의 아이콘으로만 시작합니다.",
+                        "Starts without a window, as an icon at the right end of the taskbar.",
+                    ),
                 );
                 if autostart != view.autostart {
                     action = Some(Action::Autostart(autostart));
@@ -64,27 +70,64 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                 switch_row(
                     ui,
                     &mut session.close_to_tray,
-                    "창을 닫아도 계속 실행",
-                    "마이크 소음 제거와 게임별 전환이 이어집니다. 완전히 끄려면 작업 표시줄 오른쪽의 아이콘을 우클릭하고 종료를 누르세요.",
+                    tr(
+                        "창을 닫아도 계속 실행",
+                        "Keep running when the window is closed",
+                    ),
+                    tr(
+                        "마이크 소음 제거와 게임별 전환이 계속됩니다. 완전히 끄려면 작업 표시줄 오른쪽의 아이콘을 우클릭하고 '종료'를 누르세요.",
+                        "Noise removal and switching by game go on. To quit completely, right-click the icon at the right end of the taskbar and choose Quit.",
+                    ),
                 );
             });
-            caption(ui, "로고");
-            group(ui, "logo", |ui| {
+            caption(ui, tr("화면", "Appearance"));
+            group(ui, "appearance", |ui| {
+                cell(ui, |ui| languages(ui, &mut action));
+                separator(ui, 0.0);
                 cell(ui, |ui| logos(ui, &mut session.logo, view.logos));
             });
             footnote(
                 ui,
-                "작업 표시줄에 고정한 아이콘은 PC를 다시 켠 뒤에 바뀝니다.",
+                tr(
+                    "작업 표시줄에 고정한 아이콘은 PC를 다시 켠 뒤에 바뀝니다.",
+                    "The icon pinned to the taskbar changes after you restart your PC.",
+                ),
             );
             ui.add_space(6.0);
             group(ui, "about", |ui| {
-                if link_row(ui, "오픈 소스 정보") {
+                if link_row(ui, tr("오픈 소스 정보", "Open source notices")) {
                     action = Some(Action::Credits);
                 }
             });
         },
     );
     action
+}
+
+fn languages(ui: &mut Ui, action: &mut Option<Action>) {
+    // Whoever cannot read the present language has to find it too.
+    let title = tr("언어 (Language)", "Language (언어)");
+    let text = tr(
+        "처음에는 Windows의 언어를 따릅니다.",
+        "Follows Windows until you choose one.",
+    );
+    heading(ui, title, text, |ui| {
+        let before = language();
+        let mut chosen = before;
+        segmented(ui, &mut chosen, &Language::ALL.map(|l| (l, l.name())));
+        if chosen != before {
+            *action = Some(Action::Language(chosen));
+        }
+    });
+}
+
+fn logo_name(logo: Logo) -> &'static str {
+    match logo {
+        Logo::Gem => tr("보석", "Gem"),
+        Logo::Split => tr("곡선", "Curve"),
+        Logo::Ranges => tr("음역", "Ranges"),
+        Logo::Ripples => tr("파동", "Ripples"),
+    }
 }
 
 /// Side by side, as the pictures say more than their names.
@@ -104,7 +147,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
         for (logo, picture) in logos {
             let is_chosen = logo == chosen;
             let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
-            let label = format!("{} 로고", logo.name());
+            let label = tr!("{} 로고", "{} logo", logo_name(*logo));
             response.widget_info(|| {
                 WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, &label)
             });
@@ -128,7 +171,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
                 ui.painter(),
                 at,
                 Align2::CENTER_CENTER,
-                logo.name(),
+                logo_name(*logo),
                 font,
                 color,
             );
@@ -175,17 +218,25 @@ fn link_row(ui: &mut Ui, name: &str) -> bool {
 
 fn check(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
     cell(ui, |ui| {
-        let text = "설치, 장치, 프로그램별 출력까지 순서대로 확인합니다. 3초쯤 걸립니다.";
-        heading(ui, "소리가 안 바뀌나요?", text, |ui| {
-            let label = match view.check {
-                CheckView::Running => return spinner(ui),
-                CheckView::Idle => "점검",
-                CheckView::Done(_) => "다시 점검",
-            };
-            if button(ui, label, Emphasis::Primary, true).clicked() {
-                *action = Some(Action::Check);
-            }
-        });
+        let text = tr(
+            "설치 상태와 장치, 프로그램별 출력을 차례로 확인합니다. 3초쯤 걸립니다.",
+            "Checks the installation, your devices and where each program plays. Takes about 3 seconds.",
+        );
+        heading(
+            ui,
+            tr("소리가 안 바뀌나요?", "Sound not changing?"),
+            text,
+            |ui| {
+                let label = match view.check {
+                    CheckView::Running => return spinner(ui),
+                    CheckView::Idle => tr("점검", "Check"),
+                    CheckView::Done(_) => tr("다시 점검", "Check again"),
+                };
+                if button(ui, label, Emphasis::Primary, true).clicked() {
+                    *action = Some(Action::Check);
+                }
+            },
+        );
     });
     if let CheckView::Done(found) = &view.check
         && let Some(remedy) = findings(ui, found)

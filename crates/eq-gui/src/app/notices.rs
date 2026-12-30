@@ -1,6 +1,7 @@
 //! Reasons why the user would not hear what they have set, with a remedy.
 
 use super::*;
+use eq_core::tr;
 
 pub(super) struct Notice {
     pub(super) text: String,
@@ -39,7 +40,10 @@ impl App {
         if !self.backend.apo_installed() {
             return notice(
                 Remedy::SetUp(Page::Sound),
-                "아직 소리에 적용되지 않습니다. Equalizer APO를 설치하세요.",
+                tr(
+                    "아직 소리에 적용되지 않았습니다. Equalizer APO를 설치하세요.",
+                    "Your sound isn't being changed yet. Install Equalizer APO.",
+                ),
             );
         }
         let device = self.output()?;
@@ -47,7 +51,10 @@ impl App {
             let name = &device.name;
             return notice(
                 Remedy::SetUp(Page::Sound),
-                format!("아직 소리에 적용되지 않습니다. {name}에 한 번만 설정하면 됩니다."),
+                tr!(
+                    "아직 소리에 적용되지 않았습니다. {name}에 한 번만 설정하면 됩니다.",
+                    "Your sound isn't being changed yet. Set up {name} once and you're done."
+                ),
             );
         }
         self.apo_notice()
@@ -57,18 +64,31 @@ impl App {
         match &self.status.state {
             State::NoOutput => notice(
                 Remedy::SetUp(Page::Sound),
-                "듣는 장치를 찾을 수 없습니다. 장치를 선택하세요.",
+                tr(
+                    "듣는 장치를 찾을 수 없습니다. 장치를 선택하세요.",
+                    "The device you listen on is missing. Choose a device.",
+                ),
             ),
             State::SameDevice => notice(
                 Remedy::OpenSoundSettings,
-                "Windows 기본 출력이 듣는 장치와 같아 중계할 수 없습니다. 기본 출력을 다른 장치로 바꾸세요.",
+                tr(
+                    "Windows 기본 출력과 듣는 장치가 같아 중계할 수 없습니다. 기본 출력을 다른 장치로 바꾸세요.",
+                    "The Windows default output is also the device you listen on, so relaying isn't possible. Set another default output.",
+                ),
             ),
-            State::NoDefaultDevice => {
-                notice(Remedy::OpenSoundSettings, "Windows에 출력 장치가 없습니다.")
-            }
+            State::NoDefaultDevice => notice(
+                Remedy::OpenSoundSettings,
+                tr(
+                    "Windows에 출력 장치가 없습니다.",
+                    "Windows has no output device.",
+                ),
+            ),
             State::Failed(reason) => notice(
                 Remedy::SetUp(Page::Sound),
-                format!("중계하지 못했습니다. 재시도 중입니다: {reason}"),
+                tr!(
+                    "중계하지 못해 다시 시도하고 있습니다: {reason}",
+                    "Relaying failed. Trying again: {reason}"
+                ),
             ),
             State::Starting | State::Idle | State::Monitoring | State::Relaying => None,
         }
@@ -81,7 +101,10 @@ impl App {
         if !self.backend.apo_installed() {
             return notice(
                 Remedy::SetUp(Page::Microphone),
-                "아직 마이크에 적용되지 않습니다. Equalizer APO를 설치하세요.",
+                tr(
+                    "아직 마이크에 적용되지 않았습니다. Equalizer APO를 설치하세요.",
+                    "Your microphone isn't being processed yet. Install Equalizer APO.",
+                ),
             );
         }
         let Some(device) = self.microphone() else {
@@ -89,12 +112,18 @@ impl App {
             return if self.mic.devices.is_empty() {
                 notice(
                     Remedy::OpenSoundSettings,
-                    "마이크가 연결되어 있지 않습니다.",
+                    tr(
+                        "마이크가 연결되어 있지 않습니다.",
+                        "No microphone is connected.",
+                    ),
                 )
             } else {
                 notice(
                     Remedy::UseDefaultMicrophone,
-                    "선택한 마이크가 연결되어 있지 않습니다.",
+                    tr(
+                        "선택한 마이크가 연결되어 있지 않습니다.",
+                        "The microphone you chose isn't connected.",
+                    ),
                 )
             };
         };
@@ -102,7 +131,10 @@ impl App {
             let name = &device.name;
             return notice(
                 Remedy::SetUp(Page::Microphone),
-                format!("아직 마이크에 적용되지 않습니다. {name}에 한 번만 설정하면 됩니다."),
+                tr!(
+                    "아직 마이크에 적용되지 않았습니다. {name}에 한 번만 설정하면 됩니다.",
+                    "Your microphone isn't being processed yet. Set up {name} once and you're done."
+                ),
             );
         }
         if let Some(notice) = self.apo_notice() {
@@ -111,13 +143,19 @@ impl App {
         if self.mic.voice.failed {
             return notice(
                 Remedy::Quit,
-                "소음 제거를 시작하지 못해 마이크 소리가 그대로 전달됩니다. 앱을 다시 시작하세요.",
+                tr(
+                    "소음 제거를 시작하지 못해 마이크 소리를 그대로 전달하고 있습니다. 앱을 다시 시작하세요.",
+                    "Noise removal couldn't start, so your microphone is sent as it is. Restart the app.",
+                ),
             );
         }
         if self.needs_reboot() {
             return notice(
                 Remedy::ShowSetup(Page::Microphone),
-                "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.",
+                tr(
+                    "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.",
+                    "Setup is done, but Windows hasn't applied it yet. Restart your PC.",
+                ),
             );
         }
         None
@@ -127,7 +165,10 @@ impl App {
         let (reason, _) = self.apo_error.as_ref()?;
         notice(
             Remedy::Retry,
-            format!("설정을 모두 적용하지 못했습니다: {reason}"),
+            tr!(
+                "일부 설정을 적용하지 못했습니다: {reason}",
+                "Some settings couldn't be applied: {reason}"
+            ),
         )
     }
 }

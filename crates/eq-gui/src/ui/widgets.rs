@@ -9,6 +9,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use eq_audio::Level;
+use eq_core::tr;
 
 use super::glass::{self, Look};
 pub use super::icons::{Icon, paint_icon, paint_sized_icon};
@@ -645,7 +646,7 @@ pub fn percent(ui: &mut Ui, level: &mut Level, name: &str) -> Response {
         .speed(0.5)
         .update_while_editing(false)
         .custom_formatter(move |value, _| match muted {
-            true => "꺼짐".into(),
+            true => tr("꺼짐", "Off").into(),
             false => format!("{value:.0}%"),
         })
         .custom_parser(|text| text.trim().trim_end_matches('%').trim_end().parse().ok());

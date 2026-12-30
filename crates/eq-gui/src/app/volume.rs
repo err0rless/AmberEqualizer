@@ -3,8 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eq_audio::{Channel, Level, MixerStatus, Pace};
+use eq_core::tr;
 
 use super::*;
+use crate::games::Game;
 use crate::mixer::{Volumes, is_caller, is_calling};
 use crate::ui::volume::{self, Devices, Row};
 
@@ -164,7 +166,7 @@ impl App {
         let volumes = self.game_volumes();
         let calling = self.mixing.is_calling();
         let name_of = |program: &str| {
-            let game = session.games.find(program).map(|g| g.name.clone());
+            let game = session.games.find(program).map(|g| g.title().to_string());
             let face = self.mixing.faces.get(program).map(|f| f.name.clone());
             game.or(face).unwrap_or_else(|| volume::plain_name(program))
         };
@@ -182,6 +184,8 @@ impl App {
             .map(|channel| {
                 let program = &*channel.program;
                 let moved = self.mixing.moved.get(program).copied();
+                let is_lowered = session.mixer.is_lowered(program, calling);
+                let calls = is_caller(program) && status.recording.iter().any(|p| p == program);
                 Row {
                     program,
                     name: name_of(program),
@@ -191,16 +195,17 @@ impl App {
                     }),
                     peak: self.mixing.peaks.get(program).copied().unwrap_or(0.0),
                     is_active: channel.is_active,
-                    state: if session.mixer.is_lowered(program, calling) {
-                        "통화 중이라 줄였습니다"
-                    } else if is_caller(program) && status.recording.iter().any(|p| p == program) {
-                        "통화 중"
+                    in_call: is_lowered || calls,
+                    state: if is_lowered {
+                        tr("통화 중이라 줄였습니다", "Lowered during the call")
+                    } else if calls {
+                        tr("통화 중", "In a call")
                     } else if volumes.is_some_and(|v| v.contains_key(program)) {
-                        "이 게임에만 적용"
+                        tr("이 게임에만 적용", "This game only")
                     } else if channel.is_active {
-                        "재생 중"
+                        tr("재생 중", "Playing")
                     } else {
-                        "쉬는 중"
+                        tr("쉬는 중", "Silent")
                     },
                     is_game: session.games.has(program),
                     is_caller: is_caller(program),
@@ -243,7 +248,7 @@ impl App {
             inputs: Devices::new(&self.mic.devices, self.chosen_input.as_ref()),
             rows,
             quiet,
-            game: active.map(|g| &*g.name),
+            game: active.map(Game::title),
             has_own: volumes.is_some_and(|v| !v.is_empty()),
             follows_games: session.games.enabled,
         }

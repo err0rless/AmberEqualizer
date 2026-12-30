@@ -1,5 +1,6 @@
 //! Small helpers for what several threads share.
 
+use eq_core::tr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -54,7 +55,7 @@ impl Task {
     pub fn finish(mut self) -> Result<(), String> {
         match self.thread.take().map(JoinHandle::join) {
             Some(Ok(result)) => result,
-            Some(Err(_)) => Err("예기치 않게 중단되었습니다.".into()),
+            Some(Err(_)) => Err(tr("예기치 않게 중단됐습니다.", "It stopped unexpectedly.").into()),
             None => Ok(()),
         }
     }

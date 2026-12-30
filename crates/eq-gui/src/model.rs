@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use eq_audio::Device;
 use eq_core::storage::{LoadError, read_json, set_aside, write_json};
-use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile};
+use eq_core::{
+    Band, Category, FilterKind, Language, MAX_BANDS, Preset, PresetLibrary, Profile, tr,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::games::{Games, Switch};
@@ -57,6 +59,8 @@ pub struct Session {
     /// The user has been told where the app is then.
     pub tray_explained: bool,
     pub logo: Logo,
+    /// The one of Windows if the user has not chosen any.
+    pub language: Option<Language>,
 }
 
 impl Default for Session {
@@ -74,6 +78,7 @@ impl Default for Session {
             close_to_tray: true,
             tray_explained: false,
             logo: Logo::default(),
+            language: None,
         }
     }
 }
@@ -90,6 +95,15 @@ enum Step {
     Edit(Snapshot),
     /// A deleted preset and its position.
     Deleted(usize, Preset),
+}
+
+/// From now on. Tests must not change the language of others.
+fn speak(language: Language) {
+    if cfg!(test) {
+        eq_core::set_own_language(language);
+    } else {
+        eq_core::set_language(language);
+    }
 }
 
 pub struct Model {
@@ -116,23 +130,33 @@ impl Model {
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
         let mut unread = Vec::new();
-        let (mut library, error) = PresetLibrary::load(&dir.join(PRESETS));
-        if let Some(e) = error {
-            if matches!(e, LoadError::Io(_)) {
-                unread.push(PRESETS);
-            }
-            problems.push(format!("프리셋을 불러오지 못했습니다: {e}"));
-        }
+        // First, as it knows the language for everything else.
         let mut session = match read_json::<Session>(&dir.join(SESSION)) {
             Ok(session) => session.unwrap_or_default(),
             Err(e) => {
                 if matches!(e, LoadError::Io(_)) {
                     unread.push(SESSION);
                 }
-                problems.push(format!("이전 설정을 불러오지 못했습니다: {e}"));
+                problems.push(tr!(
+                    "이전 설정을 불러오지 못했습니다: {e}",
+                    "Couldn't load your settings: {e}"
+                ));
                 Session::default()
             }
         };
+        if let Some(language) = session.language {
+            speak(language);
+        }
+        let (mut library, error) = PresetLibrary::load(&dir.join(PRESETS));
+        if let Some(e) = error {
+            if matches!(e, LoadError::Io(_)) {
+                unread.push(PRESETS);
+            }
+            problems.push(tr!(
+                "프리셋을 불러오지 못했습니다: {e}",
+                "Couldn't load your presets: {e}"
+            ));
+        }
         let elsewhere = session.games.presets().chain(session.outputs.presets());
         for id in elsewhere.chain(session.preset_id.as_deref()) {
             library.reserve(id);
@@ -163,6 +187,12 @@ impl Model {
         }
         this.committed = this.snapshot();
         (this, problems)
+    }
+
+    pub fn set_language(&mut self, language: Language) {
+        self.session.language = Some(language);
+        speak(language);
+        self.library.translate();
     }
 
     pub fn library(&self) -> &PresetLibrary {
@@ -349,8 +379,8 @@ impl Model {
     pub fn suggested_name(&self) -> String {
         let base = match self.preset() {
             Some(p) if p.category == Category::User => p.name.clone(),
-            Some(p) if p.id != NEUTRAL => format!("내 {}", p.name),
-            _ => "내 프리셋".into(),
+            Some(p) if p.id != NEUTRAL => tr!("내 {}", "My {}", p.name),
+            _ => tr("내 프리셋", "My preset").into(),
         };
         self.library.unique_name(&base, None)
     }

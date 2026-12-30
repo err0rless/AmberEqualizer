@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use eq_audio::Mode;
 use eq_audio::apo::Setup;
+use eq_core::tr;
 
 use super::*;
 
@@ -35,9 +36,17 @@ impl App {
         let is_heard = self.model.session.enabled && (device.has_apo || !uses_apo);
         if has_changed && is_heard {
             let text = if self.model.session.outputs.is_own(&device) {
-                format!("{}에 따로 정한 소리로 바꿨습니다", device.name)
+                tr!(
+                    "{}에 따로 설정한 소리로 바꿨습니다",
+                    "Switched to the sound of {}",
+                    device.name
+                )
             } else {
-                format!("{}에 맞춰 공통 소리로 바꿨습니다", device.name)
+                tr!(
+                    "{}에 공통 소리를 적용했습니다",
+                    "{} uses the shared sound",
+                    device.name
+                )
             };
             self.notify(ctx, text, None);
         }
@@ -46,7 +55,14 @@ impl App {
     /// Makes Windows play on another output.
     pub(super) fn choose_output(&mut self, ctx: &Context, id: String) {
         let result = self.backend.set_default_device(&id);
-        if self.report(ctx, "출력 장치를 바꾸지 못했습니다", result) {
+        if self.report(
+            ctx,
+            tr(
+                "출력 장치를 바꾸지 못했습니다",
+                "Couldn't change the output device",
+            ),
+            result,
+        ) {
             self.chosen_output = Some(chosen_now(ctx, id));
         }
     }
@@ -54,7 +70,14 @@ impl App {
     /// Makes Windows listen to another microphone.
     pub(super) fn choose_input(&mut self, ctx: &Context, id: String) {
         let result = self.backend.set_default_device(&id);
-        if self.report(ctx, "입력 장치를 바꾸지 못했습니다", result) {
+        if self.report(
+            ctx,
+            tr(
+                "입력 장치를 바꾸지 못했습니다",
+                "Couldn't change the input device",
+            ),
+            result,
+        ) {
             self.chosen_input = Some(chosen_now(ctx, id));
             // Otherwise the filter would stay with the one that is no longer used.
             self.model.session.microphone.device = None;
@@ -68,9 +91,17 @@ impl App {
         };
         self.model.set_own_sound(&device, &self.devices, on);
         let text = if on {
-            format!("이제 바꾸는 소리는 {}에만 적용됩니다", device.name)
+            tr!(
+                "이제부터 바꾸는 소리는 {}에만 적용됩니다",
+                "Changes now apply to {} only",
+                device.name
+            )
         } else {
-            format!("{}도 다른 장치와 같은 소리를 씁니다", device.name)
+            tr!(
+                "{}에도 공통 소리를 적용합니다",
+                "{} uses the shared sound again",
+                device.name
+            )
         };
         self.notify(ctx, text, None);
     }
@@ -265,7 +296,10 @@ impl App {
             }
         }
         if let Some(name) = installed {
-            let text = format!("{name}에 설정했습니다. 변화가 없으면 PC를 재부팅하세요.");
+            let text = tr!(
+                "{name}에 설정했습니다. 소리에 변화가 없으면 PC를 재부팅하세요.",
+                "Set up on {name}. If nothing changes, restart your PC."
+            );
             self.notify(ctx, text, None);
         }
     }
@@ -289,7 +323,11 @@ impl App {
         }
         if idle > SAVE_AFTER && now >= self.save_at {
             let result = self.model.save_session();
-            if !self.report(ctx, "설정을 저장하지 못했습니다", result) {
+            if !self.report(
+                ctx,
+                tr("설정을 저장하지 못했습니다", "Couldn't save the settings"),
+                result,
+            ) {
                 self.save_at = now + SAVE_RETRY;
             }
         }
@@ -305,7 +343,11 @@ impl App {
         if self.measuring.as_mut().is_some_and(Measuring::update) {
             // The player comes back later, so a message would be gone.
             self.page = Page::Games;
-            self.notify(ctx, "게임 소리 측정이 끝났습니다", None);
+            self.notify(
+                ctx,
+                tr("게임 소리 측정이 끝났습니다", "Finished measuring the game"),
+                None,
+            );
         }
     }
 }

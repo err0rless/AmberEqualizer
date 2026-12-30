@@ -1,5 +1,6 @@
 //! Learns the voice of the user.
 
+use eq_core::tr;
 use std::sync::{Arc, Mutex};
 
 use eq_voice::{EnrollError, Enroller, SignalProblem, VoicePrint};
@@ -9,18 +10,31 @@ use crate::lock;
 
 fn hint(problem: SignalProblem) -> &'static str {
     match problem {
-        SignalProblem::TooQuiet => "소리가 작습니다. 마이크에 가까이 대고 말해 주세요.",
-        SignalProblem::TooNoisy => "주변이 시끄럽습니다. 음악이나 선풍기를 잠시 꺼 주세요.",
-        SignalProblem::Clipping => "소리가 너무 큽니다. 마이크에서 조금 떨어져 주세요.",
+        SignalProblem::TooQuiet => tr(
+            "소리가 작습니다. 마이크에 가까이 대고 말해 주세요.",
+            "Too quiet. Speak closer to the microphone.",
+        ),
+        SignalProblem::TooNoisy => tr(
+            "주변이 시끄럽습니다. 음악이나 선풍기를 잠시 꺼 주세요.",
+            "Too noisy. Turn off music or fans for a moment.",
+        ),
+        SignalProblem::Clipping => tr(
+            "소리가 너무 큽니다. 마이크에서 조금 떨어져 주세요.",
+            "Too loud. Move away from the microphone a little.",
+        ),
     }
 }
 
 fn enroll_error(error: EnrollError) -> String {
     match error {
-        EnrollError::SeveralVoices => {
-            "여러 사람의 목소리가 섞였습니다. 혼자 있을 때 다시 해 주세요."
-        }
-        EnrollError::NotEnoughSpeech => "목소리를 충분히 듣지 못했습니다. 다시 해 주세요.",
+        EnrollError::SeveralVoices => tr(
+            "여러 사람의 목소리가 섞였습니다. 혼자 있을 때 다시 해 주세요.",
+            "Several voices were mixed. Try again when you are alone.",
+        ),
+        EnrollError::NotEnoughSpeech => tr(
+            "목소리를 충분히 듣지 못했습니다. 다시 해 주세요.",
+            "Not enough speech was heard. Try again.",
+        ),
     }
     .into()
 }
@@ -97,7 +111,9 @@ impl Enrollment {
         Some(match (ended, result) {
             (_, Some(result)) => result,
             (Err(e), None) => Err(e),
-            (Ok(()), None) => Err("녹음이 중단되었습니다.".into()),
+            (Ok(()), None) => {
+                Err(tr("녹음이 중단됐습니다.", "The recording was interrupted.").into())
+            }
         })
     }
 }

@@ -3,6 +3,7 @@
 //! * [`Profile`] describes *what* the equalizer should do.
 //! * [`Processor`] applies a profile to interleaved stereo audio.
 //! * [`PresetLibrary`] stores named profiles.
+//! * [`tr`] picks a text in the language of the user.
 //! * [`storage`] keeps files safe while they are written.
 //! * [`apo`] converts profiles from and to the Equalizer APO text format.
 
@@ -10,6 +11,7 @@ pub mod apo;
 mod biquad;
 mod detector;
 mod envelope;
+mod lang;
 mod leveler;
 mod limiter;
 pub mod measurement;
@@ -22,6 +24,7 @@ pub mod storage;
 
 pub use biquad::{Coeffs, Delay};
 pub use detector::Follower;
+pub use lang::{Language, language, set_language, set_own_language, tr};
 pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{Category, Preset, PresetLibrary};

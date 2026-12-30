@@ -7,7 +7,7 @@ use crate::shortcut;
 use crate::tray::Tray;
 use crate::voice::Live;
 use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
-use eq_core::Band;
+use eq_core::{Band, tr};
 
 /// Empty in builds without the plugin.
 static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
@@ -110,7 +110,10 @@ impl Backend for SystemBackend {
         let mut result = Ok(());
         if needs_plugin && self.plugin.is_none() {
             let installed = if PLUGIN.is_empty() {
-                Err(io::Error::other("플러그인 없이 빌드된 버전입니다"))
+                Err(io::Error::other(tr(
+                    "플러그인 없이 빌드된 버전입니다",
+                    "This build has no plugin",
+                )))
             } else {
                 eq_audio::apo::install_plugin(&plugin_dir(), PLUGIN)
             };
@@ -275,22 +278,31 @@ impl Backend for SystemBackend {
 
     fn pick_program(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("게임 실행 파일 선택")
-            .add_filter("실행 파일", &["exe"])
+            .set_title(tr(
+                "게임 실행 파일 선택",
+                "Choose the program file of the game",
+            ))
+            .add_filter(tr("실행 파일", "Programs"), &["exe"])
             .pick_file()
     }
 
     fn pick_import(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("프리셋 가져오기")
-            .add_filter("Equalizer APO / AutoEq 텍스트", &["txt"])
+            .set_title(tr("프리셋 가져오기", "Import preset"))
+            .add_filter(
+                tr(
+                    "Equalizer APO / AutoEq 텍스트",
+                    "Equalizer APO / AutoEq text",
+                ),
+                &["txt"],
+            )
             .pick_file()
     }
 
     fn pick_export(&self, file_name: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("프리셋 내보내기")
-            .add_filter("Equalizer APO 텍스트", &["txt"])
+            .set_title(tr("프리셋 내보내기", "Export preset"))
+            .add_filter(tr("Equalizer APO 텍스트", "Equalizer APO text"), &["txt"])
             .set_file_name(file_name)
             .save_file()
     }

@@ -1,6 +1,7 @@
 //! The microphone: its filter, test recordings and the voice of the user.
 
 use eframe::egui::RectAlign;
+use eq_core::tr;
 
 use super::*;
 use crate::ui::chrome::{self, End};
@@ -70,7 +71,10 @@ impl App {
                 self.dialog = None;
                 self.notify(
                     ctx,
-                    "내 목소리를 등록했습니다. 이제 다른 사람 목소리를 막습니다.",
+                    tr(
+                        "내 목소리를 등록했습니다. 이제 다른 사람의 목소리를 막습니다.",
+                        "Your voice is enrolled. Other voices are now blocked.",
+                    ),
                     None,
                 );
             }
@@ -82,31 +86,45 @@ impl App {
     pub(super) fn microphone_end(&mut self, ui: &mut Ui, rect: Rect) {
         let name = self
             .microphone()
-            .map_or("마이크 없음".into(), |d| d.name.clone());
+            .map_or(tr("마이크 없음", "No microphone").into(), |d| {
+                d.name.clone()
+            });
         let is_broken = self.microphone_notice().is_some();
         let end = End {
             icon: Icon::Mic,
             name: &name,
             label: &name,
             state: match (self.model.session.microphone.enabled, is_broken) {
-                (false, _) => "소음 제거 꺼짐",
-                (true, true) => "적용되지 않음",
-                (true, false) => "소음 제거 켜짐",
+                (false, _) => tr("소음 제거 꺼짐", "Noise removal off"),
+                (true, true) => tr("적용되지 않음", "Not working yet"),
+                (true, false) => tr("소음 제거 켜짐", "Noise removal on"),
             },
-            hint: "마이크 선택",
+            hint: tr("마이크 선택", "Choose a microphone"),
             is_broken,
-            switch: "마이크 소음 제거",
+            switch: tr("마이크 소음 제거", "Microphone noise removal"),
             switch_hint: if self.page == Page::Microphone {
-                "마이크 소음 제거 켜기/끄기 (Space)"
+                tr(
+                    "마이크 소음 제거 켜기/끄기 (Space)",
+                    "Turn microphone noise removal on or off (Space)",
+                )
             } else {
-                "마이크 소음 제거 켜기/끄기"
+                tr(
+                    "마이크 소음 제거 켜기/끄기",
+                    "Turn microphone noise removal on or off",
+                )
             },
         };
         let microphone = &mut self.model.session.microphone;
         let response = chrome::end(ui, rect, &end, &mut microphone.enabled);
         menu(&response, RectAlign::TOP_START, |ui| {
             let device = &mut microphone.device;
-            if choice(ui, "Windows 기본 마이크 따르기", device.is_none()).clicked() {
+            if choice(
+                ui,
+                tr("Windows 기본 마이크 사용", "Follow the Windows default"),
+                device.is_none(),
+            )
+            .clicked()
+            {
                 *device = None;
             }
             separator(ui);
@@ -159,6 +177,10 @@ impl App {
                 self.mic.test.play(backend, heard, config)
             }
         };
-        self.report(ui.ctx(), "녹음하거나 재생하지 못했습니다", result);
+        self.report(
+            ui.ctx(),
+            tr("녹음하거나 재생하지 못했습니다", "Couldn't record or play"),
+            result,
+        );
     }
 }

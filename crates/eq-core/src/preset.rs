@@ -1,3 +1,4 @@
+use crate::tr;
 use std::io;
 use std::path::Path;
 
@@ -72,51 +73,72 @@ fn factory_presets() -> Vec<Preset> {
     vec![
         preset(
             "fps",
-            "발소리 강조",
+            tr("발소리 강조", "Footsteps"),
             game,
-            "발소리의 울림과 고음을 올립니다 · SteelSeries Sonar",
+            tr(
+                "발소리의 울림과 고음을 올립니다 · SteelSeries Sonar",
+                "Lifts the body and treble of footsteps · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "overwatch",
-            "오버워치",
+            tr("오버워치", "Overwatch"),
             game,
-            "깊은 저음을 줄이고 고음을 올립니다 · SteelSeries Sonar",
+            tr(
+                "깊은 저음을 줄이고 고음을 올립니다 · SteelSeries Sonar",
+                "Less deep bass, more treble · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "battlegrounds",
-            "배틀그라운드",
+            tr("배틀그라운드", "PUBG"),
             game,
-            "저음을 자르고 중음과 고음을 올립니다 · SteelSeries Sonar",
+            tr(
+                "저음을 잘라내고 중음과 고음을 올립니다 · SteelSeries Sonar",
+                "Cuts the bass, lifts mids and treble · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "racing",
-            "레이싱",
+            tr("레이싱", "Racing"),
             game,
-            "엔진음과 노면 소리를 키웁니다 · SteelSeries Sonar",
+            tr(
+                "엔진음과 노면 소리를 키웁니다 · SteelSeries Sonar",
+                "Brings out engine and road noise · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "voice_chat",
-            "음성 채팅",
+            tr("음성 채팅", "Voice chat"),
             game,
-            "저음을 줄여 목소리를 또렷하게 합니다 · SteelSeries Sonar",
+            tr(
+                "저음을 줄여 목소리를 또렷하게 합니다 · SteelSeries Sonar",
+                "Less bass for clearer voices · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "flat",
-            "원래 소리",
+            tr("원래 소리", "Original"),
             music,
-            "보정 없는 원음입니다",
+            tr(
+                "보정하지 않은 원래 소리입니다",
+                "The sound as it is, unchanged",
+            ),
             Profile::flat().bands,
         ),
         preset(
             "perfect",
-            "퍼펙트 EQ",
+            tr("퍼펙트 EQ", "Perfect EQ"),
             music,
-            "저음과 고음을 고르게 올립니다 · Ziyad Nazem",
+            tr(
+                "저음과 고음을 고르게 올립니다 · Ziyad Nazem",
+                "Lifts bass and treble evenly · Ziyad Nazem",
+            ),
             bands(&[
                 (Peak, 32.0, 4.0, 1.5),
                 (Peak, 64.0, 2.0, 1.5),
@@ -132,79 +154,109 @@ fn factory_presets() -> Vec<Preset> {
         ),
         preset(
             "bass",
-            "베이스 부스트",
+            tr("베이스 부스트", "Bass boost"),
             music,
-            "저음을 크게 올립니다 · SteelSeries Sonar",
+            tr(
+                "저음을 크게 올립니다 · SteelSeries Sonar",
+                "A lot more bass · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "vocal",
-            "보컬",
+            tr("보컬", "Vocals"),
             music,
-            "목소리를 앞으로 냅니다 · SteelSeries Sonar",
+            tr(
+                "목소리를 앞으로 끌어냅니다 · SteelSeries Sonar",
+                "Brings voices forward · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "pop",
-            "팝",
+            tr("팝", "Pop"),
             music,
-            "중음을 두텁게 합니다 · Winamp",
+            tr("중음을 도톰하게 올립니다 · Winamp", "Fuller mids · Winamp"),
             winamp([-1.5, 2.0, 2.5, 3.0, 2.0, -0.5, -1.5, -1.5]),
         ),
         preset(
             "kpop",
-            "케이팝",
+            tr("케이팝", "K-pop"),
             music,
-            "저음과 목소리를 살짝 올립니다 · SteelSeries Sonar",
+            tr(
+                "저음과 목소리를 살짝 올립니다 · SteelSeries Sonar",
+                "A little more bass and vocals · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "rock",
-            "록",
+            tr("록", "Rock"),
             music,
-            "중음을 줄이고 양 끝을 강조합니다 · Winamp",
+            tr(
+                "중음을 줄이고 저음과 고음을 강조합니다 · Winamp",
+                "Fewer mids, more bass and treble · Winamp",
+            ),
             winamp([4.5, 3.5, -3.5, -4.0, -1.5, 1.0, 4.5, 6.5]),
         ),
         preset(
             "electronic",
-            "일렉트로닉",
+            tr("일렉트로닉", "Electronic"),
             music,
-            "킥과 고음을 강조합니다 · Winamp의 Techno",
+            tr(
+                "킥과 고음을 강조합니다 · Winamp의 Techno",
+                "Stronger kick and treble · Techno from Winamp",
+            ),
             winamp([4.5, 3.5, -0.5, -2.5, -2.5, -1.0, 4.5, 5.5]),
         ),
         preset(
             "dance",
-            "댄스",
+            tr("댄스", "Dance"),
             music,
-            "저음을 올리고 고음을 줄입니다 · Winamp",
+            tr(
+                "저음을 올리고 고음을 줄입니다 · Winamp",
+                "More bass, less treble · Winamp",
+            ),
             winamp([6.0, 3.5, 0.0, -0.5, 0.0, -3.0, -4.0, -2.0]),
         ),
         preset(
             "hiphop",
-            "힙합",
+            tr("힙합", "Hip-hop"),
             music,
-            "킥과 베이스에 무게를 싣습니다 · SteelSeries Sonar",
+            tr(
+                "킥과 베이스에 무게를 싣습니다 · SteelSeries Sonar",
+                "Adds weight to kick and bass · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "acoustic",
-            "재즈",
+            tr("재즈", "Jazz"),
             music,
-            "저음을 살짝 올려 따뜻하게 합니다 · SteelSeries Sonar",
+            tr(
+                "저음을 살짝 올려 따뜻하게 합니다 · SteelSeries Sonar",
+                "A little more bass for warmth · SteelSeries Sonar",
+            ),
             bands(&[]),
         ),
         preset(
             "classical",
-            "클래식",
+            tr("클래식", "Classical"),
             music,
-            "고음을 부드럽게 줄입니다 · Winamp",
+            tr(
+                "고음을 부드럽게 줄입니다 · Winamp",
+                "Softens the treble · Winamp",
+            ),
             winamp([0.0, 0.0, 0.0, 0.0, 0.0, 0.5, -4.5, -5.0]),
         ),
         preset(
             "live",
-            "라이브",
+            tr("라이브", "Live"),
             music,
-            "깊은 저음을 줄이고 중음을 올립니다 · Winamp",
+            tr(
+                "깊은 저음을 줄이고 중음을 올립니다 · Winamp",
+                "Less deep bass, more mids · Winamp",
+            ),
             winamp([-3.5, -0.5, 2.0, 1.5, 2.5, 3.0, 1.0, 1.5]),
         ),
     ]
@@ -228,6 +280,15 @@ impl Default for PresetLibrary {
 }
 
 impl PresetLibrary {
+    /// Names the presets that come with the app in the present language.
+    pub fn translate(&mut self) {
+        for new in factory_presets() {
+            if let Some(preset) = self.presets.iter_mut().find(|p| p.id == new.id) {
+                *preset = new;
+            }
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Preset> {
         self.presets.iter()
     }
@@ -296,7 +357,7 @@ impl PresetLibrary {
     /// `wanted`, or `wanted 2`, `wanted 3`, ... if it is already in use.
     pub fn unique_name(&self, wanted: &str, except: Option<&str>) -> String {
         let wanted = match wanted.trim() {
-            "" => "새 프리셋",
+            "" => tr("새 프리셋", "New preset"),
             name => name,
         };
         let taken = |name: &str| {

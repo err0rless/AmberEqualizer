@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread;
 use std::time::Duration;
 
+use eq_core::tr;
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::core::Result;
 
@@ -17,9 +18,17 @@ pub fn play(audio: Arc<Vec<f32>>) -> std::io::Result<Task> {
     Task::start("eq-player", move |quit| {
         play_until(&audio, quit).map_err(|e| {
             if e.code() == ERROR_NOT_FOUND.to_hresult() {
-                "소리를 재생할 장치가 없습니다.".into()
+                tr(
+                    "소리를 재생할 장치가 없습니다.",
+                    "There is no device to play sound on.",
+                )
+                .into()
             } else {
-                format!("재생하지 못했습니다: {}", e.message())
+                tr!(
+                    "재생하지 못했습니다: {}",
+                    "Couldn't play it: {}",
+                    e.message()
+                )
             }
         })
     })

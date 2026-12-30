@@ -1,10 +1,11 @@
 //! What the app does without its window: the icon in the notification area and
 //! games.
 
-use eq_core::Preset;
+use eq_core::{Preset, tr};
 
 use super::*;
 use crate::backend::{TrayCommand, TrayMenu};
+use crate::games::Game;
 use crate::model::GameSwitch;
 
 /// Time between two looks at the running programs.
@@ -29,11 +30,13 @@ impl App {
         let name = self
             .model
             .preset()
-            .map_or("저장하지 않은 설정", |p| &p.name);
+            .map_or(tr("저장하지 않은 설정", "Unsaved settings"), |p| {
+                &p.name
+            });
         let state = if session.enabled {
             name
         } else {
-            "이퀄라이저 꺼짐"
+            tr("이퀄라이저 꺼짐", "Equalizer off")
         };
         let entry = |p: &Preset| (p.id.clone(), p.name.clone());
         let groups = self.model.preset_groups().into_iter();
@@ -104,19 +107,24 @@ impl App {
             Vec::new()
         };
         if let Some(switch) = self.model.follow_games(&running, now) {
-            let name = |name: Option<&String>| name.cloned().unwrap_or_default();
+            let name = |name: Option<&str>| name.unwrap_or_default().to_string();
             let text = match switch {
-                GameSwitch::Started => format!(
-                    "{}에 맞춰 '{}' 프리셋으로 바꿨습니다",
-                    name(self.model.session.games.active().map(|g| &g.name)),
-                    name(self.model.preset().map(|p| &p.name)),
+                GameSwitch::Started => tr!(
+                    "{}에 맞춰 '{}' 프리셋을 적용했습니다",
+                    "{0} is running: switched to '{1}'",
+                    name(self.model.session.games.active().map(Game::title)),
+                    name(self.model.preset().map(|p| &*p.name)),
                 ),
-                GameSwitch::Ended { lost_edits: false } => {
-                    "게임이 끝나 원래 소리로 돌아왔습니다".into()
-                }
-                GameSwitch::Ended { lost_edits: true } => {
-                    "게임이 끝나 저장하지 않은 변경을 닫고 원래 소리로 돌아왔습니다".into()
-                }
+                GameSwitch::Ended { lost_edits: false } => tr(
+                    "게임이 끝나 원래 소리로 돌아왔습니다",
+                    "The game has ended. Your sound is back",
+                )
+                .into(),
+                GameSwitch::Ended { lost_edits: true } => tr(
+                    "게임이 끝나 원래 소리로 돌아왔습니다. 저장하지 않은 변경은 취소했습니다",
+                    "The game has ended. Your sound is back, and unsaved changes were discarded",
+                )
+                .into(),
             };
             let undo = ToastUndo::Edit(self.model.revision());
             self.notify(ctx, text, Some(undo));

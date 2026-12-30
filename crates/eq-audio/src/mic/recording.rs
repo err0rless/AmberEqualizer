@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use eq_core::tr;
 use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_NOT_FOUND, ERROR_TIMEOUT};
 use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
 use windows::core::{Error, Result};
@@ -71,13 +72,22 @@ pub(super) fn record(
 pub(super) fn explain(error: Error) -> String {
     let code = error.code();
     if code == E_ACCESSDENIED {
-        "Windows가 마이크 사용을 막고 있습니다. 설정 > 개인 정보 및 보안 > 마이크에서 허용하세요."
+        tr(
+            "Windows가 마이크 사용을 막고 있습니다. 설정 > 개인 정보 및 보안 > 마이크에서 허용하세요.",
+            "Windows is blocking the microphone. Allow it in Settings > Privacy & security > Microphone.",
+        )
     } else if code == ERROR_TIMEOUT.to_hresult() {
-        "마이크에서 소리가 오지 않습니다. 음소거 버튼과 연결을 확인하세요."
+        tr(
+            "마이크에서 소리가 오지 않습니다. 음소거 버튼과 연결을 확인하세요.",
+            "No sound is coming from the microphone. Check its mute button and connection.",
+        )
     } else if code == ERROR_NOT_FOUND.to_hresult() || code == AUDCLNT_E_DEVICE_INVALIDATED {
-        "마이크를 찾을 수 없습니다. 연결을 확인하세요."
+        tr(
+            "마이크를 찾을 수 없습니다. 연결을 확인하세요.",
+            "Microphone not found. Check its connection.",
+        )
     } else {
-        return format!("마이크를 열지 못했습니다: {}", error.message());
+        return tr!("마이크를 열지 못했습니다: {}", "Couldn't open the microphone: {}", error.message());
     }
     .into()
 }

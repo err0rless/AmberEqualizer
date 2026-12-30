@@ -6,6 +6,7 @@ use eframe::egui::{
     Align, Area, ColorImage, Id, Label, Layout, Order, Rect, Response, RichText, UiBuilder,
     emath::TSTransform, pos2, vec2,
 };
+use eq_core::tr;
 
 use super::*;
 use crate::games::Game;
@@ -15,13 +16,15 @@ use crate::ui::motion::{self, Picture, Spring};
 use crate::ui::widgets::{Emphasis, Icon, button, tools};
 use crate::ui::{games, page, presets, settings};
 
-const PAGES: [(Page, Icon, &str); 5] = [
-    (Page::Sound, Icon::Equalizer, "소리"),
-    (Page::Volume, Icon::Output, "음량"),
-    (Page::Microphone, Icon::Mic, "마이크"),
-    (Page::Games, Icon::Game, "게임"),
-    (Page::Settings, Icon::Gear, "설정"),
-];
+fn pages() -> [(Page, Icon, &'static str); 5] {
+    [
+        (Page::Sound, Icon::Equalizer, tr("소리", "Sound")),
+        (Page::Volume, Icon::Output, tr("음량", "Volume")),
+        (Page::Microphone, Icon::Mic, tr("마이크", "Mic")),
+        (Page::Games, Icon::Game, tr("게임", "Games")),
+        (Page::Settings, Icon::Gear, tr("설정", "Settings")),
+    ]
+}
 
 /// Width of the list of presets.
 const LIST: f32 = 244.0;
@@ -81,8 +84,9 @@ impl App {
     }
 
     fn bar(&mut self, ui: &mut Ui, window: Rect) {
-        let [microphone, tabs, output] = chrome::places(window, PAGES.len());
-        chrome::tab_bar(ui, tabs, &mut self.page, &PAGES);
+        let pages = pages();
+        let [microphone, tabs, output] = chrome::places(window, pages.len());
+        chrome::tab_bar(ui, tabs, &mut self.page, &pages);
         self.microphone_end(ui, microphone);
         self.output_end(ui, output);
     }
@@ -90,27 +94,31 @@ impl App {
     /// Shows where the sound goes and opens the output dialog.
     fn output_end(&mut self, ui: &mut Ui, rect: Rect) {
         let device = self.output();
-        let name = device.map_or("장치 없음".into(), |d| d.name.clone());
+        let name = device.map_or(tr("장치 없음", "No device").into(), |d| d.name.clone());
         let mut label = name.clone();
         let latency = match (self.model.session.method, device) {
             (OutputMethod::Relay, Some(_)) if self.status.state == State::Relaying => {
-                format!("  ·  중계 {:.0} ms", self.status.latency_ms)
+                tr!(
+                    "  ·  중계 {:.0} ms",
+                    "  ·  relaying, {:.0} ms",
+                    self.status.latency_ms
+                )
             }
-            (OutputMethod::Relay, Some(_)) => "  ·  중계".into(),
+            (OutputMethod::Relay, Some(_)) => tr("  ·  중계", "  ·  relaying").into(),
             _ => String::new(),
         };
         label += &latency;
         let is_own = device.is_some_and(|d| self.model.session.outputs.is_own(d));
         if is_own {
-            label += "  ·  따로 설정";
+            label += tr("  ·  개별 설정", "  ·  own sound");
         }
         let is_broken = self.sound_notice().is_some();
         let enabled = self.model.session.enabled;
         let mut state = match (enabled, is_broken) {
-            (false, _) => "이퀄라이저 꺼짐",
-            (true, true) => "적용되지 않음",
-            (true, false) if is_own => "따로 설정",
-            (true, false) => "이퀄라이저 켜짐",
+            (false, _) => tr("이퀄라이저 꺼짐", "Equalizer off"),
+            (true, true) => tr("적용되지 않음", "Not working yet"),
+            (true, false) if is_own => tr("개별 설정 사용 중", "Own sound"),
+            (true, false) => tr("이퀄라이저 켜짐", "Equalizer on"),
         }
         .to_string();
         if enabled && !is_broken {
@@ -121,13 +129,16 @@ impl App {
             name: &name,
             label: &label,
             state: &state,
-            hint: "출력 설정 열기",
+            hint: tr("출력 설정 열기", "Open output setup"),
             is_broken,
-            switch: "이퀄라이저",
+            switch: tr("이퀄라이저", "Equalizer"),
             switch_hint: if self.page == Page::Sound {
-                "이퀄라이저 켜기/끄기 (Space)"
+                tr(
+                    "이퀄라이저 켜기/끄기 (Space)",
+                    "Turn the equalizer on or off (Space)",
+                )
             } else {
-                "이퀄라이저 켜기/끄기"
+                tr("이퀄라이저 켜기/끄기", "Turn the equalizer on or off")
             },
         };
         let response = chrome::end(ui, rect, &end, &mut self.model.session.enabled);
@@ -140,7 +151,10 @@ impl App {
     fn title(&mut self, ui: &mut Ui, rect: Rect) {
         let (name, description) = match self.model.preset() {
             Some(p) => (p.name.clone(), p.description.clone()),
-            None => ("저장하지 않은 설정".into(), String::new()),
+            None => (
+                tr("저장하지 않은 설정", "Unsaved settings").into(),
+                String::new(),
+            ),
         };
         let modified = self.model.is_modified();
         let row = rect.with_max_y(rect.top() + theme::CONTROL_HEIGHT + 2.0);
@@ -159,7 +173,7 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(row).layout(layout), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             if modified {
-                let note = RichText::new("수정됨").font(theme::semibold(13.0));
+                let note = RichText::new(tr("수정됨", "Edited")).font(theme::semibold(13.0));
                 ui.label(note.color(theme::WARNING));
             }
             let description = RichText::new(description).color(theme::MUTED).size(13.0);
@@ -173,14 +187,34 @@ impl App {
         ui.spacing_mut().item_spacing.x = 8.0;
         let session = &self.model.session;
         let differs = session.enabled && !session.profile.is_neutral();
-        let compare = button(ui, "원래 소리 듣기", Emphasis::Floating, differs)
-            .on_hover_text("누르고 있는 동안 보정 전 소리를 같은 음량으로 들려줍니다");
+        let compare = button(
+            ui,
+            tr("원래 소리 듣기", "Hear original"),
+            Emphasis::Floating,
+            differs,
+        )
+        .on_hover_text(tr(
+            "누르고 있는 동안 원래 소리를 같은 음량으로 들려줍니다",
+            "Hold to hear the original sound at the same volume",
+        ));
         self.comparing = compare.is_pointer_button_down_on();
         let can_revert = self.model.preset().is_some() && modified;
         let history = [
-            (Icon::Undo, "실행 취소 (Ctrl+Z)", self.model.can_undo()),
-            (Icon::Redo, "다시 실행 (Ctrl+Y)", self.model.can_redo()),
-            (Icon::Revert, "변경 모두 취소", can_revert),
+            (
+                Icon::Undo,
+                tr("실행 취소 (Ctrl+Z)", "Undo (Ctrl+Z)"),
+                self.model.can_undo(),
+            ),
+            (
+                Icon::Redo,
+                tr("다시 실행 (Ctrl+Y)", "Redo (Ctrl+Y)"),
+                self.model.can_redo(),
+            ),
+            (
+                Icon::Revert,
+                tr("변경 모두 취소", "Revert all changes"),
+                can_revert,
+            ),
         ];
         match tools(ui, &history) {
             Some(0) => self.undo(&ctx),
@@ -189,24 +223,40 @@ impl App {
                 let id = self.model.session.preset_id.clone().unwrap_or_default();
                 self.step(|m| m.select_preset(&id));
                 let undo = Some(ToastUndo::Edit(self.model.revision()));
-                self.notify(&ctx, "변경을 모두 취소했습니다", undo);
+                self.notify(
+                    &ctx,
+                    tr("변경을 모두 취소했습니다", "Reverted all changes"),
+                    undo,
+                );
             }
             None => {}
         }
         if self.model.can_overwrite() {
-            if button(ui, "저장", Emphasis::Primary, true)
+            if button(ui, tr("저장", "Save"), Emphasis::Primary, true)
                 .on_hover_text("Ctrl+S")
                 .clicked()
             {
                 self.save(&ctx);
             }
-            if button(ui, "새 이름으로 저장", Emphasis::Floating, true).clicked() {
+            if button(
+                ui,
+                tr("새 이름으로 저장", "Save as"),
+                Emphasis::Floating,
+                true,
+            )
+            .clicked()
+            {
                 self.ask_for_name();
             }
         } else if modified
-            && button(ui, "새 프리셋으로 저장", Emphasis::Primary, true)
-                .on_hover_text("Ctrl+S")
-                .clicked()
+            && button(
+                ui,
+                tr("새 프리셋으로 저장", "Save as new preset"),
+                Emphasis::Primary,
+                true,
+            )
+            .on_hover_text("Ctrl+S")
+            .clicked()
         {
             self.ask_for_name();
         }
@@ -280,7 +330,14 @@ impl App {
     pub(super) fn set_autostart(&mut self, ctx: &Context, on: bool) {
         let result = self.backend.set_autostart(on);
         self.autostart = self.backend.autostart();
-        self.report(ctx, "자동 시작을 바꾸지 못했습니다", result);
+        self.report(
+            ctx,
+            tr(
+                "자동 시작 설정을 바꾸지 못했습니다",
+                "Couldn't change automatic start",
+            ),
+            result,
+        );
     }
 
     pub(super) fn games_view(&mut self, ui: &mut Ui) {
@@ -309,7 +366,11 @@ impl App {
             Some(games::Action::Measure) => {
                 if let Some(measuring) = &mut self.measuring {
                     let result = measuring.start(&mut *self.backend);
-                    self.report(ui.ctx(), "측정을 시작하지 못했습니다", result);
+                    self.report(
+                        ui.ctx(),
+                        tr("측정을 시작하지 못했습니다", "Couldn't start measuring"),
+                        result,
+                    );
                 }
             }
             Some(games::Action::UseSuggestion(profile)) => self.use_suggestion(ui.ctx(), profile),
@@ -333,17 +394,28 @@ impl App {
         let Some(index) = games.list.iter().position(|g| g.program == program) else {
             return;
         };
-        let (name, enabled) = (games.list[index].name.clone(), games.enabled);
-        let (id, result) = self.model.store_preset(&format!("{name} 측정"), profile);
+        let (name, enabled) = (games.list[index].title().to_string(), games.enabled);
+        let (id, result) = self
+            .model
+            .store_preset(&tr!("{name} 측정", "{name} measured"), profile);
         let preset = self.model.library().get(&id).map(|p| p.name.clone());
         let preset = preset.unwrap_or_default();
         self.model.session.games.list[index].preset = id;
-        let failed = "프리셋을 추가했지만 아직 파일에 쓰지 못했습니다. 다시 시도합니다";
+        let failed = tr(
+            "프리셋을 추가했지만 아직 파일에 저장하지 못했습니다. 다시 시도합니다",
+            "The preset was added but isn't on disk yet. Trying again",
+        );
         if self.report(ctx, failed, result) {
             let text = if enabled {
-                format!("'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 사용합니다.")
+                tr!(
+                    "'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 자동으로 적용합니다.",
+                    "Saved '{preset}'. It will be used whenever this game runs."
+                )
             } else {
-                format!("'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고르세요.")
+                tr!(
+                    "'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고를 수 있습니다.",
+                    "Saved '{preset}'. You can pick it on the Sound page."
+                )
             };
             self.notify(ctx, text, None);
         }
@@ -352,15 +424,14 @@ impl App {
     fn add_game(&mut self, ctx: &Context, name: String, program: String) {
         let games = &mut self.model.session.games;
         if let Some(game) = games.find(&program) {
-            let text = format!("이미 목록에 있습니다: {}", game.name);
+            let text = tr!(
+                "이미 목록에 있습니다: {}",
+                "Already in the list: {}",
+                game.title()
+            );
             self.notify(ctx, text, None);
         } else {
-            let game = Game {
-                name,
-                program,
-                preset: "factory.fps".into(),
-                volumes: Default::default(),
-            };
+            let game = Game::new(name, program, "factory.fps".into());
             games.list.insert(0, game);
         }
     }
@@ -385,6 +456,12 @@ impl App {
                 self.check = Check::Idle;
             }
             Some(settings::Action::Autostart(on)) => self.set_autostart(ui.ctx(), on),
+            Some(settings::Action::Language(language)) => {
+                self.model.set_language(language);
+                // Written in the other one.
+                self.check = Check::Idle;
+                self.toast = None;
+            }
             Some(settings::Action::Credits) => self.open(Dialog::Credits),
         }
     }
@@ -400,7 +477,7 @@ impl App {
             let image = ColorImage::from_rgba_unmultiplied([size; 2], &logo.paint(size));
             (
                 logo,
-                ctx.load_texture(logo.name(), image, TextureOptions::LINEAR),
+                ctx.load_texture(format!("{logo:?}"), image, TextureOptions::LINEAR),
             )
         };
         self.logos = Logo::ALL.map(load).into();
@@ -465,7 +542,7 @@ impl App {
             Some(ToastUndo::Edit(_)) => self.undo(ctx),
             Some(ToastUndo::Deleted(id)) => {
                 let result = self.model.restore_deleted(&id);
-                self.report(ctx, "복원하지 못했습니다", result);
+                self.report(ctx, tr("복원하지 못했습니다", "Couldn't restore"), result);
             }
             None => {}
         }
@@ -492,7 +569,7 @@ fn message(ui: &mut Ui, toast: &Toast) -> Option<Response> {
                 ui.add(Label::new(&toast.text).wrap());
             });
             let undo = toast.undo.as_ref();
-            undo.map(|_| button(ui, "실행 취소", Emphasis::Normal, true))
+            undo.map(|_| button(ui, tr("실행 취소", "Undo"), Emphasis::Normal, true))
         })
         .inner
     });

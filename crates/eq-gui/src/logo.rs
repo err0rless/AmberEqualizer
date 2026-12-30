@@ -23,15 +23,6 @@ pub enum Logo {
 impl Logo {
     pub const ALL: [Self; 4] = [Self::Gem, Self::Split, Self::Ranges, Self::Ripples];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Gem => "깎은 보석",
-            Self::Split => "나뉜 유리",
-            Self::Ranges => "세 음역",
-            Self::Ripples => "번지는 소리",
-        }
-    }
-
     fn sheet(self) -> &'static [u8] {
         match self {
             Self::Gem => include_bytes!("../assets/logo/gem.png"),

@@ -33,6 +33,8 @@ const MINIMIZED: &str = "--minimized";
 
 fn main() -> eframe::Result {
     #[cfg(windows)]
+    eq_core::set_language(platform::language());
+    #[cfg(windows)]
     let _instance = if is_separate() {
         None
     } else {
@@ -44,7 +46,10 @@ fn main() -> eframe::Result {
     let result = run();
     #[cfg(windows)]
     if let Err(e) = &result {
-        platform::show_error(logo::NAME, &format!("시작하지 못했습니다: {e}"));
+        platform::show_error(
+            logo::NAME,
+            &eq_core::tr!("시작하지 못했습니다: {e}", "Couldn't start: {e}"),
+        );
     }
     result
 }

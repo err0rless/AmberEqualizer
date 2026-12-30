@@ -32,6 +32,7 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     devices.for_each(|d| d.has_apo = true);
                 }
                 "missing" => b.apo_installed = false,
+                "english" => {}
                 "broken" => b.log.borrow_mut().broken = true,
                 "long" => {
                     let name = "SteelSeries Sonar - Gaming(SteelSeries Sonar Virtual Audio Device)";
@@ -124,6 +125,10 @@ pub fn launch(
     let screen = Screen::new(pixels)?;
     let dir = std::env::temp_dir().join(format!("eq-app-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // Before anything has a name.
+    if words.split(',').any(|word| word.trim() == "english") {
+        eq_core::set_own_language(eq_core::Language::English);
+    }
     let ui = Ui::start(dir, system(words), |harness| {
         harness
             .with_size([width, height])

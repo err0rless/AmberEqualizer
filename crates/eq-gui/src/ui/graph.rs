@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Key, Pos2, Rangef, Rect,
     Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
-use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges};
+use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges, tr};
 
 use super::bands::{band_menu, kind_name, nudge};
 use super::clicks::double_clicked;
@@ -182,7 +182,13 @@ impl Graph {
         let id = ui.id().with("graph");
         // It has no use for the keyboard, the bands have.
         let response = ui.interact(places.canvas, id, Sense::CLICK | Sense::DRAG);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "주파수 응답 그래프"));
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Other,
+                true,
+                tr("주파수 응답 그래프", "Frequency response graph"),
+            )
+        });
         let scale = Scale { rect: places.plot };
         let touched = self.interact(ui, &response, scale, model);
         for index in 0..model.session.profile.bands.len() {
@@ -241,7 +247,7 @@ impl Graph {
                 band_menu(ui, model, index);
             }
             _ => {
-                if item(ui, "모두 0으로").clicked() {
+                if item(ui, tr("모두 0으로", "Set all to 0")).clicked() {
                     model.reset_gains();
                 }
             }
@@ -870,9 +876,9 @@ impl Painting<'_> {
             let value = if band.kind.has_gain() {
                 signed_db(band.gain_db)
             } else if band.kind == eq_core::FilterKind::Notch {
-                "제거".into()
+                tr("제거", "Removed").into()
             } else {
-                "자름".into()
+                tr("자름", "Cut").into()
             };
             let color = |at: Pos2| {
                 if is_marked && band.enabled {
@@ -912,10 +918,10 @@ impl Painting<'_> {
         }
         // Rough guide for people who do not think in frequencies.
         for (low, high, name) in [
-            (24.0, 150.0, "저음·폭발음"),
-            (300.0, 1900.0, "목소리"),
-            (2100.0, 5000.0, "발소리"),
-            (7000.0, 20_000.0, "고음"),
+            (24.0, 150.0, tr("저음·폭발음", "Bass, explosions")),
+            (300.0, 1900.0, tr("목소리", "Voices")),
+            (2100.0, 5000.0, tr("발소리", "Footsteps")),
+            (7000.0, 20_000.0, tr("고음", "Treble")),
         ] {
             let (left, right) = (self.scale.x(low), self.scale.x(high));
             let y = bottom + NAMES;
@@ -928,7 +934,10 @@ impl Painting<'_> {
         }
         if self.profile.bands.is_empty() {
             let at = rect.center() - vec2(0.0, 24.0);
-            let hint = "더블클릭하면 조절점이 추가됩니다";
+            let hint = tr(
+                "더블클릭하면 조절점이 생깁니다",
+                "Double-click to add a point",
+            );
             let font = theme::regular(14.0);
             text(
                 &painter,

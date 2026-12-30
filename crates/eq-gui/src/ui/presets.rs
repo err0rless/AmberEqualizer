@@ -6,7 +6,7 @@ use eframe::egui::{
     Align2, Color32, CornerRadius, Id, Popup, Rect, RectAlign, Response, ScrollArea, Sense, Shape,
     Stroke, Tooltip, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
-use eq_core::{Category, Preset, Profile};
+use eq_core::{Category, Preset, Profile, tr};
 
 use super::glass::{self, Look};
 use super::menus::{context_menu, danger, item, separator, show};
@@ -40,17 +40,27 @@ pub fn panel(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
         ui.painter(),
         pos2(rect.left() + 20.0, middle),
         Align2::LEFT_CENTER,
-        "프리셋",
+        tr("프리셋", "Presets"),
         theme::semibold(17.0),
         theme::TEXT,
     );
     let size = theme::CONTROL_HEIGHT;
     let mut right = rect.right() - 10.0;
     for (icon, name, what) in [
-        (Icon::Plus, "현재 설정을 새 프리셋으로 저장", Action::New),
+        (
+            Icon::Plus,
+            tr(
+                "현재 설정을 새 프리셋으로 저장",
+                "Save current settings as a new preset",
+            ),
+            Action::New,
+        ),
         (
             Icon::Import,
-            "가져오기 (Equalizer APO, AutoEq)",
+            tr(
+                "가져오기 (Equalizer APO, AutoEq)",
+                "Import (Equalizer APO, AutoEq)",
+            ),
             Action::Import,
         ),
     ] {
@@ -95,9 +105,9 @@ fn rows(ui: &mut Ui, model: &Model, action: &mut Option<Action>) {
         for (category, presets) in model.preset_groups() {
             let title = match category {
                 None => "",
-                Some(Category::User) => "내 프리셋",
-                Some(Category::Game) => "게임",
-                Some(Category::Music) => "음악",
+                Some(Category::User) => tr("내 프리셋", "My presets"),
+                Some(Category::Game) => tr("게임", "Games"),
+                Some(Category::Music) => tr("음악", "Music"),
             };
             section(ui, model, title, &presets, &mut selected, action);
         }
@@ -153,7 +163,10 @@ fn section(
     if presets.is_empty() {
         line(
             22.0,
-            "소리를 조절한 뒤 +로 저장하세요",
+            tr(
+                "소리를 조절한 뒤 +를 눌러 저장하세요",
+                "Shape the sound, then save it with +",
+            ),
             theme::regular(12.0),
         );
     }
@@ -216,7 +229,7 @@ fn row(ui: &mut Ui, model: &Model, preset: &Preset) -> (Rect, Option<Action>) {
         let center = pos2(rect.right() - 20.0, rect.center().y);
         let button = Rect::from_center_size(center, vec2(30.0, 30.0));
         let dots = ui.interact(button, menu_id(&response).with("button"), Sense::click());
-        let label = format!("{} 메뉴", preset.name);
+        let label = tr!("{} 메뉴", "Menu of {}", preset.name);
         dots.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
         let touch = Touch::of(ui, &dots);
         ui.painter().circle_filled(center, 14.0, touch.fill());
@@ -256,18 +269,18 @@ fn menu_id(row: &Response) -> Id {
 
 fn menu_items(ui: &mut Ui, preset: &Preset, action: &mut Option<Action>) {
     let id = || preset.id.clone();
-    if preset.is_user() && item(ui, "이름 변경").clicked() {
+    if preset.is_user() && item(ui, tr("이름 변경", "Rename")).clicked() {
         *action = Some(Action::Rename(id()));
     }
-    if item(ui, "복제").clicked() {
+    if item(ui, tr("복제", "Duplicate")).clicked() {
         *action = Some(Action::Duplicate(id()));
     }
-    if item(ui, "내보내기").clicked() {
+    if item(ui, tr("내보내기", "Export")).clicked() {
         *action = Some(Action::Export(id()));
     }
     if preset.is_user() {
         separator(ui);
-        if danger(ui, "삭제").clicked() {
+        if danger(ui, tr("삭제", "Delete")).clicked() {
             *action = Some(Action::Delete(id()));
         }
     }

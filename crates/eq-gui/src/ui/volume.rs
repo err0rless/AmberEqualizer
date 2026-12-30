@@ -5,6 +5,7 @@ use eframe::egui::{
     vec2,
 };
 use eq_audio::{Device, Level, Master, SYSTEM_SOUNDS};
+use eq_core::tr;
 
 use super::menus::{noted_choice, picker};
 use super::page::{caption, cell, column, footnote, group, heading, note, separator};
@@ -37,6 +38,8 @@ pub struct Row<'a> {
     /// It is playing, or could at any moment.
     pub is_active: bool,
     pub state: &'static str,
+    /// The state is about a call.
+    pub in_call: bool,
     pub is_game: bool,
     pub is_caller: bool,
 }
@@ -74,7 +77,7 @@ pub struct View<'a> {
 /// A name for a program that has none.
 pub fn plain_name(program: &str) -> String {
     if program == SYSTEM_SOUNDS {
-        return "Windows 알림음".into();
+        return tr("Windows 알림음", "Windows sounds").into();
     }
     let stem = program.rsplit_once('.').map_or(program, |(stem, _)| stem);
     let mut letters = stem.chars();
@@ -87,8 +90,17 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
     let mut action = None;
     column(
         ui,
-        "음량",
-        |ui| forget = view.has_own && button(ui, "평소 음량으로", Emphasis::Normal, true).clicked(),
+        tr("음량", "Volume"),
+        |ui| {
+            forget = view.has_own
+                && button(
+                    ui,
+                    tr("평소 음량으로", "Back to usual volumes"),
+                    Emphasis::Normal,
+                    true,
+                )
+                .clicked()
+        },
         |ui| {
             if let Some(master) = &view.master {
                 group(ui, "master", |ui| {
@@ -97,12 +109,20 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
                     {
                         action = Some(Action::Master(level));
                     }
-                    if let Some(id) = devices(ui, "출력 장치", &view.outputs, "이퀄라이저 없음")
-                    {
+                    if let Some(id) = devices(
+                        ui,
+                        tr("출력 장치", "Output device"),
+                        &view.outputs,
+                        tr("이퀄라이저 없음", "no equalizer"),
+                    ) {
                         action = Some(Action::Output(id));
                     }
-                    if let Some(id) = devices(ui, "입력 장치", &view.inputs, "소음 제거 없음")
-                    {
+                    if let Some(id) = devices(
+                        ui,
+                        tr("입력 장치", "Input device"),
+                        &view.inputs,
+                        tr("소음 제거 없음", "no noise removal"),
+                    ) {
                         action = Some(Action::Input(id));
                     }
                 });
@@ -115,7 +135,10 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
                     cell(ui, |ui| {
                         note(
                             ui,
-                            "소리를 내는 프로그램이 아직 없습니다. 게임이나 음악을 켜면 여기에 나타납니다.",
+                            tr(
+                                "지금 소리를 내는 프로그램이 없습니다. 게임이나 음악을 켜면 여기에 나타납니다.",
+                                "No program is playing yet. Start a game or music and it appears here.",
+                            ),
                         );
                     });
                 }
@@ -145,16 +168,25 @@ pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
 fn explanation(view: &View) -> (String, &'static str) {
     match view.game {
         Some(game) => (
-            format!("{game} 음량"),
-            "지금 바꾸는 음량은 이 게임에만 기억합니다. 게임을 끄면 평소 음량으로 돌아갑니다.",
+            tr!("{game} 음량", "Volumes for {game}"),
+            tr(
+                "지금 바꾸는 음량은 이 게임에만 저장합니다. 게임을 끄면 평소 음량으로 돌아갑니다.",
+                "What you change now is remembered for this game only. Closing it brings back your usual volumes.",
+            ),
         ),
         None if view.follows_games => (
-            "평소 음량".into(),
-            "게임을 켠 동안 바꾼 음량은 그 게임에만 기억하고, 게임을 끄면 평소 음량으로 돌아갑니다.",
+            tr("평소 음량", "Usual volumes").into(),
+            tr(
+                "게임 중에 바꾼 음량은 그 게임에만 저장하고, 게임을 끄면 평소 음량으로 돌아갑니다.",
+                "Volumes that you change during a game are remembered for that game. Closing it brings back your usual ones.",
+            ),
         ),
         None => (
-            "평소 음량".into(),
-            "게임마다 음량을 따로 기억하려면 게임 화면에서 자동 전환을 켜세요.",
+            tr("평소 음량", "Usual volumes").into(),
+            tr(
+                "게임마다 음량을 따로 저장하려면 게임 화면에서 자동 전환을 켜세요.",
+                "To remember volumes for each game, turn on automatic switching on the Games page.",
+            ),
         ),
     }
 }
@@ -166,6 +198,7 @@ struct Fader<'a> {
     /// Stands before what a control does.
     name: &'a str,
     state: &'a str,
+    in_call: bool,
     level: Level,
     /// Something may be heard.
     is_active: bool,
@@ -183,14 +216,15 @@ impl<'a> Fader<'a> {
     fn of_windows(master: &'a Master, has_picker: bool) -> Self {
         Self {
             picture: Picture::Icon(Icon::Output),
-            title: "Windows 음량",
-            name: "Windows 전체",
+            title: tr("Windows 음량", "Windows volume"),
+            name: tr("Windows 전체", "Windows"),
             // The picker below says where.
             state: if has_picker {
-                "모든 프로그램에 적용"
+                tr("모든 프로그램에 적용", "For all programs")
             } else {
                 &master.device
             },
+            in_call: false,
             level: master.level,
             is_active: true,
             peak: None,
@@ -206,6 +240,7 @@ impl<'a> Fader<'a> {
             title: &row.name,
             name: &row.name,
             state: row.state,
+            in_call: row.in_call,
             level: row.level,
             is_active: row.is_active,
             peak: Some(row.peak),
@@ -229,7 +264,7 @@ fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
             ui.set_min_size(size);
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.add(Label::new(RichText::new(row.title).font(theme::semibold(14.0))).truncate());
-            let color = if row.state.starts_with("통화") {
+            let color = if row.in_call {
                 theme::ACCENT
             } else {
                 theme::MUTED
@@ -239,15 +274,15 @@ fn fader(ui: &mut Ui, row: &Fader) -> Option<Level> {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(11.0);
             let (icon, label) = if level.muted {
-                (Icon::Muted, format!("{} 음소거 해제", row.name))
+                (Icon::Muted, tr!("{} 음소거 해제", "Unmute {}", row.name))
             } else {
-                (Icon::Output, format!("{} 음소거", row.name))
+                (Icon::Output, tr!("{} 음소거", "Mute {}", row.name))
             };
             if icon_button(ui, icon, &label, true).clicked() {
                 level.muted ^= true;
             }
-            percent(ui, &mut level, &format!("{} 퍼센트", row.name));
-            let label = format!("{} 음량", row.name);
+            percent(ui, &mut level, &tr!("{} 퍼센트", "{} percent", row.name));
+            let label = tr!("{} 음량", "{} volume", row.name);
             let response = slider(ui, &mut level.volume, &label, row.is_active && !level.muted);
             if response.changed() {
                 level.muted = false;
@@ -277,7 +312,9 @@ fn devices(ui: &mut Ui, title: &str, devices: &Devices, lack: &str) -> Option<St
         ui.label(RichText::new(title).font(theme::semibold(14.0)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(14.0);
-            let name = devices.chosen.map_or("장치 고르기", |d| &d.name);
+            let name = devices
+                .chosen
+                .map_or(tr("장치 선택", "Choose a device"), |d| &d.name);
             // Without any there is no difference to tell.
             let some_have_it = devices.all.iter().any(|d| d.has_apo);
             picker(ui, &format!("Windows {title}"), name, 300.0, |ui| {
@@ -331,11 +368,17 @@ fn picture(ui: &mut Ui, picture: &Picture) {
 }
 
 fn calls(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
-    let text = format!(
-        "Discord나 카카오톡이 마이크를 쓰는 동안 고른 프로그램을 {:.0}%로 줄이고, 통화가 끝나면 되돌립니다.",
+    let text = tr!(
+        "Discord나 카카오톡이 마이크를 쓰는 동안 고른 프로그램의 음량을 {:.0}%로 줄이고, 통화가 끝나면 되돌립니다.",
+        "Lowers the programs you choose to {:.0}% while Discord or KakaoTalk uses the microphone, and restores them after the call.",
         DURING_CALLS * 100.0
     );
-    heading(ui, "통화할 때 줄이기", &text, |_| {});
+    heading(
+        ui,
+        tr("통화할 때 줄이기", "Lower during calls"),
+        &text,
+        |_| {},
+    );
     if view.quiet.is_empty() {
         return;
     }
@@ -343,7 +386,7 @@ fn calls(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (program, name, on) in &view.quiet {
-            let label = format!("통화할 때 {name} 줄이기");
+            let label = tr!("통화할 때 {name} 줄이기", "Lower {name} during calls");
             if chip(ui, name, *on, &label).clicked() {
                 *action = Some(Action::Quiet(program.clone(), !on));
             }

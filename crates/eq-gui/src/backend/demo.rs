@@ -4,6 +4,7 @@
 use super::*;
 use crate::measuring::Stage;
 use eq_audio::{Channel, State};
+use eq_core::tr;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -98,7 +99,7 @@ impl DemoBackend {
                     channel("Spotify.exe", 0.5, 0.3),
                 ],
                 master: Some(eq_audio::Master {
-                    device: "헤드폰(FiiO K11)".into(),
+                    device: tr("헤드폰(FiiO K11)", "Headphones (FiiO K11)").into(),
                     level: Level {
                         volume: 0.5,
                         muted: false,
@@ -112,12 +113,27 @@ impl DemoBackend {
         Self {
             log: Rc::new(RefCell::new(log)),
             devices: vec![
-                device("a", "헤드폰(FiiO K11)", true),
-                device("b", "스피커(Realtek(R) Audio)", false),
+                device("a", tr("헤드폰(FiiO K11)", "Headphones (FiiO K11)"), true),
+                device(
+                    "b",
+                    tr("스피커(Realtek(R) Audio)", "Speakers (Realtek(R) Audio)"),
+                    false,
+                ),
             ],
             microphones: vec![
-                device("m.{mic}", "마이크(fifine Microphone)", true),
-                device("n.{cam}", "마이크(HD Webcam)", false),
+                device(
+                    "m.{mic}",
+                    tr(
+                        "마이크(fifine Microphone)",
+                        "Microphone (fifine Microphone)",
+                    ),
+                    true,
+                ),
+                device(
+                    "n.{cam}",
+                    tr("마이크(HD Webcam)", "Microphone (HD Webcam)"),
+                    false,
+                ),
             ],
             apo_installed: true,
             import: None,
@@ -285,7 +301,11 @@ impl Backend for DemoBackend {
         let is_running = self.log.borrow().running.iter().any(|p| p == name);
         Ok(Box::new(DemoJob(std::thread::spawn(move || {
             if !is_running {
-                return Err("게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.".into());
+                return Err(tr(
+                    "게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.",
+                    "The game isn't running. Start it first.",
+                )
+                .into());
             }
             let mut samples = Vec::new();
             for i in 0.. {
@@ -383,7 +403,7 @@ impl Backend for DemoBackend {
 
     fn open_programs(&self) -> Vec<OpenProgram> {
         vec![OpenProgram {
-            title: "새 게임".into(),
+            title: tr("새 게임", "New game").into(),
             name: "NewGame.exe".into(),
         }]
     }
