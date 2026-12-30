@@ -1,8 +1,9 @@
 //! What moves comes to rest soon, and is in nobody's way until then.
 
-use eframe::egui::{Color32, Shape, epaint::Primitive};
+use eframe::egui::{Color32, ScrollArea, Sense, Shape, epaint::Primitive};
 
 use super::*;
+use crate::ui::widgets::endless;
 
 /// A system on which everything works and nothing can be heard.
 fn quiet(name: &str, setup: impl FnOnce(&mut DemoBackend)) -> Ui {
@@ -368,6 +369,12 @@ fn the_list_shows_what_was_chosen_but_not_after_a_click() {
     ui.run();
     assert_eq!(selected(&mut ui), "factory.pop");
     assert_eq!(ui.preset("팝"), at);
+    // It makes room for it once the pointer has gone.
+    let graph = ui.center("주파수 응답 그래프");
+    ui.event(Event::PointerMoved(graph));
+    ui.run();
+    ui.run();
+    assert!(ui.preset("팝").y < at.y - 20.0);
 
     // A game, the tray or an undo may choose any of them.
     let last = ui.app().model.library().iter().last().unwrap();
@@ -378,6 +385,50 @@ fn the_list_shows_what_was_chosen_but_not_after_a_click() {
     ui.run();
     ui.run();
     assert!(ui.preset(&name).y < end - 30.0);
+}
+
+#[test]
+fn a_list_that_goes_on_ends_with_a_faint_row() {
+    // The edge may cut the last row anywhere.
+    for (height, rows) in (0..19)
+        .map(|i| (150.0 + 2.0 * i as f32, 20))
+        .chain([(200.0, 5)])
+    {
+        let mut harness = Harness::builder().build_ui(move |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            endless(ui, ScrollArea::vertical().max_height(height), |ui| {
+                for _ in 0..rows {
+                    let (rect, _) = ui.allocate_exact_size(vec2(80.0, 38.0), Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+                }
+            });
+        });
+        // With how far each row goes beyond the end of the list.
+        let opacity = |harness: &mut Harness| -> Vec<(f32, u8)> {
+            harness.run_steps(40);
+            let margin = harness.ctx.style().visuals.clip_rect_margin;
+            let shapes = harness.output().shapes.iter();
+            let rows = shapes.filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(row) if row.rect.width() == 80.0 => {
+                    let end = clipped.clip_rect.bottom() - margin;
+                    Some((row.rect.bottom() - end, row.fill.a()))
+                }
+                _ => None,
+            });
+            rows.collect()
+        };
+        let found = opacity(&mut harness);
+        let is_faint = |(_, a): &&(f32, u8)| (36..230).contains(a);
+        let faint = found.iter().filter(is_faint).count();
+        assert_eq!(faint > 0, rows > 5, "{height}: {found:?}");
+        assert!(found.iter().filter(|(_, a)| *a > 250).count() >= 2);
+
+        // What can be clicked is clear.
+        harness.hover_at(pos2(40.0, 60.0));
+        for (beyond, a) in opacity(&mut harness) {
+            assert!(beyond > 0.0 || a > 250, "{height}: {beyond} {a}");
+        }
+    }
 }
 
 #[test]

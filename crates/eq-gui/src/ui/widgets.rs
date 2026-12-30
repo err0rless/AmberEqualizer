@@ -45,17 +45,23 @@ impl Touch {
 
 /// Shows a list that scrolls. Its rows dissolve where it goes on.
 pub fn endless<R>(ui: &mut Ui, list: ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> R {
-    const FADE: f32 = 34.0;
+    /// More than the height of a row, so one is always seen on its way out.
+    const FAR: f32 = 52.0;
+    /// The pointer brings the scroll bar. Every row that is not cut off is clear then.
+    const NEAR: f32 = 18.0;
     let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
     let start = ctx.graphics_mut(|graphics| graphics.entry(layer).next_idx());
     let output = list.show(ui, add);
     let shown = output.inner_rect;
     let above = output.state.offset.y;
     let below = output.content_size.y - shown.height() - above;
+    let has_pointer = ui.rect_contains_pointer(shown);
+    let near = motion::on(&ctx, output.id.with("near"), has_pointer, Spring::QUICK);
+    let fade = lerp(FAR..=NEAR, near);
     let clarity = |y: f32| {
         let edge = |distance: f32, hidden: f32| {
-            let whole = 1.0 - (hidden / FADE).clamp(0.0, 1.0);
-            (distance / FADE + whole).clamp(0.0, 1.0)
+            let whole = 1.0 - (hidden / fade).clamp(0.0, 1.0);
+            (distance / fade + whole).clamp(0.0, 1.0)
         };
         edge(y - shown.top(), above) * edge(shown.bottom() - y, below)
     };

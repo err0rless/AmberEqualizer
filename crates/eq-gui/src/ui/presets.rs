@@ -75,10 +75,15 @@ pub fn panel(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
 
 /// The preset that the list has shown last.
 #[derive(Clone)]
-struct Chosen(Option<String>);
+struct Chosen {
+    id: Option<String>,
+    /// It may still lie at the edge.
+    was_clicked: bool,
+}
 
 fn rows(ui: &mut Ui, model: &Model, action: &mut Option<Action>) {
-    let width = ui.max_rect().width() - INSET;
+    let place = ui.max_rect();
+    let width = place.width() - INSET;
     let id = ui.id().with("rows");
     let list = ScrollArea::vertical().auto_shrink([false, false]);
     endless(ui, list, |ui| {
@@ -96,24 +101,34 @@ fn rows(ui: &mut Ui, model: &Model, action: &mut Option<Action>) {
             };
             section(ui, model, title, &presets, &mut selected, action);
         }
+        // It may also be chosen by a game, the tray or an undo.
+        let present = &model.session.preset_id;
+        let last: Option<Chosen> = ui.data(|data| data.get_temp(id));
+        let is_new = last.as_ref().is_none_or(|last| last.id != *present);
+        // As long as the pointer is there, the next click would hit another row.
+        let is_free = !ui.rect_contains_pointer(place) && !Popup::is_any_open(ui.ctx());
+        let was_clicked = !is_new && last.is_some_and(|last| last.was_clicked);
         if let Some(rect) = selected {
             let to_list = top.to_vec2();
             let pill = motion::slide(ui.ctx(), id.with("pill"), rect.translate(-to_list));
             let round = CornerRadius::from(ROW_HEIGHT / 2.0);
             let pill = Shape::rect_filled(pill.translate(to_list), round, theme::FILL_HOVER);
             ui.painter().set(slot, pill);
-            // It may have been chosen by a game, the tray or an undo.
-            let last: Option<Chosen> = ui.data(|data| data.get_temp(id));
-            if last.is_none_or(|last| last.0 != model.session.preset_id) {
-                ui.scroll_to_rect(rect.expand(0.6 * ROW_HEIGHT), None);
+            if is_new || was_clicked && is_free {
+                ui.scroll_to_rect(rect.expand(ROW_HEIGHT), None);
             }
         }
-        // After a click nothing scrolls, as the next one would hit another row.
         let chosen = match action {
-            Some(Action::Select(id)) => Some(id.clone()),
-            _ => model.session.preset_id.clone(),
+            Some(Action::Select(id)) => Chosen {
+                id: Some(id.clone()),
+                was_clicked: true,
+            },
+            _ => Chosen {
+                id: present.clone(),
+                was_clicked: was_clicked && !is_free,
+            },
         };
-        ui.data_mut(|data| data.insert_temp(id, Chosen(chosen)));
+        ui.data_mut(|data| data.insert_temp(id, chosen));
     });
 }
 

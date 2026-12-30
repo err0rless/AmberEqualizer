@@ -52,7 +52,8 @@ pub fn show(popup: Popup, add: impl FnOnce(&mut Ui)) {
 
 /// How high the list may be. What does not fit scrolls.
 fn longest(window: Rect, from: Rect) -> f32 {
-    const MOST_ITEMS: f32 = 12.5;
+    /// The last one is faint and shows that there are more.
+    const MOST_ITEMS: f32 = 12.9;
     let room = if from.is_positive() {
         // It stays above or below its button.
         (from.top() - window.top()).max(window.bottom() - from.bottom()) - GAP
