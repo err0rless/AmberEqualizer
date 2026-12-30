@@ -26,7 +26,7 @@ Write both languages at the place of use, with `tr` or `tr!` ([conventions.md](c
 
 ## Adding a built-in preset
 
-Add it to `factory_presets()` in [preset.rs](../../crates/eq-core/src/preset.rs).
+Add it to `factory_presets()` in [factory.rs](../../crates/eq-core/src/preset/factory.rs).
 
 - Only use [values with a source and an open license](../features/equalizer.md#sources-of-the-built-in-presets), and end the description with ` · source`.
 - Sessions and the list of games store the `factory.*` ids, so never rename one or reuse it with another meaning.
