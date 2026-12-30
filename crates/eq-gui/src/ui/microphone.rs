@@ -205,7 +205,7 @@ fn suppression(ui: &mut Ui, mic: &mut Microphone) {
         heading(
             ui,
             "소음 제거",
-            "키보드, 마우스, 선풍기, 울림을 지웁니다.",
+            "키보드, 마우스, 선풍기, 울림을 지웁니다. Discord의 소음 제거는 꺼 두세요.",
             |ui| {
                 ui.label(RichText::new(percent).font(theme::semibold(15.0)));
             },
@@ -224,7 +224,7 @@ fn only_me(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<A
     card(ui, |ui| {
         let enrolled = mic.voice.print.is_some();
         let text = if enrolled {
-            "내 목소리가 등록되어 있습니다. 다른 사람이 말하면 소리를 막습니다."
+            "내가 말하지 않을 때 다른 사람 소리를 막습니다. 동시에 말하거나 목소리가 비슷하면 들릴 수 있습니다."
         } else {
             "옆 사람 목소리를 막습니다. 먼저 내 목소리를 한 번 들려주세요."
         };
