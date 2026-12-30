@@ -39,6 +39,7 @@ Linux와 Windows 빌드는 대상 폴더가 달라(`target`, `target/windows`) �
 | 하드웨어 시험 | 확인하는 것 |
 | --- | --- |
 | `plugin_exchanges` | 실제 DLL과 앱 사이의 마이크 교환. 오디오 장치는 쓰지 않음 |
+| `measures_gaps` | 실제 신경망으로 처리할 때 마이크가 끊기는 횟수. 기본 10초, `RUST_EQ_SECONDS`로 바꿈 |
 | `the_volume_of_a_program` | 프로그램별 음량 변경 |
 | `only_the_sound_of` | 한 프로그램의 소리만 녹음 |
 | `relay_applies_the_curve` | 중계 방식. 출력 장치 두 개 필요 |

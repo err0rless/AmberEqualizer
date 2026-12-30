@@ -221,6 +221,8 @@ impl Backend for DemoBackend {
             streams: active as usize,
             input_peak: if active { 0.2 } else { 0.0 },
             output_peak: if active { 0.15 } else { 0.0 },
+            gaps: 0,
+            delay: 0.01,
         };
         (status, VoiceStatus::default())
     }

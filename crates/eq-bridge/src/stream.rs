@@ -4,8 +4,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::protocol::{Section, Sender};
 
-/// Time the app has to return a block, in blocks of the audio engine.
-const DELAY_BLOCKS: usize = 2;
+/// The app is woken for every block and needs a few milliseconds for it. Blocks of
+/// this length leave enough time until the next one, shorter ones do not.
+const BLOCKS_PER_SECOND: usize = 100;
+/// If the app misses the next block twice within this time, it gets one more.
+const PATIENCE_MS: u64 = 60_000;
 const FADE_SECONDS: f32 = 0.008;
 /// Longest time between two instances that get the same block. The clock moves in
 /// steps of up to 16 ms, and one may fall between the two.
@@ -24,7 +27,15 @@ fn is_silent(audio: &[f32]) -> bool {
 pub struct Stream {
     sender: Option<Sender>,
     sample_rate: u32,
+    /// Time the app has to return a block, in samples.
     delay: usize,
+    /// It gets one block more than usual.
+    extended: bool,
+    /// Whether the app has delivered, and how many blocks it is late since then.
+    delivers: bool,
+    late: usize,
+    /// When the app was last late by a single block.
+    last_miss: Option<u64>,
     /// Share of the processed and the original signal in the output.
     processed: f32,
     original: f32,
@@ -32,7 +43,8 @@ pub struct Stream {
     last_time: u64,
     last_input: Vec<f32>,
     last_output: Vec<f32>,
-    scratch: Vec<f32>,
+    /// The last processed block, or its echo while the app is late.
+    wet: Vec<f32>,
 }
 
 impl Stream {
@@ -41,19 +53,50 @@ impl Stream {
             sender: None,
             sample_rate,
             delay: 0,
+            extended: false,
+            delivers: false,
+            late: 0,
+            last_miss: None,
             processed: 0.0,
             original: 0.0,
             last_caller: 0,
             last_time: 0,
             last_input: Vec::with_capacity(block),
             last_output: Vec::with_capacity(block),
-            scratch: Vec::with_capacity(block),
+            wet: Vec::with_capacity(block),
         }
     }
 
     /// Whether `input` is the block that another instance just delivered.
     fn repeats(&self, input: &[f32], now: u64) -> bool {
         now.saturating_sub(self.last_time) <= SAME_BLOCK_MS && self.last_input == input
+    }
+
+    /// Waits for at least as many blocks as the app needs. Never goes back: that
+    /// would skip sound.
+    fn extend_delay(&mut self, block: usize) {
+        let enough = block * BLOCKS_PER_SECOND >= self.sample_rate as usize;
+        let blocks = if enough && !self.extended { 1 } else { 2 };
+        self.delay = self.delay.max(block * blocks);
+    }
+
+    /// Keeps count of the gaps. Returns true if the app needs more time, which is
+    /// only the case if that would have helped: not if it hangs or starts again.
+    fn is_too_slow(&mut self, section: &Section, ready: bool, now: u64) -> bool {
+        if !ready {
+            self.late += self.delivers as usize;
+            if self.late == 1 {
+                section.count_gap();
+            }
+            return false;
+        }
+        self.delivers = true;
+        if std::mem::take(&mut self.late) != 1 || self.extended {
+            return false;
+        }
+        let last = self.last_miss.replace(now);
+        self.extended = last.is_some_and(|last| now.saturating_sub(last) < PATIENCE_MS);
+        self.extended
     }
 
     fn process(&mut self, caller: usize, section: &Section, now: u64, audio: &mut [f32]) {
@@ -72,30 +115,39 @@ impl Stream {
             let app = section.app_alive(now);
             self.original = if app { 0.0 } else { 1.0 };
             self.processed = 0.0;
+            self.delivers = false;
+            self.late = 0;
         }
         // Without a free slot the microphone stays unprocessed.
-        let Some(sender) = &mut self.sender else {
+        let Some(mut sender) = self.sender else {
             self.last_output.clone_from(&self.last_input);
             return;
         };
-        self.delay = self.delay.max(audio.len() * DELAY_BLOCKS);
-        let delay = self.delay as u64;
+        self.extend_delay(audio.len());
         sender.send(section, audio, now);
+        self.sender = Some(sender);
 
-        self.scratch.resize(audio.len(), 0.0);
-        let ready = sender.processed(section, delay, &mut self.scratch);
+        self.wet.resize(audio.len(), 0.0);
+        let ready = sender.processed(section, self.delay as u64, &mut self.wet);
         let alive = section.app_alive(now);
-        sender.original(section, delay, audio);
+        if !alive {
+            self.delivers = false;
+            self.late = 0;
+        } else if self.is_too_slow(section, ready, now) {
+            self.extend_delay(audio.len());
+            sender.processed(section, self.delay as u64, &mut self.wet);
+        }
+        sender.announce_delay(section, self.delay as u64);
+        sender.original(section, self.delay as u64, audio);
         // While the app is merely late, silence is better than a noise burst.
         let processed_goal = if alive && ready { 1.0 } else { 0.0 };
         let original_goal = if alive { 0.0 } else { 1.0 };
         if !ready {
-            // Nothing to fade out from.
-            self.processed = 0.0;
-            self.scratch.fill(0.0);
+            // Backwards, the last block goes on without a click while it fades.
+            self.wet.reverse();
         }
         let step = 1.0 / (FADE_SECONDS * self.sample_rate as f32);
-        for (x, wet) in audio.iter_mut().zip(&self.scratch) {
+        for (x, wet) in audio.iter_mut().zip(&self.wet) {
             self.processed += (processed_goal - self.processed).clamp(-step, step);
             self.original += (original_goal - self.original).clamp(-step, step);
             // The other side is not trusted to deliver numbers.
@@ -207,6 +259,12 @@ mod tests {
         section: Box<Section>,
         receiver: Option<Receiver>,
         app: bool,
+        /// The app needs until after the next block.
+        slow: bool,
+        /// What the app does to the signal.
+        volume: f32,
+        /// Blocks between input and output.
+        delay: usize,
         /// The microphone is switched off.
         muted: bool,
         now: u64,
@@ -220,6 +278,9 @@ mod tests {
                 section: Section::boxed(),
                 receiver: None,
                 app,
+                slow: false,
+                volume: -1.0,
+                delay: 1,
                 muted: false,
                 now: 1000,
                 n: 0,
@@ -253,10 +314,10 @@ mod tests {
                 if self.receiver.is_none() {
                     self.receiver = Receiver::open(&self.section, 0, self.now);
                 }
-                if let Some(rx) = &mut self.receiver {
+                if let (false, Some(rx)) = (self.slow, &mut self.receiver) {
                     let mut audio = Vec::new();
                     rx.receive(&self.section, &mut audio);
-                    audio.iter_mut().for_each(|x| *x = -*x);
+                    audio.iter_mut().for_each(|x| *x *= self.volume);
                     rx.send_back(&self.section, &audio);
                 }
             }
@@ -266,7 +327,7 @@ mod tests {
         /// The delayed input, multiplied by `gain`.
         fn assert_output(&self, output: &[f32], gain: f32) {
             for (i, x) in output.iter().enumerate() {
-                let n = self.n - BLOCK + i - BLOCK * DELAY_BLOCKS;
+                let n = self.n - BLOCK + i - BLOCK * self.delay;
                 assert!((x - Self::sample(n) * gain).abs() < 1e-5);
             }
         }
@@ -303,17 +364,95 @@ mod tests {
         let mut rig = Rig::new(true);
         let mut tap = Tap::new(1);
         for i in 0..60 {
-            // The app stays alive but skips work in between.
-            let receiver = (i % 7 == 3).then(|| rig.receiver.take()).flatten();
+            // The app removes everything, but it is late in between.
+            rig.slow = i % 7 == 3;
+            rig.volume = 0.0;
             let out = rig.block(&mut [&mut tap]);
-            if receiver.is_some() {
-                rig.receiver = receiver;
-            }
-            for (i, x) in out[0].iter().enumerate() {
-                let n = (rig.n - BLOCK + i).checked_sub(BLOCK * DELAY_BLOCKS);
-                let original = n.map_or(0.0, Rig::sample);
-                assert!(x * original <= 1e-6, "same sign as the original");
-            }
+            assert!(out[0].iter().all(|x| *x == 0.0));
+        }
+        assert!(rig.section.gaps() > 0);
+    }
+
+    /// Runs `blocks` blocks, of which the app is late for those in `late`.
+    fn run(rig: &mut Rig, tap: &mut Tap, blocks: usize, late: &[usize]) -> Vec<f32> {
+        let mut output = Vec::new();
+        for i in 0..blocks {
+            rig.slow = late.contains(&i);
+            output.extend(rig.block(&mut [&mut *tap]).remove(0));
+        }
+        output
+    }
+
+    #[test]
+    fn a_gap_is_counted_and_does_not_click() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        let output = run(&mut rig, &mut tap, 40, &[20, 21, 22]);
+        assert_eq!(rig.section.gaps(), 1);
+        let step = |x: &[f32]| (x[1] - x[0]).abs();
+        // The sine itself moves by up to 0.025.
+        let start = 5 * BLOCK;
+        assert!(output[start..].windows(2).map(step).fold(0.0, f32::max) < 0.03);
+        assert!(output[22 * BLOCK..23 * BLOCK].iter().all(|x| *x == 0.0));
+        rig.assert_output(&output[output.len() - BLOCK..], -1.0);
+    }
+
+    #[test]
+    fn an_app_that_is_often_late_gets_more_time() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        // Now and then is not often.
+        run(&mut rig, &mut tap, 40, &[20]);
+        run(&mut rig, &mut tap, 7000, &[6500]);
+        let output = run(&mut rig, &mut tap, 10, &[]);
+        rig.assert_output(&output[9 * BLOCK..], -1.0);
+        let output = run(&mut rig, &mut tap, 40, &[20]);
+        assert_eq!(rig.section.gaps(), 3);
+        rig.delay = 2;
+        rig.assert_output(&output[39 * BLOCK..], -1.0);
+        // From now on it may be late by a block.
+        let late: Vec<_> = (0..40).step_by(3).collect();
+        let output = run(&mut rig, &mut tap, 40, &late);
+        assert_eq!(rig.section.gaps(), 3);
+        rig.assert_output(&output[39 * BLOCK..], -1.0);
+        assert_eq!(rig.receiver.unwrap().delay(&rig.section), 0.02);
+    }
+
+    #[test]
+    fn hanging_or_restarting_does_not_earn_more_time() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        for _ in 0..5 {
+            run(&mut rig, &mut tap, 30, &[10, 11, 12, 13]);
+        }
+        let output = run(&mut rig, &mut tap, 10, &[]);
+        rig.assert_output(&output[9 * BLOCK..], -1.0);
+        assert_eq!(rig.section.gaps(), 5);
+    }
+
+    #[test]
+    fn a_new_slot_starts_without_a_gap() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        run(&mut rig, &mut tap, 20, &[18]);
+        assert_eq!(rig.section.gaps(), 1);
+        // Another stream takes the slot while this one pauses.
+        rig.now += 10_000;
+        Sender::claim(&rig.section, 48_000, rig.now).unwrap();
+        run(&mut rig, &mut tap, 20, &[]);
+        assert_eq!(rig.section.gaps(), 1);
+    }
+
+    #[test]
+    fn short_blocks_wait_for_two() {
+        let registry = Registry::new();
+        let section = Section::boxed();
+        let mut tap = Tap::new(1);
+        for (rate, block, delay) in [(48_000, 128, 256), (44_100, 441, 441), (96_000, 480, 960)] {
+            tap.process(&registry, &section, rate, 1000, &mut vec![0.5; block]);
+            let stream = tap.stream.take().unwrap();
+            assert_eq!(lock(&stream).delay, delay);
+            registry.leave(&section, stream);
         }
     }
 
@@ -354,7 +493,7 @@ mod tests {
         rig.muted = false;
         for i in 0..5 {
             let out = rig.block(&mut [&mut new]);
-            if i >= DELAY_BLOCKS {
+            if i >= rig.delay {
                 rig.assert_output(&out[0], -1.0);
             }
         }

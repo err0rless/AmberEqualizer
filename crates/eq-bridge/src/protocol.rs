@@ -17,7 +17,7 @@ const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
 
 /// Belongs to the layout below and to its meaning: raise it with every change. It
 /// is part of the name of the memory, so that different versions never meet.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Zeroed memory is a valid empty section.
 #[repr(C)]
@@ -27,6 +27,8 @@ pub struct Section {
     claims: AtomicU64,
     /// When an output last passed by that was asked to prove it.
     checked: AtomicU64,
+    /// How often the app was too late for a block, of all streams so far.
+    gaps: AtomicU64,
     slots: [Slot; SLOTS],
 }
 
@@ -38,6 +40,8 @@ struct Slot {
     sample_rate: AtomicU64,
     sent: AtomicU64,
     done: AtomicU64,
+    /// Samples between input and output, without those that the app adds.
+    delay: AtomicU64,
     input: [AtomicU32; RING],
     output: [AtomicU32; RING],
 }
@@ -89,6 +93,14 @@ impl Section {
     /// the unprocessed signal without waiting for the timeout.
     pub fn retire_app(&self) {
         self.app_beat.store(0, Release);
+    }
+
+    pub fn count_gap(&self) {
+        self.gaps.fetch_add(1, Relaxed);
+    }
+
+    pub fn gaps(&self) -> u64 {
+        self.gaps.load(Relaxed)
     }
 
     pub fn mark_checked(&self, now: u64) {
@@ -151,6 +163,11 @@ impl Sender {
         self.sent += samples.len() as u64;
         slot.beat.store(now, Release);
         slot.sent.store(self.sent, Release);
+    }
+
+    /// Tells the app about the delay of the output.
+    pub fn announce_delay(&self, section: &Section, delay: u64) {
+        section.slots[self.slot].delay.store(delay, Relaxed);
     }
 
     /// Reads the unprocessed samples that end `delay` before the newest one.
@@ -236,6 +253,11 @@ impl Receiver {
         self.sample_rate
     }
 
+    /// The delay that the exchange adds, in seconds.
+    pub fn delay(&self, section: &Section) -> f32 {
+        section.slots[self.slot].delay.load(Relaxed) as f32 / self.sample_rate as f32
+    }
+
     pub fn is_alive(&self, section: &Section, now: u64) -> bool {
         let slot = &section.slots[self.slot];
         slot.claim.load(Acquire) == self.claim && alive(&slot.beat, now)
@@ -284,7 +306,7 @@ mod tests {
     #[test]
     fn layout_belongs_to_the_version() {
         let layout = (VERSION, SLOTS, RING, size_of::<Section>());
-        assert_eq!(layout, (2, 4, 32_768, 1_048_760));
+        assert_eq!(layout, (3, 4, 32_768, 1_048_800));
     }
 
     #[test]

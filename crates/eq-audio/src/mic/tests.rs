@@ -1,7 +1,7 @@
 //! Loads the real plugin library the way Equalizer APO does.
 
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -79,16 +79,79 @@ impl Drop for Instance {
 
 /// Needs `RUST_EQ_PLUGIN`, the path of the built plugin, and
 /// `RUST_EQ_BRIDGE_TEST`, which lets the plugin connect outside of audiodg.
+fn load() -> Main {
+    let path = std::env::var("RUST_EQ_PLUGIN").expect("RUST_EQ_PLUGIN");
+    // SAFETY: loads our own library and casts its entry point to its type.
+    unsafe {
+        let module = LoadLibraryW(&HSTRING::from(path)).unwrap();
+        std::mem::transmute(GetProcAddress(module, s!("VSTPluginMain")).unwrap())
+    }
+}
+
+/// The real networks, with the time they took for each block.
+struct Voice(eq_voice::VoiceProcessor, Arc<Mutex<Vec<f32>>>);
+
+impl VoiceFilter for Voice {
+    fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        let start = Instant::now();
+        self.0.process(input, output);
+        let time = start.elapsed().as_secs_f32() * 1000.0;
+        self.1.lock().unwrap().push(time);
+    }
+}
+
+/// Counts how often the voice breaks up next to whatever else is running, a game
+/// for example. `RUST_EQ_SECONDS` sets the duration.
+#[test]
+#[ignore = "needs the built plugin"]
+fn measures_gaps_in_real_time() {
+    let seconds = std::env::var("RUST_EQ_SECONDS").map_or(10, |s| s.parse().unwrap());
+    let main = load();
+    let _priority = crate::wasapi::ProAudio::enter();
+    let instance = Instance::new(main);
+    let engine = MicEngine::start("Local").unwrap();
+    let times = Arc::new(Mutex::new(Vec::new()));
+    let kept = times.clone();
+    engine.set_filter(Some(Arc::new(move || {
+        let config = eq_voice::VoiceConfig::default();
+        let processor = eq_voice::VoiceProcessor::new(&config).unwrap();
+        Box::new(Voice(processor, kept.clone()))
+    })));
+    let speech = eq_voice::demo_speech(10.0);
+    let start = Instant::now();
+    let mut last = start;
+    let (mut intervals, mut changes) = (Vec::new(), Vec::new());
+    let mut before = (0, 0.0);
+    for (n, block) in (1..=seconds * 100).zip(speech.chunks_exact(BLOCK).cycle()) {
+        let due = start + Duration::from_millis(10) * n;
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+        intervals.push(last.elapsed().as_secs_f32() * 1000.0);
+        last = Instant::now();
+        instance.process(block);
+        let status = engine.status();
+        if (status.gaps, status.delay) != before {
+            before = (status.gaps, status.delay);
+            changes.push((n as f32 / 100.0, before));
+        }
+    }
+    let shares = |values: &mut Vec<f32>| {
+        values.sort_by(f32::total_cmp);
+        [0.5, 0.99, 0.999, 1.0].map(|p| values[(p * (values.len() - 1) as f32) as usize])
+    };
+    println!(
+        "time for a block, median, 99 %, 99.9 %, worst: {:.2?} ms",
+        shares(&mut times.lock().unwrap())
+    );
+    println!("between blocks: {:.2?} ms", shares(&mut intervals));
+    println!("second, (gaps, delay): {changes:?}");
+    println!("{} gaps in {seconds} s", before.0);
+}
+
 /// Runs in real time but uses no audio device.
 #[test]
 #[ignore = "needs the built plugin"]
 fn plugin_exchanges_audio_with_the_engine() {
-    let path = std::env::var("RUST_EQ_PLUGIN").expect("RUST_EQ_PLUGIN");
-    // SAFETY: loads our own library and casts its entry point to its type.
-    let main: Main = unsafe {
-        let module = LoadLibraryW(&HSTRING::from(path)).unwrap();
-        std::mem::transmute(GetProcAddress(module, s!("VSTPluginMain")).unwrap())
-    };
+    let main = load();
     let _timer = crate::wasapi::ProAudio::enter();
     let mut instances = vec![Instance::new(main)];
     let engine = MicEngine::start("Local").unwrap();

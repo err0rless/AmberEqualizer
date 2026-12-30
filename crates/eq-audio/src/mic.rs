@@ -22,6 +22,11 @@ pub struct MicStatus {
     /// Peaks since the last query, linear.
     pub input_peak: f32,
     pub output_peak: f32,
+    /// How often sound was missing because the filter was not done in time, since
+    /// the start.
+    pub gaps: u64,
+    /// Seconds that the exchange with the audio engine adds to those of the filter.
+    pub delay: f32,
 }
 
 #[cfg(windows)]

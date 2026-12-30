@@ -201,7 +201,11 @@ impl App {
         }
         let used = facts.recording.iter().any(|u| u.device == microphone.id);
         findings.push(match (self.mic.status.streams > 0, used) {
-            (true, _) => Finding::new(Good, format!("{name}의 소음을 지우고 있습니다"), ""),
+            (true, _) => Finding::new(
+                Good,
+                format!("{name}의 소음을 지우고 있습니다"),
+                timing(&self.mic.status),
+            ),
             (false, true) => Finding::new(
                 Bad,
                 format!("{name}에 설정했지만 소리가 처리되지 않습니다"),
@@ -215,6 +219,17 @@ impl App {
         });
         findings
     }
+}
+
+/// How late the voice is, and whether parts of it got lost.
+fn timing(status: &MicStatus) -> String {
+    let filter = eq_voice::LATENCY as f32 / eq_voice::SAMPLE_RATE as f32;
+    let delay = 1000.0 * (filter + status.delay);
+    let gaps = match status.gaps {
+        0 => "끊긴 적이 없습니다".into(),
+        n => format!("{n}번 끊겼습니다"),
+    };
+    format!("목소리가 약 {delay:.0}ms 늦게 나갑니다. 앱을 켠 뒤 {gaps}.")
 }
 
 fn effects_off(device: &Device) -> Finding {
@@ -247,4 +262,21 @@ fn elsewhere<'a>(
     found
         .map(|(index, names)| (&devices[index], names.join(", ")))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_how_late_the_voice_is_and_how_often_it_broke_up() {
+        let mut status = MicStatus {
+            delay: 0.01,
+            ..MicStatus::default()
+        };
+        let text = timing(&status);
+        assert!(text.contains("40ms") && text.contains("끊긴 적이 없습니다"));
+        status.gaps = 3;
+        assert!(timing(&status).contains("3번 끊겼습니다"));
+    }
 }

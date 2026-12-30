@@ -40,6 +40,9 @@ pub(super) struct Shared {
     tap: Mutex<Option<Samples>>,
     /// See [`MicEngine::last_check`].
     checked: AtomicU64,
+    gaps: AtomicU64,
+    /// Bits of a `f32`, see [`MicStatus::delay`].
+    delay: AtomicU32,
     /// Bumped whenever `factory` changes.
     epoch: AtomicU64,
 }
@@ -90,6 +93,8 @@ impl MicEngine {
             streams: self.shared.streams.load(Relaxed).count_ones() as usize,
             input_peak: self.shared.input.take(),
             output_peak: self.shared.output.take(),
+            gaps: self.shared.gaps.load(Relaxed),
+            delay: f32::from_bits(self.shared.delay.load(Relaxed)),
         }
     }
 }
@@ -153,6 +158,14 @@ impl Shared {
     }
 
     fn serve(&self, memory: &Memory) {
+        // The count outlives the app.
+        let counted = AtomicU64::new(memory.gaps());
+        let watch = || {
+            self.checked.store(memory.last_check(), Relaxed);
+            let gaps = memory.gaps();
+            let new = gaps - counted.swap(gaps, Relaxed);
+            self.gaps.fetch_add(new, Relaxed);
+        };
         while !self.quit.load(Relaxed) {
             let epoch = self.epoch.load(Relaxed);
             let factory = lock(&self.factory).clone();
@@ -160,7 +173,7 @@ impl Shared {
             let pass_through = || {
                 memory.retire_app();
                 while !changed() {
-                    self.checked.store(memory.last_check(), Relaxed);
+                    watch();
                     thread::sleep(Duration::from_millis(50));
                 }
             };
@@ -180,7 +193,7 @@ impl Shared {
                 let wake = || workers.iter().for_each(|worker| worker.thread().unpark());
                 while !changed() && !workers.iter().any(|worker| worker.is_finished()) {
                     memory.wait(50);
-                    self.checked.store(memory.last_check(), Relaxed);
+                    watch();
                     memory.beat_app(now());
                     wake();
                 }
@@ -257,6 +270,8 @@ impl Channel {
         }
         let peak = |samples: &[f32]| samples.iter().fold(0f32, |p, x| p.max(x.abs()));
         shared.input.record(peak(&self.input));
+        let delay = self.receiver.delay(section);
+        shared.delay.store(delay.to_bits(), Relaxed);
         match &mut self.rates {
             None => self.filter.process(&self.input, &mut self.output),
             Some(rates) => rates.process(&self.input, &mut *self.filter, &mut self.output),

@@ -10,8 +10,9 @@ use crate::{
     suppressor::Suppressor,
 };
 
-/// Look-ahead of the networks, and the second half of a window.
-const LATENCY: usize = (Suppressor::LOOKAHEAD + 1) * FRAME;
+/// Delay of a [`VoiceProcessor`] in samples: the look-ahead of the networks and the
+/// second half of a window.
+pub const LATENCY: usize = (Suppressor::LOOKAHEAD + 1) * FRAME;
 
 /// Cleans up a live microphone signal. It is meant to be owned by an audio
 /// thread: `process` never waits for another thread.

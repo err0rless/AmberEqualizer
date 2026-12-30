@@ -41,7 +41,7 @@ pub use enroll::{EnrollError, Enroller, SignalProblem};
 pub use finisher::Learned;
 pub use lock::LockState;
 pub use print::VoicePrint;
-pub use processor::{VoiceProcessor, process_recording};
+pub use processor::{LATENCY, VoiceProcessor, process_recording};
 pub use signals::demo_speech;
 
 pub const SAMPLE_RATE: u32 = 48_000;
