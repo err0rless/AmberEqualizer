@@ -32,6 +32,10 @@ scripts/windows-dev-run.sh --fresh    # 별도 설정으로 시험 실행
 - 플러그인: `%ProgramData%\rust-eq`
 - Equalizer APO 설정 폴더의 `rust-eq.txt`, 그리고 `config.txt` 첫 줄의 `Include: rust-eq.txt`. 처음 수정하기 전에 `config.txt.rust-eq.bak`으로 백업합니다.
 
+## 개발 문서
+
+구조, 시험 방법, 기능별 설명은 [AGENTS.md](AGENTS.md)에서 시작합니다.
+
 ## 오픈 소스
 
 음성 처리에는 다른 사람들이 공개한 신경망(DPDFNet, VoxLock Attunz, ECAPA-TDNN)을 변환해 씁니다. 출처와 라이선스는 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md)와 앱의 '오픈 소스 정보'에 있습니다. 글꼴은 Pretendard(SIL OFL 1.1)입니다.
