@@ -46,8 +46,10 @@ fn expect_english(ui: &Ui, place: &str) {
 #[test]
 fn the_language_changes_at_once_and_is_remembered() {
     let mut ui = Ui::with("language", name_devices);
-    ui.app().page = Page::Settings;
-    ui.run();
+    for page in PAGES {
+        ui.app().page = page;
+        ui.harness.run_steps(20);
+    }
     ui.click("점검");
     ui.click("English");
     ui.run();
@@ -57,6 +59,11 @@ fn the_language_changes_at_once_and_is_remembered() {
     expect_english(&ui, "the menu of the tray");
     assert!(!ui.places("Footsteps").is_empty());
     ui.key(Modifiers::NONE, Key::Escape);
+    for page in PAGES {
+        ui.app().page = page;
+        ui.run();
+        expect_english(&ui, &format!("{page:?} from before"));
+    }
     ui.app().model.save_session().unwrap();
 
     let dir = ui.dir.clone();

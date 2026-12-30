@@ -1,20 +1,18 @@
-//! The bar at the bottom, messages and most pages.
-
-use std::time::Duration;
+//! The bar at the bottom, the sound page and the settings page.
 
 use eframe::egui::{
-    Align, Area, ColorImage, Id, Label, Layout, Order, Rect, Response, RichText, UiBuilder,
-    emath::TSTransform, pos2, vec2,
+    Align, ColorImage, Id, Label, Layout, Order, Rect, RichText, UiBuilder, emath::TSTransform,
+    pos2, vec2,
 };
 use eq_core::tr;
 
+use super::toast::ToastUndo;
 use super::*;
-use crate::games::{FOOTSTEPS, Game};
 use crate::ui::chrome::{self, End, GAP};
 use crate::ui::glass::{self, Look};
 use crate::ui::motion::{self, Picture, Spring};
 use crate::ui::widgets::{Emphasis, Icon, button, tools};
-use crate::ui::{games, page, presets, settings};
+use crate::ui::{page, presets, settings};
 
 fn pages() -> [(Page, Icon, &'static str); 5] {
     [
@@ -27,9 +25,9 @@ fn pages() -> [(Page, Icon, &'static str); 5] {
 }
 
 /// Width of the list of presets.
-const LIST: f32 = 244.0;
+pub(super) const LIST: f32 = 244.0;
 /// Height of the name of the preset and what lies below it.
-const TITLE: f32 = 60.0;
+pub(super) const TITLE: f32 = 60.0;
 /// The panel for the loudness, and what the one for the selected band needs at least.
 const LOUDNESS: f32 = 280.0;
 const EDITOR: f32 = 448.0;
@@ -339,102 +337,6 @@ impl App {
         );
     }
 
-    pub(super) fn games_view(&mut self, ui: &mut Ui) {
-        let presets = self.model.library().iter();
-        let presets: Vec<_> = presets.map(|p| (p.id.clone(), p.name.clone())).collect();
-        let view = games::View {
-            presets: presets.iter().map(|(i, n)| (&**i, &**n)).collect(),
-            programs: &self.programs,
-            is_bypassed: !self.model.session.enabled,
-            measuring: self.measuring.as_ref().map(|m| (&*m.program, m.view())),
-            profile: &|id| self.model.library().get(id).map(|p| p.profile.clone()),
-        };
-        let mut games = self.model.session.games.clone();
-        let action = games::show(ui, &mut games, &view);
-        self.model.session.games = games;
-        match action {
-            None => {}
-            Some(games::Action::ListPrograms) => self.programs = self.backend.open_programs(),
-            Some(games::Action::Add(program)) => {
-                self.add_game(ui.ctx(), program.title, program.name);
-            }
-            Some(games::Action::OpenMeasuring(program)) => {
-                self.measuring = Some(Measuring::new(program));
-            }
-            Some(games::Action::CloseMeasuring) => self.measuring = None,
-            Some(games::Action::Measure) => {
-                if let Some(measuring) = &mut self.measuring {
-                    let result = measuring.start(&mut *self.backend);
-                    self.report(
-                        ui.ctx(),
-                        tr("측정을 시작하지 못했습니다", "Couldn't start measuring"),
-                        result,
-                    );
-                }
-            }
-            Some(games::Action::UseSuggestion(profile)) => self.use_suggestion(ui.ctx(), profile),
-            Some(games::Action::Browse) => {
-                if let Some(path) = self.backend.pick_program() {
-                    let part = |part: Option<&std::ffi::OsStr>| {
-                        part.unwrap_or_default().to_string_lossy().into_owned()
-                    };
-                    self.add_game(ui.ctx(), part(path.file_stem()), part(path.file_name()));
-                }
-            }
-        }
-    }
-
-    /// Makes a measured profile the preset of its game.
-    fn use_suggestion(&mut self, ctx: &Context, profile: Profile) {
-        let Some(program) = self.measuring.take().map(|m| m.program) else {
-            return;
-        };
-        let games = &self.model.session.games;
-        let Some(index) = games.list.iter().position(|g| g.program == program) else {
-            return;
-        };
-        let (name, enabled) = (games.list[index].title().to_string(), games.enabled);
-        let (id, result) =
-            self.model
-                .store_preset(&tr!("{name} 측정", "{name} measured"), profile, false);
-        let preset = self.model.library().get(&id).map(|p| p.name.clone());
-        let preset = preset.unwrap_or_default();
-        self.model.session.games.list[index].preset = id;
-        let failed = tr(
-            "프리셋을 추가했지만 아직 파일에 저장하지 못했습니다. 다시 시도합니다",
-            "The preset was added but isn't on disk yet. Trying again",
-        );
-        if self.report(ctx, failed, result) {
-            let text = if enabled {
-                tr!(
-                    "'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 자동으로 적용합니다.",
-                    "Saved '{preset}'. It will be used whenever this game runs."
-                )
-            } else {
-                tr!(
-                    "'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고를 수 있습니다.",
-                    "Saved '{preset}'. You can pick it on the Sound page."
-                )
-            };
-            self.notify(ctx, text, None);
-        }
-    }
-
-    fn add_game(&mut self, ctx: &Context, name: String, program: String) {
-        let games = &mut self.model.session.games;
-        if let Some(game) = games.find(&program) {
-            let text = tr!(
-                "이미 목록에 있습니다: {}",
-                "Already in the list: {}",
-                game.title()
-            );
-            self.notify(ctx, text, None);
-        } else {
-            let game = Game::new(name, program, FOOTSTEPS.into());
-            games.list.insert(0, game);
-        }
-    }
-
     pub(super) fn settings_view(&mut self, ui: &mut Ui) {
         self.paint_logos(ui.ctx());
         let view = settings::View {
@@ -483,97 +385,4 @@ impl App {
         };
         self.logos = Logo::ALL.map(load).into();
     }
-
-    /// A message that drops out of the upper edge.
-    pub(super) fn show_toast(&mut self, ctx: &Context) {
-        let now = ctx.input(|i| i.time);
-        let Some(toast) = self.toast.take() else {
-            return;
-        };
-        // After another edit the button would undo that one.
-        let is_done = match &toast.undo {
-            Some(ToastUndo::Edit(at)) => at.is_none() || *at != self.model.revision(),
-            // It is back already.
-            Some(ToastUndo::Deleted(id)) => self.model.library().get(id).is_some(),
-            None => false,
-        };
-        let window = ctx.content_rect();
-        // In the graph, below the numbers, or where the title of a page has room.
-        let at = if self.page == Page::Sound {
-            const NUMBERS: f32 = 44.0;
-            let middle = (window.left() + LIST + GAP).midpoint(window.right());
-            pos2(middle, window.top() + GAP + TITLE + self.banner + NUMBERS)
-        } else {
-            pos2(window.center().x, window.top() + GAP)
-        };
-        let id = Id::new("toast");
-        // It goes along when the page changes.
-        let way = vec2(
-            motion::lag(ctx, id.with("x"), at.x, Spring::SMOOTH),
-            motion::lag(ctx, id.with("y"), at.y, Spring::SMOOTH),
-        );
-        let from = Rect::from_center_size(at + vec2(0.0, 6.0), vec2(80.0, 12.0));
-        let shown = Area::new(id)
-            .order(Order::Foreground)
-            .fade_in(false)
-            .pivot(egui::Align2::CENTER_TOP)
-            .fixed_pos(at)
-            .show(ctx, |ui| {
-                let look = Look::MENU.radius(22.0);
-                motion::moved(ui, TSTransform::from_translation(way), |ui| {
-                    motion::emerge(ui, id.with("drop"), Some(from), look, |ui| {
-                        message(ui, &toast)
-                    })
-                })
-            });
-        let undo = shown.inner;
-        let is_over = is_done || toast.until <= now || undo.as_ref().is_some_and(Response::clicked);
-        if !is_over {
-            ctx.request_repaint_after(Duration::from_secs_f64(toast.until - now));
-            self.toast = Some(toast);
-            return;
-        }
-        // It shrinks back from then on.
-        ctx.request_repaint();
-        clicks::note_change(ctx);
-        if is_done || !undo.is_some_and(|undo| undo.clicked()) {
-            return;
-        }
-        match toast.undo {
-            Some(ToastUndo::Edit(_)) => self.undo(ctx),
-            Some(ToastUndo::Deleted(id)) => {
-                let result = self.model.restore_deleted(&id);
-                self.report(ctx, tr("복원하지 못했습니다", "Couldn't restore"), result);
-            }
-            None => {}
-        }
-    }
-}
-
-/// The text of a message, and the button that takes back what it is about.
-fn message(ui: &mut Ui, toast: &Toast) -> Option<Response> {
-    /// In the smallest window it leaves the title of every page free.
-    const WIDEST: f32 = 340.0;
-    let margin = Margin {
-        left: 18,
-        right: if toast.undo.is_some() { 5 } else { 18 },
-        top: 5,
-        bottom: 5,
-    };
-    let frame = Frame::NONE.inner_margin(margin);
-    let shown = frame.show(ui, |ui| {
-        ui.set_max_width(WIDEST);
-        ui.horizontal(|ui| {
-            ui.set_min_height(theme::CONTROL_HEIGHT);
-            let room = if toast.undo.is_some() { 100.0 } else { 0.0 };
-            ui.scope(|ui| {
-                ui.set_max_width(WIDEST - room);
-                ui.add(Label::new(&toast.text).wrap());
-            });
-            let undo = toast.undo.as_ref();
-            undo.map(|_| button(ui, tr("실행 취소", "Undo"), Emphasis::Normal, true))
-        })
-        .inner
-    });
-    shown.inner
 }

@@ -1,10 +1,14 @@
 mod audio;
 mod background;
 mod check;
+mod dialogs;
+mod games;
 mod microphone;
 mod notices;
+mod presets;
 #[cfg(test)]
 mod tests;
+mod toast;
 mod tray;
 mod views;
 mod volume;
@@ -24,6 +28,7 @@ use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
+use toast::{TOAST_SECONDS, Toast};
 
 use crate::backend::{Backend, OpenProgram};
 use crate::finding::Remedy;
@@ -34,7 +39,7 @@ use crate::outputs::Sounds;
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
 use crate::ui::clicks;
-use crate::ui::dialogs::{self, Dialog, NewPreset, Outcome, System};
+use crate::ui::dialogs::{Dialog, NewPreset, Outcome, System};
 use crate::ui::glass::Glass;
 use crate::ui::graph::Graph;
 use crate::ui::motion;
@@ -49,7 +54,6 @@ const SAVE_AFTER: f64 = 1.0;
 const SAVE_RETRY: f64 = 10.0;
 /// Minimum time between updates of the audio path while dragging.
 const APPLY_INTERVAL: f64 = 0.04;
-const TOAST_SECONDS: f64 = 6.0;
 /// Pause before a failed setup is tried again.
 const RETRY_AFTER: f64 = 3.0;
 /// Seconds between two looks at the files of Equalizer APO.
@@ -92,19 +96,6 @@ pub enum Page {
     Microphone,
     Games,
     Settings,
-}
-
-struct Toast {
-    text: String,
-    undo: Option<ToastUndo>,
-    until: f64,
-}
-
-enum ToastUndo {
-    /// The last edit, with the revision after it.
-    Edit(Option<u64>),
-    /// Id of the preset.
-    Deleted(String),
 }
 
 pub struct App {
@@ -272,226 +263,12 @@ impl App {
 
     // --- Actions ---------------------------------------------------------
 
-    fn open(&mut self, dialog: Dialog) {
-        // It would go on behind another dialog.
-        self.mic.enrollment = None;
-        self.dialog = Some(dialog);
-        self.dialog_is_new = true;
-    }
-
-    fn notify(&mut self, ctx: &Context, text: impl Into<String>, undo: Option<ToastUndo>) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            undo,
-            until: ctx.input(|i| i.time) + TOAST_SECONDS,
-        });
-    }
-
-    fn report(&mut self, ctx: &Context, what: &str, result: io::Result<()>) -> bool {
-        if let Err(e) = &result {
-            self.notify(ctx, format!("{what}: {e}"), None);
-        }
-        result.is_ok()
-    }
-
     /// Runs an edit that is one undo step of its own.
     fn step<R>(&mut self, edit: impl FnOnce(&mut Model) -> R) -> R {
         self.model.commit();
         let result = edit(&mut self.model);
         self.model.commit();
         result
-    }
-
-    fn save(&mut self, ctx: &Context) {
-        if self.model.can_overwrite() {
-            let result = self.step(Model::save);
-            if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-                self.notify(ctx, tr("저장했습니다", "Saved"), None);
-            }
-        } else if self.model.is_modified() {
-            self.ask_for_name();
-        }
-    }
-
-    fn ask_for_name(&mut self) {
-        let session = &self.model.session;
-        self.open(Dialog::SaveAs(NewPreset {
-            name: self.model.suggested_name(),
-            profile: session.profile.clone(),
-            output: session.outputs.owner().map(Into::into),
-            game: session.game_of_sound().map(|g| g.program.clone()),
-        }));
-    }
-
-    fn save_new(&mut self, ctx: &Context, new: NewPreset) {
-        let name = new.name.trim();
-        let session = &self.model.session;
-        let game = session.game_of_sound().map(|g| &g.program);
-        let is_same_sound = game == new.game.as_ref()
-            && (game.is_some() || session.outputs.owner() == new.output.as_deref());
-        let result = if is_same_sound {
-            self.step(|m| m.add_preset(name, new.profile))
-        } else {
-            self.model
-                .store_preset(name, new.profile, new.game.is_none())
-        };
-        // Who tunes the sound of a game wants to have it the next time.
-        let (id, result) = result;
-        let games = &mut self.model.session.games;
-        let game = new
-            .game
-            .and_then(|program: String| games.assign(&program, &id));
-        let text = match game {
-            Some(game) => tr!(
-                "새 프리셋을 저장하고 {game}에 지정했습니다",
-                "Saved the new preset for {game}"
-            ),
-            None => tr("새 프리셋을 저장했습니다", "Saved the new preset").into(),
-        };
-        if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-            self.notify(ctx, text, None);
-        }
-    }
-
-    fn preset_action(&mut self, ctx: &Context, action: Action) {
-        match action {
-            Action::Select(id) => {
-                let loses_edits = self.model.preset().is_some() && self.model.is_modified();
-                self.step(|m| m.select_preset(&id));
-                if loses_edits {
-                    let undo = ToastUndo::Edit(self.model.revision());
-                    self.notify(
-                        ctx,
-                        tr(
-                            "저장하지 않은 변경을 취소했습니다",
-                            "Discarded unsaved changes",
-                        ),
-                        Some(undo),
-                    );
-                } else {
-                    // The way back to a deleted preset stays open.
-                    self.toast
-                        .take_if(|t| !matches!(t.undo, Some(ToastUndo::Deleted(_))));
-                }
-            }
-            Action::New => self.ask_for_name(),
-            Action::Import => {
-                if let Some(path) = self.backend.pick_import() {
-                    self.import(ctx, &path);
-                }
-            }
-            Action::Rename(id) => {
-                if let Some(preset) = self.model.library().get(&id) {
-                    let name = preset.name.clone();
-                    self.open(Dialog::Rename { id, name });
-                }
-            }
-            Action::Duplicate(id) => {
-                let result = self.step(|m| m.duplicate_preset(&id));
-                self.report(ctx, tr("복제하지 못했습니다", "Couldn't duplicate"), result);
-            }
-            Action::Export(id) => self.export(ctx, &id),
-            Action::Delete(id) => {
-                let name = self.model.library().get(&id).map(|p| p.name.clone());
-                let name = name.unwrap_or_default();
-                let text = match self.step(|m| m.delete_preset(&id)) {
-                    Ok(()) => tr!(
-                        "'{name}' 프리셋을 삭제했습니다",
-                        "Deleted the preset '{name}'"
-                    ),
-                    // It is tried again together with the settings.
-                    Err(e) => tr!(
-                        "'{name}' 프리셋을 삭제했지만 아직 파일에 저장하지 못했습니다: {e}",
-                        "Deleted the preset '{name}', but couldn't save that yet: {e}"
-                    ),
-                };
-                self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
-            }
-        }
-    }
-
-    fn undo(&mut self, ctx: &Context) {
-        let result = self.model.undo();
-        self.report(
-            ctx,
-            tr("실행 취소를 저장하지 못했습니다", "Couldn't save the undo"),
-            result,
-        );
-    }
-
-    fn redo(&mut self, ctx: &Context) {
-        let result = self.model.redo();
-        self.report(
-            ctx,
-            tr("다시 실행을 저장하지 못했습니다", "Couldn't save the redo"),
-            result,
-        );
-    }
-
-    fn import(&mut self, ctx: &Context, path: &Path) {
-        let text = match std::fs::read(path) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => {
-                return self.notify(
-                    ctx,
-                    tr!("파일을 열지 못했습니다: {e}", "Couldn't open the file: {e}"),
-                    None,
-                );
-            }
-        };
-        let Some(import) = eq_core::apo::parse(&text) else {
-            return self.notify(
-                ctx,
-                tr(
-                    "파일에 사용할 수 있는 필터가 없습니다",
-                    "The file has no filters that can be used",
-                ),
-                None,
-            );
-        };
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let count = import.profile.bands.len();
-        let result = self.step(|m| m.add_preset(&name, import.profile).1);
-        if self.report(
-            ctx,
-            tr("프리셋을 저장하지 못했습니다", "Couldn't save the preset"),
-            result,
-        ) {
-            let mut text = tr!("필터 {count}개를 가져왔습니다", "Imported filters: {count}");
-            if import.skipped > 0 {
-                text += &tr!(
-                    " (지원하지 않는 {}줄 제외)",
-                    " (unsupported lines skipped: {})",
-                    import.skipped
-                );
-            }
-            if import.limited > 0 {
-                text += &tr!(
-                    ". 값 {}개는 조절 범위를 넘어 원래와 다르게 들릴 수 있습니다",
-                    ". Values limited to the range here: {}. It may sound different from the original",
-                    import.limited
-                );
-            }
-            self.notify(ctx, text, None);
-        }
-    }
-
-    fn export(&mut self, ctx: &Context, id: &str) {
-        let Some(preset) = self.model.library().get(id) else {
-            return;
-        };
-        let name: String = preset
-            .name
-            .chars()
-            .map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
-            .collect();
-        let text = eq_core::apo::export(&preset.profile);
-        if let Some(path) = self.backend.pick_export(&format!("{name}.txt")) {
-            let result = std::fs::write(path, text);
-            if self.report(ctx, tr("내보내지 못했습니다", "Couldn't export"), result) {
-                self.notify(ctx, tr("내보냈습니다", "Exported"), None);
-            }
-        }
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
@@ -555,87 +332,6 @@ impl App {
         }
         if pressed(Key::Escape) {
             self.model.selected_band = None;
-        }
-    }
-
-    fn show_dialog(&mut self, ctx: &Context) {
-        dialogs::dim(ctx, self.dialog.is_some());
-        let Some(mut dialog) = self.dialog.take() else {
-            return;
-        };
-        let is_new = std::mem::take(&mut self.dialog_is_new);
-        if is_new {
-            let clicked = ctx.interaction_snapshot(|i| i.clicked);
-            let button = clicked.and_then(|id| ctx.read_response(id));
-            self.dialog_from = button.map(|response| response.rect);
-        }
-        let system = System {
-            devices: &self.devices,
-            output: self.output(),
-            status: &self.status,
-            apo_installed: self.backend.apo_installed(),
-            microphone: self.microphone(),
-            needs_reboot: self.needs_reboot(),
-            newly_set_up: &self.newly_set_up,
-            enrollment: self.mic.enrollment.as_ref(),
-            enroll_error: self.mic.enroll_error.as_deref(),
-        };
-        // The system borrows the app, so the settings are edited on the side.
-        let mut session = self.model.session.clone();
-        let from = self.dialog_from;
-        let outcome = dialogs::show(ctx, &mut dialog, &mut session, &system, is_new, from);
-        self.model.session = session;
-        if outcome.keeps_open() {
-            self.dialog = Some(dialog);
-        }
-        self.outcome(ctx, outcome);
-    }
-
-    fn outcome(&mut self, ctx: &Context, outcome: Outcome) {
-        match outcome {
-            Outcome::Open => {}
-            Outcome::Close => self.mic.enrollment = None,
-            Outcome::StartEnrollment => {
-                self.mic.test.stop();
-                self.mic.enroll_error = None;
-                let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
-                match Enrollment::start(&mut *self.backend, &device) {
-                    Ok(enrollment) => self.mic.enrollment = Some(enrollment),
-                    Err(e) => self.mic.enroll_error = Some(e),
-                }
-            }
-            Outcome::SetOwnSound(on) => self.set_own_sound(ctx, on),
-            Outcome::Hide => self.hide(),
-            Outcome::SaveAs(new) => self.save_new(ctx, new),
-            Outcome::Rename { id, name } => {
-                let result = self.model.rename_preset(&id, &name);
-                self.report(
-                    ctx,
-                    tr("이름을 바꾸지 못했습니다", "Couldn't rename"),
-                    result,
-                );
-            }
-            Outcome::Quit => self.quit(ctx),
-            Outcome::OpenDeviceSelector => {
-                let result = self.backend.open_apo_device_selector();
-                self.report(
-                    ctx,
-                    tr(
-                        "장치 선택 도구를 열지 못했습니다",
-                        "Couldn't open the device selector",
-                    ),
-                    result,
-                );
-            }
-            Outcome::OpenApoWebsite => {
-                let result = self.backend.open_apo_website();
-                self.report(
-                    ctx,
-                    tr("브라우저를 열지 못했습니다", "Couldn't open the browser"),
-                    result,
-                );
-            }
-            Outcome::OpenSoundSettings => self.open_sound_settings(ctx),
         }
     }
 
@@ -703,6 +399,35 @@ impl App {
         self.show_dialog(ctx);
         self.show_toast(ctx);
         motion::fade(ctx, Order::Foreground);
+    }
+
+    /// Ends undo steps and saves the session once the user pauses.
+    fn settle(&mut self, ctx: &Context) {
+        let (now, pointer_down) = ctx.input(|i| (i.time, i.pointer.any_down()));
+        // A hidden window does not hear about the release.
+        let pointer_down = pointer_down && !self.backend.is_hidden();
+        if self.last_profile != self.model.session.profile {
+            self.last_profile.clone_from(&self.model.session.profile);
+            self.changed_at = now;
+        }
+        let idle = if pointer_down {
+            0.0
+        } else {
+            now - self.changed_at
+        };
+        if idle > COMMIT_AFTER {
+            self.model.commit();
+        }
+        if idle > SAVE_AFTER && now >= self.save_at {
+            let result = self.model.save_session();
+            if !self.report(
+                ctx,
+                tr("설정을 저장하지 못했습니다", "Couldn't save the settings"),
+                result,
+            ) {
+                self.save_at = now + SAVE_RETRY;
+            }
+        }
     }
 
     /// Nothing moves when the user has turned that off in Windows.

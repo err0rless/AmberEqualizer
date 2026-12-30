@@ -112,7 +112,7 @@ fn a_deletion_that_is_not_on_the_disk_can_be_undone() {
 
 #[test]
 fn the_check_says_what_windows_did_not_tell() {
-    let mut ui = Ui::with("no-facts", |b| b.devices[0].has_apo = true);
+    let mut ui = Ui::with("no-facts", has_apo);
     ui.log.borrow_mut().no_facts = true;
     ui.app().page = Page::Settings;
     ui.run();

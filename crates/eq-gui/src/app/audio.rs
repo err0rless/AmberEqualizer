@@ -237,29 +237,37 @@ impl App {
         self.mic.input.update(self.mic.status.input_peak, 1.0, dt);
         self.mic.output.update(self.mic.status.output_peak, 1.0, dt);
         self.mic.unreached.take_if(|_| self.mic.status.streams > 0);
-        let sample_rate = self.backend.take_samples(&mut self.samples) as f32;
-        if sample_rate > 0.0 {
-            let analyzer = self
-                .analyzer
-                .take_if(|a| a.sample_rate() == sample_rate)
-                .unwrap_or_else(|| Analyzer::new(sample_rate, SPECTRUM_POINTS));
-            let analyzer = self.analyzer.insert(analyzer);
-            analyzer.push(&self.samples);
-            analyzer.update(dt);
-            let follower = self.follower.take();
-            if let Some(applied) = self.applied.as_ref().filter(|a| a.enabled) {
-                let follower = follower.filter(|f| f.sample_rate() == sample_rate);
-                self.follower
-                    .insert(follower.unwrap_or_else(|| Follower::new(sample_rate)))
-                    .update(&applied.profile, &self.samples);
-            }
+        self.analyze(dt);
+        // The icon in the notification area keeps the app going otherwise.
+        if !hidden {
+            self.schedule_repaint(ctx);
         }
+    }
 
-        // The icon in the notification area keeps the app going then.
-        if hidden {
+    /// For the spectrum and for bands that depend on the sound.
+    fn analyze(&mut self, dt: f32) {
+        let sample_rate = self.backend.take_samples(&mut self.samples) as f32;
+        if sample_rate <= 0.0 {
             return;
         }
-        // Animate only while someone is looking, games need the GPU.
+        let analyzer = self.analyzer.take();
+        let analyzer = analyzer.filter(|a| a.sample_rate() == sample_rate);
+        let analyzer = self
+            .analyzer
+            .insert(analyzer.unwrap_or_else(|| Analyzer::new(sample_rate, SPECTRUM_POINTS)));
+        analyzer.push(&self.samples);
+        analyzer.update(dt);
+        let follower = self.follower.take();
+        if let Some(applied) = self.applied.as_ref().filter(|a| a.enabled) {
+            let follower = follower.filter(|f| f.sample_rate() == sample_rate);
+            self.follower
+                .insert(follower.unwrap_or_else(|| Follower::new(sample_rate)))
+                .update(&applied.profile, &self.samples);
+        }
+    }
+
+    /// Animates only while someone is looking, games need the GPU.
+    fn schedule_repaint(&self, ctx: &Context) {
         let focused = ctx.input(|i| i.focused);
         let silent = self.analyzer.as_ref().is_none_or(Analyzer::is_silent);
         let silent = match self.page {
@@ -301,53 +309,6 @@ impl App {
                 "Set up on {name}. If nothing changes, restart your PC."
             );
             self.notify(ctx, text, None);
-        }
-    }
-
-    /// Ends undo steps and saves the session once the user pauses.
-    pub(super) fn settle(&mut self, ctx: &Context) {
-        let (now, pointer_down) = ctx.input(|i| (i.time, i.pointer.any_down()));
-        // A hidden window does not hear about the release.
-        let pointer_down = pointer_down && !self.backend.is_hidden();
-        if self.last_profile != self.model.session.profile {
-            self.last_profile.clone_from(&self.model.session.profile);
-            self.changed_at = now;
-        }
-        let idle = if pointer_down {
-            0.0
-        } else {
-            now - self.changed_at
-        };
-        if idle > COMMIT_AFTER {
-            self.model.commit();
-        }
-        if idle > SAVE_AFTER && now >= self.save_at {
-            let result = self.model.save_session();
-            if !self.report(
-                ctx,
-                tr("설정을 저장하지 못했습니다", "Couldn't save the settings"),
-                result,
-            ) {
-                self.save_at = now + SAVE_RETRY;
-            }
-        }
-    }
-
-    pub(super) fn is_measuring(&self) -> bool {
-        self.measuring.as_ref().is_some_and(Measuring::is_running)
-    }
-
-    pub(super) fn update_measuring(&mut self, ctx: &Context) {
-        let games = &self.model.session.games;
-        self.measuring.take_if(|m| !games.has(&m.program));
-        if self.measuring.as_mut().is_some_and(Measuring::update) {
-            // The player comes back later, so a message would be gone.
-            self.page = Page::Games;
-            self.notify(
-                ctx,
-                tr("게임 소리 측정이 끝났습니다", "Finished measuring the game"),
-                None,
-            );
         }
     }
 }
