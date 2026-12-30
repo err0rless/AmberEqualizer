@@ -417,14 +417,20 @@ impl PresetLibrary {
         let mut library = Self::default();
         let error = match read_json::<Vec<Preset>>(path) {
             Ok(user) => {
+                let mut repeated = Vec::new();
                 for mut preset in user.unwrap_or_default() {
                     if library.get(&preset.id).is_some() {
+                        repeated.push(preset);
                         continue;
                     }
                     library.reserve(&preset.id);
                     preset.category = Category::User;
                     preset.profile = preset.profile.sanitized();
                     library.presets.push(preset);
+                }
+                // Now the numbers of all others are taken.
+                for preset in repeated {
+                    library.add(&preset.name, preset.profile);
                 }
                 None
             }
@@ -579,6 +585,25 @@ mod tests {
         assert_eq!(library.in_category(Category::User).count(), 0);
         assert!(!path.exists());
         assert!(path.with_extension("backup1.json").exists());
+    }
+
+    #[test]
+    fn presets_with_the_same_id_are_all_kept() {
+        let path = temp_file("same-id");
+        let mut library = PresetLibrary::default();
+        library.add("a", Profile::flat());
+        library.add("b", Profile::octaves([1.0; 10]));
+        library.add("c", Profile::flat());
+        library.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("user.2", "user.1")).unwrap();
+
+        let (loaded, error) = PresetLibrary::load(&path);
+        assert!(error.is_none());
+        let user: Vec<_> = loaded.in_category(Category::User).collect();
+        let names: Vec<_> = user.iter().map(|p| (&*p.id, &*p.name)).collect();
+        assert_eq!(names, [("user.1", "a"), ("user.3", "c"), ("user.4", "b")]);
+        assert_eq!(user[2].profile, Profile::octaves([1.0; 10]));
     }
 
     #[test]

@@ -24,7 +24,7 @@ With a `Band::threshold_db`, the gain changes with the level of the sound around
 ## Presets
 
 - Built-in presets have ids like `factory.*`, those of the user `user.<number>`. `factory.flat` is 'Original'.
-- The ids of user presets are never used twice. Games or the undo history may refer to a deleted one, so `PresetLibrary::reserve` blocks it.
+- The ids of user presets are never used twice. Games or the undo history may refer to a deleted one, so `PresetLibrary::reserve` blocks it. If a file has the same id twice, the second preset gets a new one.
 - Deleting can be undone and doesn't change the current sound.
 - If the user adjusts the preset of a running game and saves it as a new one, the game gets the new preset.
 
