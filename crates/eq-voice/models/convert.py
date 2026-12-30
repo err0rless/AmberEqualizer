@@ -1,8 +1,8 @@
 """Converts the published ONNX models into the compact files that are shipped.
 
-    python -I convert.py dpdfnet dpdfnet8_48khz_hr.onnx denoiser.bin
-    python -I convert.py voxlock x7-longcall extractor.bin
-    python -I convert.py wespeaker voxceleb_ECAPA512_LM.onnx speaker.bin
+    python -I convert.py dpdfnet dpdfnet8_48khz_hr.onnx dpdfnet8.bin
+    python -I convert.py voxlock voxlock_attunz_a35 voxlock-a35.bin
+    python -I convert.py wespeaker voxceleb_ECAPA512_LM.onnx ecapa.bin
 
 The numbers are only renamed, put into another order and rounded: to half
 precision, and to bytes in the networks that only look at a voice and put no sound

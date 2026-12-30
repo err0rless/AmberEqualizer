@@ -151,8 +151,9 @@ impl Enroller {
         self.signal.problem()
     }
 
-    /// Creates the voice print. This takes a moment, so do not call it from an
-    /// audio or UI thread. After an error the enroller can be used further.
+    /// Creates the voice print. This takes some 100 ms, so do not call it from an
+    /// audio or UI thread. Without enough speech the enroller can be used further,
+    /// after more than one voice it takes a new one.
     pub fn finish(&self) -> Result<VoicePrint, EnrollError> {
         if self.speech.len() < LENGTH {
             return Err(EnrollError::NotEnoughSpeech);

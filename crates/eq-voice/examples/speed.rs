@@ -1,10 +1,12 @@
 //! Measures how long blocks of 10 ms take.
 //!
-//!     cargo run --release -p eq-voice --example speed -- MIC.wav ENROLMENT.wav [paced]
+//!     cargo run --release -p eq-voice --example speed -- MIC.wav ENROLMENT.wav \
+//!         [paced] [bypass] [suppression] [lock]
 //!
 //! With `paced` the blocks come in real time as they do from a microphone. The
 //! memory is then colder and the processor may run slower, which is closer to the
-//! truth than one block right after the other.
+//! truth than one block right after the other. Without a choice all three cases are
+//! measured.
 
 use std::time::{Duration, Instant};
 
@@ -16,12 +18,12 @@ const BLOCK: Duration = Duration::from_millis(10);
 
 fn main() -> common::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [microphone, enrolment, rest @ ..] = &args[..] else {
+    let [microphone, enrolment, options @ ..] = &args[..] else {
         return Err("expected MIC.wav ENROLMENT.wav".into());
     };
     let microphone = common::read(microphone.as_ref())?;
     let enrolment = common::read(enrolment.as_ref())?;
-    let paced = rest.iter().any(|arg| arg == "paced");
+    let paced = options.iter().any(|option| option == "paced");
 
     let mut enroller = Enroller::new()?;
     enrolment
@@ -29,27 +31,38 @@ fn main() -> common::Result<()> {
         .for_each(|block| enroller.push(block));
     let start = Instant::now();
     let print = enroller.finish()?;
-    println!("creating the voice print takes {:.0?}", start.elapsed());
+    println!("creating the voice print: {:.0} ms", ms(start.elapsed()));
     let start = Instant::now();
-    drop(VoiceProcessor::new(&VoiceConfig::default())?);
-    println!("creating a processor takes {:.0?}", start.elapsed());
+    let processor = VoiceProcessor::new(&VoiceConfig::default())?;
+    println!("creating a processor: {:.0} ms", ms(start.elapsed()));
+    drop(processor);
 
-    let mut config = VoiceConfig {
-        print: Some(print),
-        ..VoiceConfig::default()
-    };
-    for (name, lock, suppression) in [
-        ("bypass", false, 0.0),
-        ("suppression", false, 1.0),
-        ("suppression and lock", true, 1.0),
-    ] {
-        config.lock = lock;
-        config.suppression = suppression;
+    let cases = [
+        ("bypass", 0.0, false),
+        ("suppression", 1.0, false),
+        ("lock", 1.0, true),
+    ];
+    let chosen = |name: &str| options.iter().any(|option| option == name);
+    let all = !cases.iter().any(|(name, ..)| chosen(name));
+    for (name, suppression, lock) in cases {
+        if !all && !chosen(name) {
+            continue;
+        }
+        let config = VoiceConfig {
+            suppression,
+            lock,
+            print: Some(print.clone()),
+            ..VoiceConfig::default()
+        };
         let mut processor = VoiceProcessor::new(&config)?;
         let mut output = Vec::new();
+        let start = Instant::now();
         while processor.state().lock == LockState::Starting {
-            std::thread::sleep(BLOCK);
+            std::thread::sleep(Duration::from_millis(1));
             processor.process(&[0.0; FRAME], &mut output);
+        }
+        if lock {
+            println!("{name}: ready after {:.0} ms", ms(start.elapsed()));
         }
         let mut times = Vec::new();
         let mut next = Instant::now();
@@ -61,18 +74,23 @@ fn main() -> common::Result<()> {
             output.clear();
             let start = Instant::now();
             processor.process(block, &mut output);
-            times.push(start.elapsed());
+            times.push(ms(start.elapsed()));
         }
-        times.sort();
-        let mean = times.iter().sum::<Duration>() / times.len() as u32;
-        let share = |part: f32| times[((times.len() - 1) as f32 * part) as usize];
+        times.sort_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let share = |part: f64| times[((times.len() - 1) as f64 * part) as usize];
         println!(
-            "{name}: mean {mean:.0?} ({:.1} % of a core), median {:.0?}, 99 % below {:.0?}, worst {:.0?}",
-            100.0 * mean.as_secs_f32() / BLOCK.as_secs_f32(),
+            "{name}: mean {mean:.2} ms ({:.1} % of a core), median {:.2}, 99 % below {:.2}, 99.9 % below {:.2}, worst {:.2}",
+            100.0 * mean / ms(BLOCK),
             share(0.5),
             share(0.99),
+            share(0.999),
             share(1.0),
         );
     }
     Ok(())
+}
+
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
 }
