@@ -20,12 +20,6 @@ pub enum Action {
     Credits,
 }
 
-impl View {
-    fn has_device(&self) -> bool {
-        self.device.is_some()
-    }
-}
-
 /// What the page shows apart from the settings.
 pub struct View {
     /// A banner above the page explains why it does not work yet.
@@ -40,6 +34,12 @@ pub struct View {
     pub output: f32,
     pub test: TestState,
     pub autostart: bool,
+}
+
+impl View {
+    fn has_device(&self) -> bool {
+        self.device.is_some()
+    }
 }
 
 pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
