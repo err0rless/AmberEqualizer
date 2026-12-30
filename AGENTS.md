@@ -15,6 +15,7 @@ A Windows app that removes noise from the microphone and equalizes games and mus
 | [docs/development/conventions.md](docs/development/conventions.md) | Every code change: commits, code, texts on screen, lines not to cross |
 | [docs/development/design.md](docs/development/design.md) | Changing the screen: layout, glass, motion, controls |
 | [docs/development/recipes.md](docs/development/recipes.md) | Adding or changing a setting, page, preset, filter parameter or the plugin protocol |
+| [docs/development/releases.md](docs/development/releases.md) | Making a tag or a release: numbers, files, steps, notes |
 | **Features** | |
 | [docs/features/microphone.md](docs/features/microphone.md) | Noise removal, blocking other voices, tone and volume, neural network inference, measured quality |
 | [docs/features/equalizer.md](docs/features/equalizer.md) | Filters, dynamic points, boosting quiet sounds, presets, import |
