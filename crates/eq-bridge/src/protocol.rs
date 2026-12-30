@@ -178,13 +178,17 @@ impl Sender {
     /// Like `original` for the processed signal. Returns false if the app has
     /// not finished it yet.
     pub fn processed(&self, section: &Section, delay: u64, out: &mut [f32]) -> bool {
-        let slot = &section.slots[self.slot];
-        let done = slot.done.load(Acquire);
-        if done >> COUNT_BITS != self.claim || (done & COUNT_MASK) + delay < self.sent {
-            return false;
+        let ready = self.is_ready(section, delay);
+        if ready {
+            self.read(&section.slots[self.slot].output, delay, out);
         }
-        self.read(&slot.output, delay, out);
-        true
+        ready
+    }
+
+    /// Whether the app has finished everything that is older than `delay`.
+    pub fn is_ready(&self, section: &Section, delay: u64) -> bool {
+        let done = section.slots[self.slot].done.load(Acquire);
+        done >> COUNT_BITS == self.claim && (done & COUNT_MASK) + delay >= self.sent
     }
 
     fn read(&self, ring: &[AtomicU32; RING], delay: u64, out: &mut [f32]) {

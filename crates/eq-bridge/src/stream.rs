@@ -2,12 +2,12 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::protocol::{Section, Sender};
+use crate::protocol::{Section, Sender, TIMEOUT_MS};
 
 /// The app is woken for every block and needs a few milliseconds for it. Blocks of
 /// this length leave enough time until the next one, shorter ones do not.
 const BLOCKS_PER_SECOND: usize = 100;
-/// If the app misses the next block twice within this time, it gets one more.
+/// If one more block would have saved two within this time, the app gets it.
 const PATIENCE_MS: u64 = 60_000;
 const FADE_SECONDS: f32 = 0.008;
 /// Longest time between two instances that get the same block. The clock moves in
@@ -31,10 +31,10 @@ pub struct Stream {
     delay: usize,
     /// It gets one block more than usual.
     extended: bool,
-    /// Whether the app has delivered, and how many blocks it is late since then.
+    /// Whether the app has delivered since the stream started or went on.
     delivers: bool,
-    late: usize,
-    /// When the app was last late by a single block.
+    gap: Gap,
+    /// When one more block would last have helped.
     last_miss: Option<u64>,
     /// Share of the processed and the original signal in the output.
     processed: f32,
@@ -47,6 +47,16 @@ pub struct Stream {
     wet: Vec<f32>,
 }
 
+/// Whether the app is late.
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    No,
+    /// So far by less than a block.
+    Short,
+    /// It hangs or starts again. More time would not help.
+    Long,
+}
+
 impl Stream {
     fn new(sample_rate: u32, block: usize) -> Self {
         Self {
@@ -55,7 +65,7 @@ impl Stream {
             delay: 0,
             extended: false,
             delivers: false,
-            late: 0,
+            gap: Gap::No,
             last_miss: None,
             processed: 0.0,
             original: 0.0,
@@ -80,18 +90,30 @@ impl Stream {
         self.delay = self.delay.max(block * blocks);
     }
 
-    /// Keeps count of the gaps. Returns true if the app needs more time, which is
-    /// only the case if that would have helped: not if it hangs or starts again.
-    fn is_too_slow(&mut self, section: &Section, ready: bool, now: u64) -> bool {
-        if !ready {
-            self.late += self.delivers as usize;
-            if self.late == 1 {
-                section.count_gap();
-            }
+    /// The app has to deliver first before it can be late.
+    fn expect_nothing(&mut self) {
+        self.delivers = false;
+        self.gap = Gap::No;
+    }
+
+    /// Keeps count of the gaps. `arrived` tells whether the block before this one is
+    /// there by now. Returns true if the app needs more time from now on.
+    fn is_too_slow(&mut self, section: &Section, ready: bool, arrived: bool, now: u64) -> bool {
+        self.delivers |= ready;
+        if !self.delivers {
             return false;
         }
-        self.delivers = true;
-        if std::mem::take(&mut self.late) != 1 || self.extended {
+        let before = self.gap;
+        self.gap = match before {
+            _ if ready => Gap::No,
+            Gap::No => {
+                section.count_gap();
+                Gap::Short
+            }
+            Gap::Short if arrived => Gap::Short,
+            _ => Gap::Long,
+        };
+        if before != Gap::Short || !arrived || self.extended {
             return false;
         }
         let last = self.last_miss.replace(now);
@@ -104,6 +126,11 @@ impl Stream {
             audio.copy_from_slice(&self.last_output);
             return;
         }
+        if now.saturating_sub(self.last_time) >= TIMEOUT_MS {
+            // The stream was paused and the app has given it up. A new slot also
+            // keeps the sound from before the pause away.
+            self.close(section);
+        }
         self.last_caller = caller;
         self.last_time = now;
         self.last_input.clear();
@@ -115,8 +142,7 @@ impl Stream {
             let app = section.app_alive(now);
             self.original = if app { 0.0 } else { 1.0 };
             self.processed = 0.0;
-            self.delivers = false;
-            self.late = 0;
+            self.expect_nothing();
         }
         // Without a free slot the microphone stays unprocessed.
         let Some(mut sender) = self.sender else {
@@ -128,14 +154,17 @@ impl Stream {
         self.sender = Some(sender);
 
         self.wet.resize(audio.len(), 0.0);
-        let ready = sender.processed(section, self.delay as u64, &mut self.wet);
+        let mut ready = sender.processed(section, self.delay as u64, &mut self.wet);
+        let arrived = sender.is_ready(section, (self.delay + audio.len()) as u64);
         let alive = section.app_alive(now);
         if !alive {
-            self.delivers = false;
-            self.late = 0;
-        } else if self.is_too_slow(section, ready, now) {
+            self.expect_nothing();
+        } else if self.is_too_slow(section, ready, arrived, now) {
             self.extend_delay(audio.len());
-            sender.processed(section, self.delay as u64, &mut self.wet);
+            ready = sender.processed(section, self.delay as u64, &mut self.wet);
+            if ready {
+                self.gap = Gap::No;
+            }
         }
         sender.announce_delay(section, self.delay as u64);
         sender.original(section, self.delay as u64, audio);
@@ -261,6 +290,9 @@ mod tests {
         app: bool,
         /// The app needs until after the next block.
         slow: bool,
+        /// The app returns all but the last block.
+        behind: bool,
+        backlog: Vec<f32>,
         /// What the app does to the signal.
         volume: f32,
         /// Blocks between input and output.
@@ -279,6 +311,8 @@ mod tests {
                 receiver: None,
                 app,
                 slow: false,
+                behind: false,
+                backlog: Vec::new(),
                 volume: -1.0,
                 delay: 1,
                 muted: false,
@@ -315,8 +349,10 @@ mod tests {
                     self.receiver = Receiver::open(&self.section, 0, self.now);
                 }
                 if let (false, Some(rx)) = (self.slow, &mut self.receiver) {
-                    let mut audio = Vec::new();
-                    rx.receive(&self.section, &mut audio);
+                    rx.receive(&self.section, &mut self.backlog);
+                    let kept = if self.behind { BLOCK } else { 0 };
+                    let done = self.backlog.len().saturating_sub(kept);
+                    let mut audio: Vec<f32> = self.backlog.drain(..done).collect();
                     audio.iter_mut().for_each(|x| *x *= self.volume);
                     rx.send_back(&self.section, &audio);
                 }
@@ -416,6 +452,36 @@ mod tests {
         assert_eq!(rig.section.gaps(), 3);
         rig.assert_output(&output[39 * BLOCK..], -1.0);
         assert_eq!(rig.receiver.unwrap().delay(&rig.section), 0.02);
+    }
+
+    #[test]
+    fn an_app_that_stays_a_little_behind_gets_more_time() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        run(&mut rig, &mut tap, 20, &[]);
+        rig.behind = true;
+        let output = run(&mut rig, &mut tap, 20, &[]);
+        assert_eq!(rig.section.gaps(), 1);
+        rig.delay = 2;
+        rig.assert_output(&output[19 * BLOCK..], -1.0);
+        // The first late block and the two that prove it.
+        let silent = |x: &&[f32]| x.iter().all(|x| *x == 0.0);
+        assert!(output.chunks(BLOCK).filter(silent).count() <= 1);
+        assert!(output[5 * BLOCK..].chunks(BLOCK).all(|x| !silent(&x)));
+    }
+
+    #[test]
+    fn going_on_after_a_pause_is_no_gap() {
+        let mut rig = Rig::new(true);
+        let mut tap = Tap::new(1);
+        run(&mut rig, &mut tap, 20, &[]);
+        // The app has to load its filter again.
+        rig.now += 2_000;
+        rig.receiver = None;
+        let output = run(&mut rig, &mut tap, 20, &[0, 1, 2, 3, 4, 5]);
+        assert_eq!(rig.section.gaps(), 0);
+        assert!(output[..BLOCK].iter().all(|x| *x == 0.0), "old sound");
+        rig.assert_output(&output[19 * BLOCK..], -1.0);
     }
 
     #[test]

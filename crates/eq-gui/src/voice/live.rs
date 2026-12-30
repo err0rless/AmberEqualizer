@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use eq_audio::VoiceFilter;
-use eq_voice::{FRAME, Learned, VoiceConfig, VoiceProcessor};
+use eq_voice::{FRAME, LATENCY, Learned, SAMPLE_RATE, VoiceConfig, VoiceProcessor};
 
 use super::VoiceStatus;
 use crate::lock;
@@ -49,12 +49,16 @@ impl Live {
         {
             processor.recall(*learned);
         }
-        lock(&self.status).failed = processor.is_none();
+        *lock(&self.status) = VoiceStatus {
+            failed: processor.is_none(),
+            ..VoiceStatus::default()
+        };
         Box::new(Filter {
             processor,
             live: self.clone(),
             device,
             epoch,
+            delay: LATENCY,
             ready: VecDeque::with_capacity(FRAME * 8),
             chunk: Vec::with_capacity(FRAME * 8),
         })
@@ -67,6 +71,8 @@ struct Filter {
     live: Arc<Live>,
     device: String,
     epoch: u64,
+    /// In samples.
+    delay: usize,
     /// Processed audio that has not been handed out yet.
     ready: VecDeque<f32>,
     chunk: Vec<f32>,
@@ -85,7 +91,6 @@ impl VoiceFilter for Filter {
         }
         self.chunk.clear();
         processor.process(input, &mut self.chunk);
-        lock(&self.live.status).lock = processor.lock_state();
         self.ready.extend(&self.chunk);
         if self.ready.len() < input.len() {
             // The processor works in frames. One frame of reserve is enough for
@@ -93,6 +98,12 @@ impl VoiceFilter for Filter {
             for _ in 0..FRAME {
                 self.ready.push_front(0.0);
             }
+            self.delay += FRAME;
+        }
+        // The UI may be interrupted while it reads, and there is no time to wait.
+        if let Ok(mut status) = self.live.status.try_lock() {
+            status.lock = processor.lock_state();
+            status.delay = self.delay as f32 / SAMPLE_RATE as f32;
         }
         output.extend(self.ready.drain(..input.len().min(self.ready.len())));
     }
@@ -160,6 +171,8 @@ mod tests {
             }
         }
         let start = output.iter().position(|x| *x != 0.0).unwrap();
+        let delay = lock(&live.status).delay * SAMPLE_RATE as f32;
+        assert_eq!(start, delay as usize + 1);
         // The first sample of the sine is zero, too.
         for (y, x) in output[start..].iter().zip(&input[1..]) {
             assert!((y - x).abs() < 1e-4);

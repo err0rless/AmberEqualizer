@@ -224,7 +224,11 @@ impl Backend for DemoBackend {
             gaps: 0,
             delay: 0.01,
         };
-        (status, VoiceStatus::default())
+        let voice = VoiceStatus {
+            delay: 0.03,
+            ..VoiceStatus::default()
+        };
+        (status, voice)
     }
 
     fn set_voice(&mut self, config: Option<&VoiceConfig>) {

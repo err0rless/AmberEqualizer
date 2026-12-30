@@ -204,7 +204,10 @@ impl App {
             (true, _) => Finding::new(
                 Good,
                 format!("{name}의 소음을 지우고 있습니다"),
-                timing(&self.mic.status),
+                timing(
+                    self.mic.voice.delay + self.mic.status.delay,
+                    self.mic.status.gaps,
+                ),
             ),
             (false, true) => Finding::new(
                 Bad,
@@ -222,10 +225,9 @@ impl App {
 }
 
 /// How late the voice is, and whether parts of it got lost.
-fn timing(status: &MicStatus) -> String {
-    let filter = eq_voice::LATENCY as f32 / eq_voice::SAMPLE_RATE as f32;
-    let delay = 1000.0 * (filter + status.delay);
-    let gaps = match status.gaps {
+fn timing(delay: f32, gaps: u64) -> String {
+    let delay = 1000.0 * delay;
+    let gaps = match gaps {
         0 => "끊긴 적이 없습니다".into(),
         n => format!("{n}번 끊겼습니다"),
     };
@@ -270,13 +272,8 @@ mod tests {
 
     #[test]
     fn tells_how_late_the_voice_is_and_how_often_it_broke_up() {
-        let mut status = MicStatus {
-            delay: 0.01,
-            ..MicStatus::default()
-        };
-        let text = timing(&status);
+        let text = timing(0.04, 0);
         assert!(text.contains("40ms") && text.contains("끊긴 적이 없습니다"));
-        status.gaps = 3;
-        assert!(timing(&status).contains("3번 끊겼습니다"));
+        assert!(timing(0.04, 3).contains("3번 끊겼습니다"));
     }
 }

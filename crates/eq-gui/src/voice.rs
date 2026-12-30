@@ -27,4 +27,6 @@ pub struct VoiceStatus {
     pub lock: LockState,
     /// The engine could not start, the microphone passes unfiltered.
     pub failed: bool,
+    /// Seconds that the filter adds.
+    pub delay: f32,
 }
