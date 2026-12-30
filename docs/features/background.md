@@ -11,11 +11,11 @@
 The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../crates/eq-gui/src/app/tray.rs) opens it, [ui/tray.rs](../../crates/eq-gui/src/ui/tray.rs) draws it). It stays open while the user switches things and tries presets, and closes when the keyboard focus goes elsewhere, with Escape, or with 'Open' and 'Quit'.
 
 - It is a deferred viewport, so it paints on its own while the main window is hidden. What the user picks waits in `Shared` until the main window runs, which `Backend::waker` causes at once.
-- eframe can't place a window on a screen with another scale. It makes the window hidden, then `MenuWindow` in [platform.rs](../../crates/eq-gui/src/platform.rs) finds it by its title, places it and lets it paint while DWM hides it. It appears after three frames.
+- eframe can't place a window on a screen with another scale. It makes the window hidden, then `MenuWindow` in [platform/menu.rs](../../crates/eq-gui/src/platform/menu.rs) finds it by its title, places it and lets it paint while DWM hides it. It appears after three frames.
 - Windows only lets a program take the focus right after the click. The tray thread therefore takes it before the window exists. Without the focus the menu wouldn't notice a click elsewhere.
 - What its glass shows is a picture of the screen that `MenuWindow::place` takes right before the menu appears. It only stays in memory, and doesn't change while the menu is open. The window is cut to a round shape a little larger than the menu, and the same picture fills its edge, so it looks as if the shadow lay on the desktop. A really transparent window needs a pixel format that some graphics drivers don't have, and eframe wouldn't start without it.
 - A click on the edge or outside closes the menu.
-- A window with a shape gets an old white title bar from Windows for a moment when it loses the keyboard. `without_title` in `platform.rs` keeps Windows from painting it.
+- A window with a shape gets an old white title bar from Windows for a moment when it loses the keyboard. `without_title` in `platform/menu.rs` keeps Windows from painting it.
 - In tests the menu lies in the main window. A message posted to the window `rust-eq-tray` (`WM_APP` with `WM_RBUTTONUP`) opens it on Windows without the mouse, but then without the focus.
 
 ## Quitting

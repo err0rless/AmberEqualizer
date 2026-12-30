@@ -123,10 +123,9 @@ fn rows(ui: &mut Ui, model: &Model, action: &mut Option<Action>) {
         let is_free = !ui.rect_contains_pointer(place) && !Popup::is_any_open(ui.ctx());
         let was_clicked = !is_new && last.is_some_and(|last| last.was_clicked);
         if let Some(rect) = selected {
-            let to_list = top.to_vec2();
-            let pill = motion::slide(ui.ctx(), id.with("pill"), rect.translate(-to_list));
+            let pill = motion::slide(ui.ctx(), id.with("pill"), rect, top);
             let round = CornerRadius::from(ROW_HEIGHT / 2.0);
-            let pill = Shape::rect_filled(pill.translate(to_list), round, theme::FILL_HOVER);
+            let pill = Shape::rect_filled(pill, round, theme::FILL_HOVER);
             ui.painter().set(slot, pill);
             if is_new || was_clicked && is_free {
                 ui.scroll_to_rect(rect.expand(ROW_HEIGHT), None);

@@ -9,7 +9,7 @@ use eq_core::tr;
 use super::glass::{self, Look};
 use super::menus;
 use super::motion::{self, Spring};
-use super::widgets::{elided_text, endless, even_button, switch};
+use super::widgets::{SWITCH, elided_text, endless, even_button, switch};
 use crate::backend::{Edge, TrayCommand};
 use crate::theme;
 
@@ -175,10 +175,10 @@ fn switches(ui: &mut Ui, rect: Rect, menu: &mut Menu) -> Option<TrayCommand> {
         let whole = ui.interact(row, ui.id().with(name), Sense::click());
         let inner = row.shrink2(vec2(PADDING, 0.0));
         let (font, color) = (theme::regular(13.0), theme::TEXT);
-        let room = inner.width() - 50.0;
+        let room = inner.width() - SWITCH.x;
         elided_text(ui, inner.left_center(), room, name, font, color);
         let place =
-            Rect::from_center_size(pos2(inner.right() - 25.0, row.center().y), vec2(50.0, 26.0));
+            Rect::from_center_size(pos2(inner.right() - SWITCH.x / 2.0, row.center().y), SWITCH);
         let was_on = *on;
         *on ^= whole.clicked();
         let builder = UiBuilder::new().id_salt(name).max_rect(place);

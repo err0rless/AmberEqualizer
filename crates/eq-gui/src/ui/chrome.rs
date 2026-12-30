@@ -9,7 +9,7 @@ use eframe::egui::{
 use super::glass::{self, Look};
 use super::icons::{Icon, paint_sized_icon};
 use super::motion::{self, Spring};
-use super::widgets::{Touch, elided_text, focus_ring, switch, text};
+use super::widgets::{SWITCH, Touch, elided_text, focus_ring, switch, text};
 use crate::theme;
 
 /// Between the panels and to the edges of the window.
@@ -94,9 +94,7 @@ pub fn tab_bar<T: Copy + PartialEq>(
         return;
     };
     let target = place(selected);
-    let to_window = rect.min.to_vec2();
-    let drop = motion::slide(ui.ctx(), id.with("drop"), target.translate(-to_window));
-    let drop = drop.translate(to_window);
+    let drop = motion::slide(ui.ctx(), id.with("drop"), target, rect.min);
     let fill = Shape::rect_filled(drop, CornerRadius::from(radius), theme::FILL_HOVER);
     ui.painter().set(slot, fill);
     // On its way, or under the pointer, it rises and bends what it passes.
@@ -123,9 +121,8 @@ pub struct End<'a> {
 /// Returns the response of everything besides the switch.
 pub fn end(ui: &mut Ui, rect: Rect, end: &End, on: &mut bool) -> Response {
     const ICON: f32 = 36.0;
-    const SWITCH: f32 = 50.0;
     let radius = HEIGHT / 2.0;
-    let area = Rect::from_min_max(rect.min, rect.max - vec2(SWITCH + 20.0, 0.0));
+    let area = Rect::from_min_max(rect.min, rect.max - vec2(SWITCH.x + 20.0, 0.0));
     let id = Id::new(end.switch);
     ui.interact(rect, id.with("bar"), Sense::click_and_drag());
     let response = ui.interact(area, id, Sense::click());

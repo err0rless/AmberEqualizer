@@ -142,7 +142,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
         let id = ui.id().with("chosen logo");
         // Below the pictures, but only known after them.
         let slot = ui.painter().add(Shape::Noop);
-        let start = ui.cursor().min.to_vec2();
+        let start = ui.cursor().min;
         let mut target = None;
         for (logo, picture) in logos {
             let is_chosen = logo == chosen;
@@ -189,8 +189,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
             }
         }
         if let Some(target) = target {
-            // Relative to the row, which may move together with the page.
-            let pill = motion::slide(ui.ctx(), id, target.translate(-start)).translate(start);
+            let pill = motion::slide(ui.ctx(), id, target, start);
             let shape = Shape::rect_filled(pill, round, theme::FILL_HOVER);
             ui.painter().set(slot, shape);
         }

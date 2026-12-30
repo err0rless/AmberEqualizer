@@ -3,10 +3,10 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, DragValue, Event, FontId, Galley,
-    Layout, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, layers::ShapeIdx, lerp,
-    pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, DragValue, Event, EventFilter, FontId,
+    Galley, Id, Key, Layout, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, ScrollArea,
+    Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    layers::ShapeIdx, lerp, pos2, vec2,
 };
 use eq_audio::Level;
 use eq_core::tr;
@@ -349,11 +349,32 @@ fn knob(ui: &Ui, rect: Rect, touch: Touch, color: Color32) {
     glass::lens(painter, rect, radius, held);
 }
 
+/// How often the arrow keys were pressed to the right and up while this has the focus.
+/// The keys of these directions, horizontal and vertical, do not move the focus then.
+pub fn arrows(ui: &Ui, id: Id, [horizontal, vertical]: [bool; 2]) -> Vec2 {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return Vec2::ZERO;
+    }
+    let filter = EventFilter {
+        horizontal_arrows: horizontal,
+        vertical_arrows: vertical,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    let presses = |key| ui.input(|i| i.num_presses(key)) as f32;
+    vec2(
+        presses(Key::ArrowRight) - presses(Key::ArrowLeft),
+        presses(Key::ArrowUp) - presses(Key::ArrowDown),
+    )
+}
+
+/// Size of a [`switch`].
+pub const SWITCH: Vec2 = vec2(50.0, 26.0);
+
 /// An on/off switch.
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    const SIZE: Vec2 = vec2(50.0, 26.0);
     const KNOB: Vec2 = vec2(30.0, 21.0);
-    let (rect, mut response) = ui.allocate_exact_size(SIZE, Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -364,12 +385,12 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let t = motion::on(ui.ctx(), response.id, *on, Spring::SNAPPY);
     let track = theme::TRACK.lerp_to_gamma(theme::ACCENT, t.clamp(0.0, 1.0));
     ui.painter()
-        .rect_filled(rect, CornerRadius::from(SIZE.y / 2.0), track);
-    let edge = (SIZE.y - KNOB.y) / 2.0 + KNOB.x / 2.0;
+        .rect_filled(rect, CornerRadius::from(SWITCH.y / 2.0), track);
+    let edge = (SWITCH.y - KNOB.y) / 2.0 + KNOB.x / 2.0;
     let x = lerp(rect.left() + edge..=rect.right() - edge, t);
     let place = Rect::from_center_size(pos2(x, rect.center().y), KNOB);
     knob(ui, place, touch, theme::KNOB);
-    focus_ring(ui, &response, rect, SIZE.y / 2.0);
+    focus_ring(ui, &response, rect, SWITCH.y / 2.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -432,17 +453,7 @@ fn drag_along(
     if let Some(pointer) = response.interact_pointer_pos() {
         *value = egui::remap(pointer.x, track.x_range(), range.clone());
     }
-    if response.has_focus() {
-        let filter = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-        ui.input(|i| {
-            let presses = |key| i.num_presses(key) as f32;
-            *value += (presses(egui::Key::ArrowRight) - presses(egui::Key::ArrowLeft)) * step;
-        });
-    }
+    *value += arrows(ui, response.id, [true, false]).x * step;
     if *value != before {
         *value = snap(*value);
         response.mark_changed();
@@ -618,10 +629,8 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, options: &[(
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
     if let Some(selected) = options.iter().position(|(value, _)| value == current) {
-        // Relative to the control, which may move together with the page.
-        let target = place(selected).translate(-rect.min.to_vec2());
-        let pill = motion::slide(ui.ctx(), response.id.with("pill"), target);
-        let pill = pill.translate(rect.min.to_vec2());
+        let pill = response.id.with("pill");
+        let pill = motion::slide(ui.ctx(), pill, place(selected), rect.min);
         let shape = Shape::rect_filled(pill, round(pill), theme::FILL_PRESSED);
         ui.painter().set(slot, shape);
     }

@@ -50,7 +50,6 @@ impl Pen<'_> {
     fn line(&self, points: &[(f32, f32)]) {
         let points = points.iter().map(|&(x, y)| self.at(x, y)).collect();
         self.painter.add(Shape::line(points, self.stroke));
-        // Round ends, as far as one can see them.
     }
 
     /// Part of a circle, in degrees clockwise from the right.

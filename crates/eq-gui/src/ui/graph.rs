@@ -1,8 +1,8 @@
 //! The sound, the curve that shapes it, and a knob for every band.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Key, Pos2, Rangef, Rect,
-    Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, Pos2, Rangef, Rect, Response, Sense, Shape,
+    Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges, tr};
 
@@ -11,7 +11,7 @@ use super::clicks::double_clicked;
 use super::glass;
 use super::menus::{context_menu, item};
 use super::motion::{self, Bob, Spring};
-use super::widgets::{area, short_freq, signed_db, text, wheel_notches};
+use super::widgets::{area, arrows, short_freq, signed_db, text, wheel_notches};
 use crate::model::Model;
 use crate::theme;
 
@@ -396,13 +396,7 @@ fn band_slider(ui: &Ui, id: egui::Id, scale: Scale, model: &mut Model, index: us
     if !response.has_focus() {
         return;
     }
-    let filter = EventFilter {
-        vertical_arrows: true,
-        ..Default::default()
-    };
-    ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
-    let presses = |key| ui.input(|i| i.num_presses(key)) as f32;
-    let steps = presses(Key::ArrowUp) - presses(Key::ArrowDown);
+    let steps = arrows(ui, id, [false, true]).y;
     if steps != 0.0 {
         nudge(band, steps);
     }

@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, DragValue, EventFilter, Id, Key, Label, Rect,
-    Response, RichText, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, lerp, pos2, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, DragValue, Id, Label, Rect, Response,
+    RichText, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, lerp, pos2, vec2,
 };
 use eq_core::{Band, FilterKind, Follower, Profile, gain_to_db, ranges, tr};
 
@@ -14,7 +14,7 @@ use super::graph::tidy_gain;
 use super::menus::{choice, danger, heading, item, picker, separator};
 use super::motion::{self, Spring};
 use super::widgets::{
-    Emphasis, Icon, Touch, field, focus_ring, icon_button, is_held, labelled_icon_button,
+    Emphasis, Icon, Touch, arrows, field, focus_ring, icon_button, is_held, labelled_icon_button,
     level_bar, segmented, signed_db, switch, text, threshold_slider, wheel_notches,
 };
 use crate::model::Model;
@@ -430,17 +430,8 @@ fn slider_input(ui: &Ui, response: &Response, steps: &Steps, value: &mut f32) {
         *value += wheel_notches(ui) * step;
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
-    if response.has_focus() {
-        let filter = EventFilter {
-            vertical_arrows: true,
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-        let presses = |key| ui.input(|i| i.num_presses(key)) as f32;
-        *value += (presses(Key::ArrowUp) + presses(Key::ArrowRight)) * step;
-        *value -= (presses(Key::ArrowDown) + presses(Key::ArrowLeft)) * step;
-    }
+    let arrows = arrows(ui, response.id, [true, true]);
+    *value += (arrows.x + arrows.y) * step;
     *value = value.clamp(*range.start(), *range.end());
 }
 

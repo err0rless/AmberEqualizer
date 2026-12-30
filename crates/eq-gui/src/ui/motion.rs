@@ -188,10 +188,11 @@ pub fn lag(ctx: &Context, id: Id, place: f32, spring: Spring) -> f32 {
 }
 
 /// Where a selection is on its way between two places. The edge in front runs ahead, so
-/// it stretches like a drop.
-pub fn slide(ctx: &Context, id: Id, target: Rect) -> Rect {
+/// it stretches like a drop. All of it can move along with what is at `origin`.
+pub fn slide(ctx: &Context, id: Id, target: Rect, origin: Pos2) -> Rect {
     const AHEAD: Spring = Spring::new(0.24, 0.86);
     const BEHIND: Spring = Spring::new(0.34, 0.86);
+    let target = target.translate(-origin.to_vec2());
     let last: Rect = ctx.data(|data| data.get_temp(id)).unwrap_or(target);
     ctx.data_mut(|data| data.insert_temp(id, target));
     let ahead = id.with("ahead");
@@ -214,6 +215,7 @@ pub fn slide(ctx: &Context, id: Id, target: Rect) -> Rect {
             edge("bottom", target.bottom(), direction.y > 0.0),
         ),
     )
+    .translate(origin.to_vec2())
 }
 
 /// Scales around a point.

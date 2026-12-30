@@ -1,3 +1,5 @@
+//! The state of the app, and the order of what happens in a frame.
+
 mod audio;
 mod background;
 mod check;

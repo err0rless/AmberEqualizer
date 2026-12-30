@@ -62,10 +62,10 @@ impl Job for Task {
 
 /// The audio service runs as another user, so it has to be a shared place.
 fn plugin_dir() -> PathBuf {
-    let base = ["RUST_EQ_DATA", "ProgramData"]
+    let base = [crate::DATA, "ProgramData"]
         .into_iter()
         .find_map(std::env::var_os);
-    PathBuf::from(base.unwrap_or_else(|| r"C:\ProgramData".into())).join("rust-eq")
+    PathBuf::from(base.unwrap_or_else(|| r"C:\ProgramData".into())).join(crate::ID)
 }
 
 impl Backend for SystemBackend {

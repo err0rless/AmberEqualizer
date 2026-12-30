@@ -16,11 +16,11 @@ Write both languages at the place of use, with `tr` or `tr!` ([conventions.md](c
 
 1. Add a function to the `Backend` trait ([backend.rs](../../crates/eq-gui/src/backend.rs)).
 2. Write the real one in `backend/system.rs`. In `backend/demo.rs`, write one that only records the call, with a field in `Log`.
-3. Add a test to [app/tests.rs](../../crates/eq-gui/src/app/tests.rs).
+3. Add a test to the file of its topic in [app/tests/](../../crates/eq-gui/src/app/tests).
 
 ## Adding a page
 
-1. Add it to `Page` in [app.rs](../../crates/eq-gui/src/app.rs). The compiler points out every `match` that lacks it. The icon and name of its tab go into `PAGES` in [app/views.rs](../../crates/eq-gui/src/app/views.rs).
+1. Add it to `Page` in [app.rs](../../crates/eq-gui/src/app.rs). The compiler points out every `match` that lacks it. The icon and name of its tab go into `pages()` in [app/views.rs](../../crates/eq-gui/src/app/views.rs).
 2. Write a `show` in `ui/` that takes a `View` and returns an `Action`, and carry the action out in `app/`. Put the contents into `group`s inside `page::column` ([design.md](design.md)).
 3. Whatever has to end when the user leaves the page goes into `leave_page`.
 

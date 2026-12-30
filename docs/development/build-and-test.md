@@ -16,7 +16,7 @@ Development happens in WSL, cross-building for Windows. Windows needs the Visual
 | Draw without a window | `cargo test -p eq-gui pictures::pictures -- --ignored` ([how](#drawing-without-a-window)) |
 | Hardware test | `scripts/windows-hardware-test.sh TEST` |
 
-`eq-audio`, `tray.rs`, `platform.rs` and `backend/system.rs` are mostly `cfg(windows)`. If only the Linux checks passed, this code wasn't even compiled. After changing it, run the Windows checks too.
+`eq-audio`, `tray.rs`, `platform.rs`, `platform/` and `backend/system.rs` are mostly `cfg(windows)`. If only the Linux checks passed, this code wasn't even compiled. After changing it, run the Windows checks too.
 
 The Linux and Windows builds have separate target folders (`target`, `target/windows`), so they can run at the same time.
 
@@ -34,7 +34,7 @@ The Linux and Windows builds have separate target folders (`target`, `target/win
 ## Kinds of tests
 
 - **Unit tests:** `mod tests` in each file.
-- **UI tests:** [app/tests.rs](../../crates/eq-gui/src/app/tests.rs). They drive the whole `App` with `egui_kittest` and check in the `Log` of `DemoBackend` what was asked of the system. Add a test here when the behavior of the screen changes. Motion is in [tests/motion.rs](../../crates/eq-gui/src/app/tests/motion.rs), glass in [tests/glass.rs](../../crates/eq-gui/src/app/tests/glass.rs), languages in [tests/language.rs](../../crates/eq-gui/src/app/tests/language.rs). The glass tests are skipped without EGL.
+- **UI tests:** [app/tests.rs](../../crates/eq-gui/src/app/tests.rs) has the tools, `app/tests/` a file for each topic. They drive the whole `App` with `egui_kittest` and check in the `Log` of `DemoBackend` what was asked of the system. Add a test here when the behavior of the screen changes. Motion is in [tests/motion.rs](../../crates/eq-gui/src/app/tests/motion.rs), glass in [tests/glass.rs](../../crates/eq-gui/src/app/tests/glass.rs), languages in [tests/language.rs](../../crates/eq-gui/src/app/tests/language.rs). The glass tests are skipped without EGL.
 - **Hardware tests:** the tests of `eq-audio` marked `#[ignore]`. They use devices or play quiet sounds, so run only the ones you need, by name.
 
 | Hardware test | What it checks |
