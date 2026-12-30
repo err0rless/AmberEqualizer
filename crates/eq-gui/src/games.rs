@@ -158,7 +158,10 @@ impl Games {
         if !self.enabled {
             return None;
         }
-        let game = self.list.iter().find(is_running)?;
+        // One that has lost its preset must not stand in the way of another.
+        let mut games = self.list.iter().filter(is_running);
+        let game = games.clone().find(|g| exists(&g.preset));
+        let game = game.or_else(|| games.next())?;
         *seen = now;
         self.active = Some(Active {
             program: game.program.clone(),
@@ -252,5 +255,13 @@ mod tests {
         let switch = games.follow(&programs, (&current, false), |_| false, &mut 0.0, 1.0);
         assert_eq!(switch, None);
         assert_eq!(games.active().unwrap().program, "Overwatch.exe");
+
+        // Another running game that has one goes first.
+        let mut games = Games::default();
+        let lost = games.find("Overwatch.exe").unwrap().preset.clone();
+        let programs = running(&["Overwatch.exe", "TslGame.exe"]);
+        let switch = games.follow(&programs, (&current, false), |p| p != lost, &mut 0.0, 1.0);
+        assert!(matches!(switch, Some(Switch::Preset(_))), "{switch:?}");
+        assert_eq!(games.active().unwrap().program, "TslGame.exe");
     }
 }

@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{
@@ -237,9 +237,14 @@ impl State {
             WM_ENDSESSION if wparam.0 != 0 => {
                 // The process is gone as soon as this returns, but it has to save
                 // and to restore the volumes of other programs first.
+                // That takes more than one update, and the timer of this thread
+                // does not run meanwhile.
                 let _ = self.commands.send(TrayCommand::EndNow);
-                self.app.pulse();
-                thread::sleep(TIME_TO_END);
+                let start = Instant::now();
+                while start.elapsed() < TIME_TO_END {
+                    self.app.pulse();
+                    thread::sleep(Duration::from_millis(50));
+                }
             }
             WM_DESTROY => {
                 self.notify(NIM_DELETE, &self.data(window));

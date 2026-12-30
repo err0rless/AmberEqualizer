@@ -174,7 +174,11 @@ fn join_digits(text: &str) -> String {
 
 /// The number in "100Hz" or "-3dB".
 fn without_unit(text: &str) -> &str {
-    text.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+    let split = text.len().checked_sub(2);
+    match split.and_then(|at| text.split_at_checked(at)) {
+        Some((number, unit)) if ["Hz", "dB"].iter().any(|u| unit.eq_ignore_ascii_case(u)) => number,
+        _ => text,
+    }
 }
 
 /// Room EQ Wizard writes "8.000,5" or "8,000.5", depending on the locale.
@@ -218,6 +222,10 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
         rest.get(at + 1)
     };
     let value = |key: &str| number(without_unit(after(key)?), comma_decimals);
+    // Equalizer APO only knows Hz.
+    if rest.iter().any(|t| t.eq_ignore_ascii_case("kHz")) {
+        return Parsed::Unsupported;
+    }
     let Some(mut freq) = value("Fc") else {
         return Parsed::Unsupported;
     };
@@ -430,6 +438,17 @@ mod tests {
         .unwrap();
         assert_eq!(import.profile.bands, [Band::peak(1000.0, -5.5, 2.0)]);
         assert_eq!((import.skipped, import.limited), (1, 0));
+    }
+
+    #[test]
+    fn other_units_are_not_taken_for_hertz() {
+        let import = parse(
+            "Filter: ON PK Fc 1kHz Gain 3 dB Q 1\nFilter: ON PK Fc 1 kHz Gain 3 dB Q 1\n\
+             Filter: ON PK Fc 1.5k Gain 3 dB Q 1\nFilter: ON PK Fc 90HZ Gain 3 dB Q 1\n",
+        )
+        .unwrap();
+        assert_eq!(import.profile.bands, [Band::peak(90.0, 3.0, 1.0)]);
+        assert_eq!((import.skipped, import.limited), (3, 0));
     }
 
     #[test]
