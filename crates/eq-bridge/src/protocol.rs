@@ -17,7 +17,7 @@ const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
 
 /// Belongs to the layout below and to its meaning: raise it with every change. It
 /// is part of the name of the memory, so that different versions never meet.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Zeroed memory is a valid empty section.
 #[repr(C)]
@@ -25,6 +25,8 @@ pub struct Section {
     /// Last sign of life of the app, zero while it does not process audio.
     app_beat: AtomicU64,
     claims: AtomicU64,
+    /// When an output last passed by that was asked to prove it.
+    checked: AtomicU64,
     slots: [Slot; SLOTS],
 }
 
@@ -87,6 +89,17 @@ impl Section {
     /// the unprocessed signal without waiting for the timeout.
     pub fn retire_app(&self) {
         self.app_beat.store(0, Release);
+    }
+}
+
+impl Section {
+    pub fn mark_checked(&self, now: u64) {
+        self.checked.store(now, Relaxed);
+    }
+
+    /// The last [`mark_checked`](Self::mark_checked), or zero.
+    pub fn last_check(&self) -> u64 {
+        self.checked.load(Relaxed)
     }
 }
 
@@ -273,7 +286,7 @@ mod tests {
     #[test]
     fn layout_belongs_to_the_version() {
         let layout = (VERSION, SLOTS, RING, size_of::<Section>());
-        assert_eq!(layout, (1, 4, 32_768, 1_048_752));
+        assert_eq!(layout, (2, 4, 32_768, 1_048_760));
     }
 
     #[test]

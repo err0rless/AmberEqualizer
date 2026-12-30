@@ -5,6 +5,7 @@ use eframe::egui::{
     Sense, Stroke, TextEdit, Ui, vec2,
 };
 use eq_audio::{Device, State, Status};
+use eq_core::Profile;
 use eq_voice::Enroller;
 
 use super::widgets::{Emphasis, Icon, button, icon_button, paint_icon, progress};
@@ -14,8 +15,8 @@ use crate::voice::Enrollment;
 
 pub enum Dialog {
     Output,
-    /// Name for a new preset.
-    SaveAs(String),
+    /// Name for a new preset. A game or the tray can change the sound meanwhile.
+    SaveAs(String, Profile),
     Rename {
         id: String,
         name: String,
@@ -35,14 +36,18 @@ pub enum Dialog {
 pub enum Outcome {
     Open,
     Close,
-    SaveAs(String),
-    Rename { id: String, name: String },
+    SaveAs(String, Profile),
+    Rename {
+        id: String,
+        name: String,
+    },
     Quit,
     OpenDeviceSelector,
     OpenApoWebsite,
     OpenSoundSettings,
     StartEnrollment,
-    Minimize,
+    /// Leave only the icon in the notification area.
+    Hide,
 }
 
 /// What the dialogs need to know about the system.
@@ -84,12 +89,13 @@ pub fn show(
             ui.set_width(width);
             match dialog {
                 Dialog::Output => output(ui, session, system),
-                Dialog::SaveAs(name) => match name_form(ui, "새 프리셋 저장", name, just_opened)
-                {
-                    Form::Submit => Outcome::SaveAs(name.trim().into()),
-                    Form::Cancel => Outcome::Close,
-                    Form::Editing => Outcome::Open,
-                },
+                Dialog::SaveAs(name, profile) => {
+                    match name_form(ui, "새 프리셋 저장", name, just_opened) {
+                        Form::Submit => Outcome::SaveAs(name.trim().into(), profile.clone()),
+                        Form::Cancel => Outcome::Close,
+                        Form::Editing => Outcome::Open,
+                    }
+                }
                 Dialog::Rename { id, name } => match name_form(ui, "이름 변경", name, just_opened)
                 {
                     Form::Submit => Outcome::Rename {
@@ -111,7 +117,7 @@ pub fn show(
     // A click next to the dialog must not discard what the user has entered.
     let keeps_input = matches!(
         dialog,
-        Dialog::Enroll | Dialog::SaveAs(_) | Dialog::Rename { .. }
+        Dialog::Enroll | Dialog::SaveAs(..) | Dialog::Rename { .. }
     );
     let missed = keeps_input && modal.backdrop_response.clicked();
     if matches!(modal.inner, Outcome::Open) && !missed && modal.should_close() {
@@ -191,8 +197,8 @@ fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
         );
     }
     footer(ui, |ui| {
-        if button(ui, "최소화", Emphasis::Primary, true).clicked() {
-            Outcome::Minimize
+        if button(ui, "창만 닫기", Emphasis::Primary, true).clicked() {
+            Outcome::Hide
         } else if button(ui, "종료", Emphasis::Normal, true).clicked() {
             Outcome::Quit
         } else if button(ui, "취소", Emphasis::Normal, true).clicked() {

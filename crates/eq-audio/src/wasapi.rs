@@ -126,7 +126,7 @@ impl<'a> Enumerator<'a> {
         }
     }
 
-    fn devices(&self, flow: EDataFlow) -> Result<Vec<Device>> {
+    pub fn devices(&self, flow: EDataFlow) -> Result<Vec<Device>> {
         let default = self.default(flow)?;
         let mut devices = Vec::new();
         // SAFETY: indices stay below `GetCount`.
@@ -151,13 +151,14 @@ impl<'a> Enumerator<'a> {
         Ok(devices)
     }
 
-    fn client(&self, id: &str) -> Result<IAudioClient> {
+    pub fn device(&self, id: &str) -> Result<IMMDevice> {
         // SAFETY: the id is a valid string for the duration of the call.
-        unsafe {
-            self.inner
-                .GetDevice(&HSTRING::from(id))?
-                .Activate(CLSCTX_ALL, None)
-        }
+        unsafe { self.inner.GetDevice(&HSTRING::from(id)) }
+    }
+
+    fn client(&self, id: &str) -> Result<IAudioClient> {
+        // SAFETY: plain COM call.
+        unsafe { self.device(id)?.Activate(CLSCTX_ALL, None) }
     }
 }
 

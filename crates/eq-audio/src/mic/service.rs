@@ -38,6 +38,8 @@ pub(super) struct Shared {
     factory: Mutex<Option<Factory>>,
     /// Receives the unfiltered microphone, if there is a recording.
     tap: Mutex<Option<Samples>>,
+    /// See [`MicEngine::last_check`].
+    checked: AtomicU64,
     /// Bumped whenever `factory` changes.
     epoch: AtomicU64,
 }
@@ -74,6 +76,12 @@ impl MicEngine {
         Task::start("eq-record", move |quit| {
             record(&shared, &device, quit, &mut sink).map_err(explain)
         })
+    }
+
+    /// Changes while the output named in [`Setup::check`](crate::apo::Setup::check)
+    /// plays through Equalizer APO.
+    pub fn last_check(&self) -> u64 {
+        self.shared.checked.load(Relaxed)
     }
 
     pub fn status(&self) -> MicStatus {
@@ -152,6 +160,7 @@ impl Shared {
             let pass_through = || {
                 memory.retire_app();
                 while !changed() {
+                    self.checked.store(memory.last_check(), Relaxed);
                     thread::sleep(Duration::from_millis(50));
                 }
             };
@@ -171,6 +180,7 @@ impl Shared {
                 let wake = || workers.iter().for_each(|worker| worker.thread().unpark());
                 while !changed() && !workers.iter().any(|worker| worker.is_finished()) {
                     memory.wait(50);
+                    self.checked.store(memory.last_check(), Relaxed);
                     memory.beat_app(now());
                     wake();
                 }

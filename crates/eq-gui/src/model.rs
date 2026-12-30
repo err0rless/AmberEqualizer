@@ -6,6 +6,8 @@ use eq_core::storage::{LoadError, read_json, set_aside, write_json};
 use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile};
 use serde::{Deserialize, Serialize};
 
+use crate::cue::CueMode;
+use crate::games::{Games, Switch};
 use crate::voice::Microphone;
 
 const PRESETS: &str = "presets.json";
@@ -13,6 +15,16 @@ const SESSION: &str = "session.json";
 const UNDO_LIMIT: usize = 200;
 /// The preset that changes nothing.
 pub const NEUTRAL: &str = "factory.flat";
+
+/// What a game has done to the sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameSwitch {
+    Started,
+    Ended {
+        /// The preset of the game had changes that were not saved.
+        lost_edits: bool,
+    },
+}
 
 /// How the equalizer reaches the audio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +46,12 @@ pub struct Session {
     pub method: OutputMethod,
     pub relay_output: Option<String>,
     pub microphone: Microphone,
+    pub games: Games,
+    /// Closing the window leaves the app running.
+    pub close_to_tray: bool,
+    /// The user has been told where the app is then.
+    pub tray_explained: bool,
+    pub cue: CueMode,
 }
 
 impl Default for Session {
@@ -45,14 +63,19 @@ impl Default for Session {
             method: OutputMethod::default(),
             relay_output: None,
             microphone: Microphone::default(),
+            games: Games::default(),
+            close_to_tray: true,
+            tray_explained: false,
+            cue: CueMode::default(),
         }
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct Snapshot {
-    profile: Profile,
-    preset_id: Option<String>,
+/// The part of the session that can be undone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub profile: Profile,
+    pub preset_id: Option<String>,
 }
 
 enum Step {
@@ -77,6 +100,8 @@ pub struct Model {
     redo: Vec<Step>,
     /// Changes with every step in the history.
     revision: u64,
+    /// When the active game was last running.
+    game_seen: f64,
 }
 
 impl Model {
@@ -118,6 +143,7 @@ impl Model {
             undo: Vec::new(),
             redo: Vec::new(),
             revision: 0,
+            game_seen: f64::NEG_INFINITY,
         };
         if this.preset().is_none() {
             this.session.preset_id = None;
@@ -192,6 +218,38 @@ impl Model {
         }
     }
 
+    /// Switches between presets for games as one undo step. Returns how the sound
+    /// has changed because of that.
+    pub fn follow_games(&mut self, running: &[String], now: f64) -> Option<GameSwitch> {
+        let current = self.snapshot();
+        let is_modified = self.is_modified();
+        let library = &self.library;
+        let exists = |id: &str| library.get(id).is_some();
+        let games = &mut self.session.games;
+        let state = (&current, is_modified);
+        let switch = games.follow(running, state, exists, &mut self.game_seen, now)?;
+        self.commit();
+        let switched = match switch {
+            Switch::Preset(id) => {
+                self.select_preset(&id);
+                GameSwitch::Started
+            }
+            Switch::Back { to, was_preset } => {
+                self.session.profile = to.profile.sanitized();
+                self.session.preset_id = to.preset_id;
+                self.selected_band = None;
+                if let Some(preset) = self.preset().filter(|_| was_preset) {
+                    self.session.profile = preset.profile.clone();
+                }
+                GameSwitch::Ended {
+                    lost_edits: is_modified,
+                }
+            }
+        };
+        self.commit();
+        (self.snapshot() != current).then_some(switched)
+    }
+
     pub fn save(&mut self) -> std::io::Result<()> {
         if let Some(id) = self.session.preset_id.clone()
             && self.library.overwrite(&id, self.session.profile.clone())
@@ -211,12 +269,12 @@ impl Model {
         self.library.unique_name(&base, None)
     }
 
-    /// Stores the current settings as a new preset and selects it.
+    #[cfg(test)]
     pub fn save_as(&mut self, name: &str) -> std::io::Result<()> {
-        let profile = self.session.profile.clone();
-        self.add_preset(name, profile)
+        self.add_preset(name, self.session.profile.clone())
     }
 
+    /// Stores a new preset and selects it.
     pub fn add_preset(&mut self, name: &str, profile: Profile) -> std::io::Result<()> {
         let id = self.library.add(name, profile);
         self.select_preset(&id);

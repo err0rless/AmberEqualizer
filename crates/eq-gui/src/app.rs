@@ -1,5 +1,7 @@
 mod audio;
-mod notices;
+mod background;
+pub mod check;
+pub mod notices;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -7,6 +9,8 @@ mod views;
 use std::io;
 use std::path::Path;
 
+use background::Audible;
+use check::Check;
 use eframe::egui::{
     self, CentralPanel, Context, CornerRadius, Event, Frame, Key, KeyboardShortcut, Margin,
     Modifiers, SidePanel, Stroke, TopBottomPanel, ViewportCommand,
@@ -15,7 +19,8 @@ use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Profile};
 use eq_voice::VoiceConfig;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Job, OpenProgram};
+use crate::cue::Cue;
 use crate::model::{Model, OutputMethod};
 use crate::theme;
 use crate::ui::bands::{self, LevelMeter};
@@ -23,6 +28,7 @@ use crate::ui::dialogs::{self, Dialog, Outcome, System};
 use crate::ui::graph::Graph;
 use crate::ui::sidebar::{self, Action};
 use crate::voice::{Enrollment, Test, VoiceStatus};
+use notices::Remedy;
 
 const SPECTRUM_POINTS: usize = 160;
 /// Pauses that end an edit, so that a drag or a scroll is one undo step.
@@ -45,12 +51,18 @@ struct Applied {
     profile: Profile,
     /// Guid of the microphone to filter, if any.
     microphone: Option<String>,
+    /// Guid of an output that should prove that it is processed.
+    check: Option<String>,
+    /// Someone can see the spectrum.
+    visible: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
     Sound,
     Microphone,
+    Games,
+    Settings,
 }
 
 struct Toast {
@@ -115,8 +127,19 @@ pub struct App {
     dialog_is_new: bool,
     toast: Option<Toast>,
     closing: bool,
-    /// Frames until the window is minimized after the start.
-    minimize_in: Option<u8>,
+    /// Frames until the window is hidden after the start.
+    hide_in: Option<u8>,
+    /// Whether the window can be seen.
+    visible: bool,
+
+    /// When to look at the running programs again.
+    games_at: f64,
+    /// Offered for adding a game.
+    programs: Vec<OpenProgram>,
+    check: Check,
+    audible: Audible,
+    /// The sound that is confirming a change.
+    cue: Option<(Box<dyn Job>, Cue)>,
 }
 
 impl App {
@@ -161,15 +184,21 @@ impl App {
                 until: 15.0,
             }),
             closing: false,
-            minimize_in: None,
+            hide_in: None,
+            visible: true,
+            games_at: 0.0,
+            programs: Vec::new(),
+            check: Check::default(),
+            audible: Audible::of(&model),
+            cue: None,
             model,
             backend,
         }
     }
 
-    /// The window only reacts to that once it has been shown.
-    pub fn start_minimized(&mut self) {
-        self.minimize_in = Some(2);
+    /// eframe shows the window after the first frame, whatever it was before.
+    pub fn start_hidden(&mut self) {
+        self.hide_in = Some(2);
     }
 
     // --- Actions ---------------------------------------------------------
@@ -211,8 +240,13 @@ impl App {
                 self.notify(ctx, "저장했습니다", None);
             }
         } else if self.model.is_modified() {
-            self.open(Dialog::SaveAs(self.model.suggested_name()));
+            self.ask_for_name();
         }
+    }
+
+    fn ask_for_name(&mut self) {
+        let profile = self.model.session.profile.clone();
+        self.open(Dialog::SaveAs(self.model.suggested_name(), profile));
     }
 
     fn preset_action(&mut self, ctx: &Context, action: Action) {
@@ -229,7 +263,7 @@ impl App {
                         .take_if(|t| !matches!(t.undo, Some(ToastUndo::Deleted(_))));
                 }
             }
-            Action::New => self.open(Dialog::SaveAs(self.model.suggested_name())),
+            Action::New => self.ask_for_name(),
             Action::Import => {
                 if let Some(path) = self.backend.pick_import() {
                     self.import(ctx, &path);
@@ -324,8 +358,8 @@ impl App {
             let is_space = |event: &Event| matches!(event, Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none());
             ctx.input(|i| i.events.iter().any(is_space))
         };
-        if self.page == Page::Microphone {
-            if ctx.memory(|m| m.focused().is_none()) && space() {
+        if self.page != Page::Sound {
+            if self.page == Page::Microphone && ctx.memory(|m| m.focused().is_none()) && space() {
                 self.model.session.microphone.enabled ^= true;
             }
             return;
@@ -416,9 +450,9 @@ impl App {
                     Err(e) => self.enroll_error = Some(e),
                 }
             }
-            Outcome::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
-            Outcome::SaveAs(name) => {
-                let result = self.step(|m| m.save_as(&name));
+            Outcome::Hide => self.hide(),
+            Outcome::SaveAs(name, profile) => {
+                let result = self.step(|m| m.add_preset(&name, profile));
                 if self.report(ctx, "저장하지 못했습니다", result) {
                     self.notify(ctx, "새 프리셋을 저장했습니다", None);
                 }
@@ -445,32 +479,38 @@ impl App {
             }
         }
     }
-
-    fn handle_close(&mut self, ctx: &Context) {
-        let requested = ctx.input(|i| i.viewport().close_requested());
-        // Closing a running relay silences the listening device, and others
-        // would suddenly hear the unfiltered microphone.
-        let relaying = self.status.state == State::Relaying;
-        if requested && !self.closing && (relaying || self.mic_status.streams > 0) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            // Nobody would see the question in a minimized window.
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
-            self.open(Dialog::ConfirmClose {
-                relaying,
-                microphone: self.mic_status.streams > 0,
-            });
-        }
-    }
 }
 
 impl App {
     /// Runs one frame.
     fn show(&mut self, ctx: &Context) {
-        self.poll_audio(ctx);
+        let hidden = self.backend.is_hidden();
+        self.visible = !hidden && ctx.input(|i| i.viewport().minimized) != Some(true);
+        self.poll_tray(ctx);
+        self.poll_audio(ctx, hidden);
         self.handle_close(ctx);
-        self.shortcuts(ctx);
+        self.follow_games(ctx);
         self.update_recordings(ctx);
+        self.update_check();
+        if hidden {
+            // The button that would end it is not drawn.
+            self.comparing = false;
+            // Messages wait until someone can see them.
+            let until = ctx.input(|i| i.time) + TOAST_SECONDS;
+            if let Some(toast) = &mut self.toast {
+                toast.until = toast.until.max(until);
+            }
+        } else {
+            self.draw(ctx);
+        }
+        self.settle(ctx);
+        self.confirm_changes(ctx, hidden);
+        self.sync_audio(ctx);
+        self.update_tray();
+    }
+
+    fn draw(&mut self, ctx: &Context) {
+        self.shortcuts(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
             self.import(ctx, &path);
@@ -523,21 +563,20 @@ impl App {
             .show(ctx, |ui| match self.page {
                 Page::Sound => self.main_view(ui),
                 Page::Microphone => self.microphone_view(ui),
+                Page::Games => self.games_view(ui),
+                Page::Settings => self.settings_view(ui),
             });
         self.show_dialog(ctx);
         self.show_toast(ctx);
-
-        self.settle(ctx);
-        self.sync_audio(ctx);
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
-        self.minimize_in = match self.minimize_in {
+        self.hide_in = match self.hide_in {
             Some(0) => {
-                ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                self.backend.hide();
                 None
             }
             Some(frames) => {
@@ -553,6 +592,7 @@ impl eframe::App for App {
         let _ = self.model.save_session();
         // Equalizer APO keeps the last setup, so it has to be the final one.
         self.comparing = false;
+        self.check = Check::Idle;
         let wanted = self.wanted();
         if self.applied.as_ref().is_some_and(|a| *a != wanted) {
             let _ = self.apply(wanted);

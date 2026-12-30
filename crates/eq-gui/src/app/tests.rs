@@ -5,12 +5,17 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use eframe::egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Vec2, pos2, vec2};
+use eframe::egui::{
+    Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Vec2, ViewportEvent, ViewportId, pos2,
+    vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use eq_audio::Mode;
+use eq_audio::{Facts, Mode, Use};
 
+use super::check::Verdict;
 use super::*;
+use crate::backend::TrayCommand;
 use crate::backend::demo::{DemoBackend, Log};
 
 struct Ui {
@@ -418,6 +423,11 @@ fn a_test_recording_plays_the_result_with_current_settings() {
     let log = ui.log.clone();
     wait_until(&mut ui, "playback", |_| log.borrow().played == 1);
     ui.run();
+    assert!(
+        ui.harness
+            .query_by_label_contains("음량이 적당합니다")
+            .is_some()
+    );
     ui.click("      처리 전");
     assert_eq!(ui.log.borrow().played, 2);
     ui.run();
@@ -425,6 +435,20 @@ fn a_test_recording_plays_the_result_with_current_settings() {
     ui.click("      처리 후");
     let log = ui.log.clone();
     wait_until(&mut ui, "second playback", |_| log.borrow().played == 3);
+}
+
+#[test]
+fn tone_and_volume_are_sent_to_the_microphone() {
+    let mut ui = microphone_page("tone");
+    ui.click("마이크 소음 제거");
+    ui.click("또렷하게");
+    ui.click("음량 자동 맞춤 사용");
+    let wanted = VoiceConfig {
+        tone: eq_voice::Tone::Clear,
+        leveling: true,
+        ..VoiceConfig::default()
+    };
+    assert_eq!(ui.log.borrow().voice, Some(wanted));
 }
 
 #[test]
@@ -442,6 +466,7 @@ fn microphone_setup_opens_the_tool() {
 fn starting_with_windows_is_optional() {
     let mut ui = microphone_page("autostart");
     assert!(!ui.log.borrow().autostart);
+    ui.click("설정");
     ui.click("PC를 켤 때 자동으로 시작 사용");
     assert!(ui.log.borrow().autostart);
 }
@@ -519,7 +544,7 @@ fn a_click_beside_the_dialog_keeps_the_name() {
     ui.button(beside, true);
     ui.button(beside, false);
     ui.run();
-    assert!(matches!(ui.app().dialog, Some(Dialog::SaveAs(_))));
+    assert!(matches!(ui.app().dialog, Some(Dialog::SaveAs(..))));
     ui.key(Modifiers::NONE, Key::Escape);
     assert!(ui.app().dialog.is_none());
 }
@@ -554,7 +579,8 @@ fn closing_while_comparing_restores_the_profile() {
 
 #[test]
 fn authors_of_the_networks_are_named() {
-    let mut ui = microphone_page("credits");
+    let mut ui = Ui::new("credits");
+    ui.click("설정");
     ui.click("오픈 소스 정보");
     ui.harness.get_by_label("DPDFNet · 소음 제거");
     ui.click("닫기");
@@ -654,4 +680,244 @@ fn the_wheel_scrolls_the_microphone_page() {
     ui.run();
     let voice = &ui.app().model.session.microphone.voice;
     assert_eq!(voice.suppression, 1.0);
+}
+
+fn command(ui: &mut Ui, command: TrayCommand) {
+    ui.log.borrow_mut().commands.push(command);
+    ui.run();
+}
+
+fn close_window(ui: &mut Ui) {
+    let root = ui.harness.input_mut().viewports.entry(ViewportId::ROOT);
+    root.or_default().events.push(ViewportEvent::Close);
+    ui.harness.step();
+    let root = ui.harness.input_mut().viewports.get_mut(&ViewportId::ROOT);
+    root.unwrap().events.clear();
+    ui.run();
+}
+
+#[test]
+fn closing_the_window_leaves_the_app_running() {
+    let mut ui = Ui::new("tray");
+    close_window(&mut ui);
+    assert!(ui.log.borrow().hidden);
+    assert_eq!(ui.log.borrow().tray_explained, 1);
+    assert_eq!(ui.log.borrow().mode, Mode::Idle);
+
+    command(&mut ui, TrayCommand::Preset("factory.rock".into()));
+    let rock = ui.app().model.library().get("factory.rock").unwrap();
+    let rock = rock.profile.clone();
+    assert_eq!(ui.log.borrow().apo, Some(Some(rock)));
+    let tray = ui.log.borrow().tray.clone();
+    assert_eq!(tray.title, "rust-eq · 록");
+    assert_eq!(tray.preset.as_deref(), Some("factory.rock"));
+    assert_eq!(tray.presets[0][0].0, "factory.flat");
+    command(&mut ui, TrayCommand::Equalizer);
+    assert_eq!(ui.log.borrow().apo, Some(None));
+    assert_eq!(ui.log.borrow().tray.title, "rust-eq · 이퀄라이저 꺼짐");
+
+    ui.log.borrow_mut().hidden = false;
+    ui.run();
+    assert_eq!(ui.log.borrow().mode, Mode::Monitor);
+    close_window(&mut ui);
+    assert_eq!(ui.log.borrow().tray_explained, 1);
+    command(&mut ui, TrayCommand::Quit);
+    assert!(ui.app().closing);
+}
+
+#[test]
+fn quitting_asks_while_the_microphone_is_in_use() {
+    let mut ui = microphone_page("quit");
+    ui.click("마이크 소음 제거");
+    close_window(&mut ui);
+    assert!(ui.app().dialog.is_none());
+    command(&mut ui, TrayCommand::Quit);
+    assert!(!ui.log.borrow().hidden && !ui.app().closing);
+    ui.click("창만 닫기");
+    assert!(ui.log.borrow().hidden && ui.app().dialog.is_none());
+
+    ui.log.borrow_mut().hidden = false;
+    ui.app().model.session.close_to_tray = false;
+    close_window(&mut ui);
+    assert!(!ui.log.borrow().hidden && !ui.app().closing);
+    ui.click("종료");
+    assert!(ui.app().closing);
+}
+
+#[test]
+fn a_running_game_changes_the_preset() {
+    let mut ui = Ui::new("game");
+    ui.click("록");
+    ui.log.borrow_mut().hidden = true;
+    ui.log.borrow_mut().running = vec!["Discord.exe".into(), "Overwatch.exe".into()];
+    ui.harness.run_steps(200);
+    let preset = |ui: &mut Ui| ui.app().model.session.preset_id.clone().unwrap();
+    assert_eq!(preset(&mut ui), "factory.overwatch");
+    ui.log.borrow_mut().hidden = false;
+    ui.app().page = Page::Games;
+    ui.run();
+    ui.harness.get_by_label("오버워치 실행 중");
+
+    // It is remembered over a restart of the app.
+    ui.app().model.save_session().unwrap();
+    let mut ui = Ui::open(ui.dir.clone(), |_| {});
+    ui.harness.run_steps(200);
+    assert_eq!(preset(&mut ui), "factory.rock");
+}
+
+fn run_programs(ui: &mut Ui, programs: &[&str]) {
+    ui.log.borrow_mut().running = programs.iter().map(|p| p.to_string()).collect();
+    ui.harness.run_steps(600);
+}
+
+fn selected(ui: &mut Ui) -> String {
+    ui.app().model.session.preset_id.clone().unwrap()
+}
+
+#[test]
+fn a_game_does_not_undo_what_the_user_does_meanwhile() {
+    let mut ui = Ui::new("game-choice");
+    // Another preset stays.
+    ui.click("록");
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    ui.app().model.select_preset("factory.vocal");
+    ui.app().model.session.profile.preamp_db = -7.0;
+    run_programs(&mut ui, &[]);
+    assert_eq!(selected(&mut ui), "factory.vocal");
+    assert_eq!(ui.app().model.session.profile.preamp_db, -7.0);
+
+    // A preset that was saved anew during the game comes back like that.
+    ui.app().model.save_as("내 것").unwrap();
+    let own = selected(&mut ui);
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    let model = &mut ui.app().model;
+    model.select_preset(&own);
+    model.session.profile.preamp_db = -9.0;
+    model.save().unwrap();
+    model.select_preset("factory.overwatch");
+    run_programs(&mut ui, &[]);
+    assert_eq!(selected(&mut ui), own);
+    assert_eq!(ui.app().model.session.profile.preamp_db, -9.0);
+    assert!(!ui.app().model.is_modified());
+}
+
+#[test]
+fn a_new_preset_gets_the_sound_that_the_user_wanted_to_save() {
+    let mut ui = Ui::new("game-save");
+    ui.app().model.session.profile.preamp_db = -5.0;
+    ui.app().ask_for_name();
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    assert_eq!(selected(&mut ui), "factory.overwatch");
+    ui.click("저장");
+    let model = &ui.app().model;
+    assert!(model.preset().unwrap().is_user());
+    assert_eq!(model.session.profile.preamp_db, -5.0);
+}
+
+#[test]
+fn closing_the_window_ends_what_only_a_held_button_does() {
+    let mut ui = Ui::new("compare-hide");
+    ui.click("베이스 부스트");
+    let normal = ui.log.borrow().apo.clone().unwrap().unwrap();
+    let at = ui.center("원래 소리 듣기");
+    ui.event(Event::PointerMoved(at));
+    ui.button(at, true);
+    ui.run();
+    assert_ne!(ui.log.borrow().apo, Some(Some(normal.clone())));
+    // The release never arrives.
+    close_window(&mut ui);
+    assert!(ui.app().model.session.close_to_tray && ui.log.borrow().hidden);
+    ui.harness.run_steps(200);
+    assert_eq!(ui.log.borrow().apo, Some(Some(normal)));
+    command(&mut ui, TrayCommand::Preset("factory.rock".into()));
+    ui.harness.run_steps(200);
+    let (saved, _) = Model::load(&ui.dir);
+    assert_eq!(saved.session.preset_id.as_deref(), Some("factory.rock"));
+}
+
+#[test]
+fn games_can_be_added_and_removed() {
+    let mut ui = Ui::new("games");
+    ui.app().page = Page::Games;
+    ui.run();
+    ui.click("      게임 추가");
+    ui.click("새 게임  (NewGame.exe)");
+    ui.log.borrow_mut().running = vec!["newgame.exe".into()];
+    ui.harness.run_steps(200);
+    let session = &ui.app().model.session;
+    assert_eq!(session.preset_id.as_deref(), Some("factory.fps"));
+    ui.click("새 게임 빼기");
+    ui.harness.run_steps(200);
+    let session = &ui.app().model.session;
+    assert_eq!(session.preset_id.as_deref(), Some("factory.flat"));
+    assert_eq!(session.games.list.len(), 2);
+}
+
+#[test]
+fn changes_are_confirmed_with_a_sound() {
+    let mut ui = Ui::new("cue");
+    let played = |ui: &Ui| ui.log.borrow().played;
+    ui.click("록");
+    assert_eq!(played(&ui), 1);
+    ui.click("이퀄라이저");
+    assert_eq!(played(&ui), 2);
+    // Moving a band can be heard anyway.
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, -20.0));
+    assert_eq!(played(&ui), 2);
+    ui.click("설정");
+    ui.click("끄기");
+    command(&mut ui, TrayCommand::Equalizer);
+    assert_eq!(played(&ui), 2);
+}
+
+fn titles(ui: &mut Ui) -> Vec<(Verdict, String)> {
+    let Check::Done(findings) = &ui.app().check else {
+        panic!("the check has not finished");
+    };
+    findings
+        .iter()
+        .map(|f| (f.verdict, f.title.clone()))
+        .collect()
+}
+
+#[test]
+fn the_check_names_the_reason() {
+    let mut ui = Ui::with("check", |b| {
+        b.devices[0].has_apo = true;
+        b.log.borrow_mut().facts.playing = vec![Use {
+            program: "Discord.exe".into(),
+            device: "b".into(),
+        }];
+    });
+    ui.click("록");
+    ui.click("설정");
+    ui.click("점검");
+    let found = titles(&mut ui);
+    assert_eq!(found[1].0, Verdict::Good, "{found:?}");
+    let discord = "Discord의 소리는 스피커(Realtek(R) Audio)로 나갑니다";
+    assert_eq!(found[2], (Verdict::Bad, discord.into()));
+    assert_eq!(found.len(), 3);
+    // The proof is only needed for a moment.
+    assert_eq!(ui.log.borrow().check, None);
+
+    ui.log.borrow_mut().facts = Facts {
+        effects_off: vec!["a".into()],
+        ..Facts::default()
+    };
+    ui.click("다시 점검");
+    assert!(titles(&mut ui)[1].1.contains("오디오 향상이 꺼져"));
+
+    ui.log.borrow_mut().facts = Facts::default();
+    ui.log.borrow_mut().needs_reboot = true;
+    ui.click("다시 점검");
+    wait_until(&mut ui, "check", |app| matches!(app.check, Check::Done(_)));
+    assert_eq!(titles(&mut ui)[1].0, Verdict::Bad);
+
+    ui.app().model.session.enabled = false;
+    ui.click("다시 점검");
+    wait_until(&mut ui, "check", |app| matches!(app.check, Check::Done(_)));
+    ui.run();
+    ui.click("켜기");
+    assert!(ui.app().model.session.enabled);
 }

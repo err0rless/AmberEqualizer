@@ -5,8 +5,9 @@ use std::time::Duration;
 use eframe::egui::{Align, Layout, RichText, Ui, vec2};
 
 use super::*;
-use crate::ui::microphone;
+use crate::games::Game;
 use crate::ui::widgets::{Emphasis, Icon, button, icon_button, paint_icon, switch, tabs};
+use crate::ui::{games, microphone, settings};
 
 impl App {
     pub(super) fn header(&mut self, ui: &mut Ui) {
@@ -14,7 +15,12 @@ impl App {
             logo(ui);
             ui.label(RichText::new("rust-eq").font(theme::semibold(16.0)));
             ui.add_space(20.0);
-            let pages = [(Page::Sound, "소리"), (Page::Microphone, "마이크")];
+            let pages = [
+                (Page::Sound, "소리"),
+                (Page::Microphone, "마이크"),
+                (Page::Games, "게임"),
+                (Page::Settings, "설정"),
+            ];
             tabs(ui, &mut self.page, &pages);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let session = &mut self.model.session;
@@ -29,6 +35,12 @@ impl App {
                         "마이크 소음 제거",
                         "마이크 소음 제거 켜기/끄기 (Space)",
                     ),
+                    Page::Games => (
+                        &mut session.games.enabled,
+                        "게임별 자동 전환",
+                        "게임별 자동 전환 켜기/끄기",
+                    ),
+                    Page::Settings => return,
                 };
                 switch(ui, enabled, name).on_hover_text(hint);
                 let (text, color) = if *enabled {
@@ -41,6 +53,7 @@ impl App {
                 match self.page {
                     Page::Sound => self.output_button(ui),
                     Page::Microphone => self.microphone_menu(ui),
+                    Page::Games | Page::Settings => {}
                 }
             });
         });
@@ -127,13 +140,13 @@ impl App {
                         self.save(&ctx);
                     }
                     if button(ui, "새 이름으로 저장", Emphasis::Normal, true).clicked() {
-                        self.open(Dialog::SaveAs(self.model.suggested_name()));
+                        self.ask_for_name();
                     }
                 } else if button(ui, "새 프리셋으로 저장", Emphasis::Primary, modified)
                     .on_hover_text("Ctrl+S")
                     .clicked()
                 {
-                    self.open(Dialog::SaveAs(self.model.suggested_name()));
+                    self.ask_for_name();
                 }
                 if self.model.preset().is_some()
                     && modified
@@ -205,6 +218,7 @@ impl App {
             input: self.mic_input.level(),
             output: self.mic_output.level(),
             test: self.test.state(),
+            findings: self.test.findings(&self.model.session.microphone),
             autostart: self.autostart,
         };
         let settings = &mut self.model.session.microphone;
@@ -219,16 +233,8 @@ impl App {
                 self.open(Dialog::Enroll);
                 Ok(())
             }
-            microphone::Action::Credits => {
-                self.open(Dialog::Credits);
-                Ok(())
-            }
-            microphone::Action::Autostart(on) => {
-                let result = backend.set_autostart(on);
-                self.autostart = backend.autostart();
-                self.report(ui.ctx(), "자동 시작을 바꾸지 못했습니다", result);
-                return;
-            }
+            microphone::Action::Remedy(remedy) => return self.remedy(ui.ctx(), remedy),
+            microphone::Action::Autostart(on) => return self.set_autostart(ui.ctx(), on),
             microphone::Action::Record => {
                 self.mic_reached = false;
                 self.test.record(backend, &device)
@@ -243,6 +249,70 @@ impl App {
             }
         };
         self.report(ui.ctx(), "녹음하거나 재생하지 못했습니다", result);
+    }
+
+    fn set_autostart(&mut self, ctx: &Context, on: bool) {
+        let result = self.backend.set_autostart(on);
+        self.autostart = self.backend.autostart();
+        self.report(ctx, "자동 시작을 바꾸지 못했습니다", result);
+    }
+
+    pub(super) fn games_view(&mut self, ui: &mut Ui) {
+        let presets = self.model.library().iter();
+        let presets: Vec<_> = presets.map(|p| (p.id.clone(), p.name.clone())).collect();
+        let view = games::View {
+            presets: presets.iter().map(|(i, n)| (&**i, &**n)).collect(),
+            programs: &self.programs,
+            is_bypassed: !self.model.session.enabled,
+        };
+        let action = games::show(ui, &mut self.model.session.games, &view);
+        match action {
+            None => {}
+            Some(games::Action::ListPrograms) => self.programs = self.backend.open_programs(),
+            Some(games::Action::Add(program)) => self.add_game(program.title, program.name),
+            Some(games::Action::Browse) => {
+                if let Some(path) = self.backend.pick_program() {
+                    let part = |part: Option<&std::ffi::OsStr>| {
+                        part.unwrap_or_default().to_string_lossy().into_owned()
+                    };
+                    self.add_game(part(path.file_stem()), part(path.file_name()));
+                }
+            }
+        }
+    }
+
+    fn add_game(&mut self, name: String, program: String) {
+        let games = &mut self.model.session.games;
+        if !games.has(&program) {
+            let game = Game {
+                name,
+                program,
+                preset: "factory.fps".into(),
+            };
+            games.list.insert(0, game);
+        }
+    }
+
+    pub(super) fn settings_view(&mut self, ui: &mut Ui) {
+        let view = settings::View {
+            autostart: self.autostart,
+            check: match &self.check {
+                Check::Idle => settings::CheckView::Idle,
+                Check::Running(..) => settings::CheckView::Running,
+                Check::Done(findings) => settings::CheckView::Done(findings),
+            },
+        };
+        match settings::show(ui, &mut self.model.session, &view) {
+            None => {}
+            Some(settings::Action::Check) => self.start_check(),
+            Some(settings::Action::Remedy(remedy)) => {
+                self.remedy(ui.ctx(), remedy);
+                // What was found may no longer be true.
+                self.check = Check::Idle;
+            }
+            Some(settings::Action::Autostart(on)) => self.set_autostart(ui.ctx(), on),
+            Some(settings::Action::Credits) => self.open(Dialog::Credits),
+        }
     }
 
     pub(super) fn show_toast(&mut self, ctx: &Context) {

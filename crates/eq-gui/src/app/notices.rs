@@ -8,11 +8,12 @@ pub(super) struct Notice {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Remedy {
-    /// The dialog of the current page explains the setup.
-    SetUp,
+pub enum Remedy {
+    /// A dialog explains the setup.
+    SetUp(Page),
     /// The same when there is nothing left to do in it.
-    ShowSetup,
+    ShowSetup(Page),
+    SwitchOn(Page),
     Retry,
     UseDefaultMicrophone,
     OpenSoundSettings,
@@ -20,10 +21,11 @@ pub(super) enum Remedy {
 }
 
 impl Remedy {
-    pub(super) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::SetUp => "설정하기",
-            Self::ShowSetup => "설정 보기",
+            Self::SetUp(_) => "설정하기",
+            Self::ShowSetup(_) => "설정 보기",
+            Self::SwitchOn(_) => "켜기",
             Self::Retry => "다시 시도",
             Self::UseDefaultMicrophone => "기본 마이크 사용",
             Self::OpenSoundSettings => "소리 설정 열기",
@@ -45,15 +47,20 @@ impl App {
         match self.page {
             Page::Sound => self.sound_notice(),
             Page::Microphone => self.microphone_notice(),
+            Page::Games | Page::Settings => None,
         }
     }
 
     pub(super) fn remedy(&mut self, ctx: &Context, remedy: Remedy) {
         match remedy {
-            Remedy::SetUp | Remedy::ShowSetup => self.open(match self.page {
-                Page::Sound => Dialog::Output,
+            Remedy::SetUp(page) | Remedy::ShowSetup(page) => self.open(match page {
                 Page::Microphone => Dialog::Microphone,
+                _ => Dialog::Output,
             }),
+            Remedy::SwitchOn(page) => match page {
+                Page::Microphone => self.model.session.microphone.enabled = true,
+                _ => self.model.session.enabled = true,
+            },
             Remedy::Retry => self.apo_error = self.apo_error.take().map(|(e, _)| (e, 0.0)),
             Remedy::UseDefaultMicrophone => self.model.session.microphone.device = None,
             Remedy::OpenSoundSettings => self.outcome(ctx, Outcome::OpenSoundSettings),
@@ -61,13 +68,13 @@ impl App {
         }
     }
 
-    fn sound_notice(&self) -> Option<Notice> {
+    pub(super) fn sound_notice(&self) -> Option<Notice> {
         if self.model.session.method == OutputMethod::Relay {
             return self.relay_notice();
         }
         if !self.backend.apo_installed() {
             return notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Sound),
                 "아직 소리에 적용되지 않습니다. Equalizer APO를 설치하세요.",
             );
         }
@@ -75,7 +82,7 @@ impl App {
         if !device.has_apo {
             let name = &device.name;
             return notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Sound),
                 format!("아직 소리에 적용되지 않습니다. {name}에 한 번만 설정하면 됩니다."),
             );
         }
@@ -85,7 +92,7 @@ impl App {
     fn relay_notice(&self) -> Option<Notice> {
         match &self.status.state {
             State::NoOutput => notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Sound),
                 "듣는 장치를 찾을 수 없습니다. 장치를 선택하세요.",
             ),
             State::SameDevice => notice(
@@ -96,20 +103,20 @@ impl App {
                 notice(Remedy::OpenSoundSettings, "Windows에 출력 장치가 없습니다.")
             }
             State::Failed(reason) => notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Sound),
                 format!("중계하지 못했습니다. 재시도 중입니다: {reason}"),
             ),
-            State::Starting | State::Monitoring | State::Relaying => None,
+            State::Starting | State::Idle | State::Monitoring | State::Relaying => None,
         }
     }
 
-    fn microphone_notice(&self) -> Option<Notice> {
+    pub(super) fn microphone_notice(&self) -> Option<Notice> {
         if !self.model.session.microphone.enabled {
             return None;
         }
         if !self.backend.apo_installed() {
             return notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Microphone),
                 "아직 마이크에 적용되지 않습니다. Equalizer APO를 설치하세요.",
             );
         }
@@ -130,7 +137,7 @@ impl App {
         if !device.has_apo {
             let name = &device.name;
             return notice(
-                Remedy::SetUp,
+                Remedy::SetUp(Page::Microphone),
                 format!("아직 마이크에 적용되지 않습니다. {name}에 한 번만 설정하면 됩니다."),
             );
         }
@@ -145,7 +152,7 @@ impl App {
         }
         if self.mic_unreached {
             return notice(
-                Remedy::ShowSetup,
+                Remedy::ShowSetup(Page::Microphone),
                 "설정은 끝났지만 Windows가 아직 적용하지 않았습니다. PC를 재부팅하세요.",
             );
         }

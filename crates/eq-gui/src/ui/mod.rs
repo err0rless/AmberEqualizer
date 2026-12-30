@@ -1,6 +1,9 @@
 pub mod bands;
 pub mod dialogs;
+pub mod games;
 pub mod graph;
 pub mod microphone;
+pub mod page;
+pub mod settings;
 pub mod sidebar;
 pub mod widgets;

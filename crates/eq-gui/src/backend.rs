@@ -4,7 +4,8 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eq_audio::{Device, MicStatus, Mode, Status};
+use eq_audio::apo::Setup;
+use eq_audio::{Device, Facts, MicStatus, Mode, Status};
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
@@ -20,6 +21,36 @@ pub trait Job {
     fn finish(self: Box<Self>) -> Result<(), String>;
 }
 
+/// What the icon in the notification area shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrayMenu {
+    pub title: String,
+    pub equalizer: bool,
+    pub microphone: bool,
+    /// Id of the current preset.
+    pub preset: Option<String>,
+    /// Groups of ids and names.
+    pub presets: Vec<Vec<(String, String)>>,
+}
+
+/// Picked from that menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum TrayCommand {
+    Equalizer,
+    Microphone,
+    Preset(String),
+    Quit,
+}
+
+/// A program with a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenProgram {
+    pub title: String,
+    /// Name of its file, like `game.exe`.
+    pub name: String,
+}
+
 pub trait Backend {
     fn devices(&self) -> Vec<Device>;
     fn status(&self) -> Status;
@@ -29,9 +60,14 @@ pub trait Backend {
     fn set_profile(&mut self, profile: &Profile, enabled: bool);
 
     fn apo_installed(&self) -> bool;
-    /// Hands the profile and the guid of the microphone to filter to Equalizer
-    /// APO. It does nothing on its own without them.
-    fn apply_apo(&mut self, profile: Option<&Profile>, microphone: Option<&str>) -> io::Result<()>;
+    /// Hands the setup to Equalizer APO, which does nothing on its own when it is
+    /// empty. The backend knows the plugin.
+    fn apply_apo(&mut self, setup: Setup) -> io::Result<()>;
+    /// See [`verify`](eq_audio::apo::Apo::verify).
+    fn verify_apo(&mut self) -> io::Result<usize>;
+    /// See [`last_check`](eq_audio::MicEngine::last_check).
+    fn last_check(&self) -> u64;
+    fn facts(&self) -> Result<Facts, String>;
     fn open_apo_device_selector(&self) -> io::Result<()>;
     fn open_apo_website(&self) -> io::Result<()>;
     fn open_sound_settings(&self) -> io::Result<()>;
@@ -49,6 +85,21 @@ pub trait Backend {
     fn autostart(&self) -> bool;
     fn set_autostart(&mut self, on: bool) -> io::Result<()>;
 
+    /// The window is closed, only the icon in the notification area is left.
+    fn is_hidden(&self) -> bool;
+    fn hide(&mut self);
+    /// Shows the window in front of the others.
+    fn reveal(&mut self);
+    fn set_tray(&mut self, menu: TrayMenu);
+    /// Points at the icon.
+    fn explain_tray(&mut self);
+    fn tray_command(&mut self) -> Option<TrayCommand>;
+
+    /// Names of the files of all running programs.
+    fn running_programs(&self) -> Vec<String>;
+    fn open_programs(&self) -> Vec<OpenProgram>;
+    fn pick_program(&self) -> Option<PathBuf>;
+
     fn pick_import(&self) -> Option<PathBuf>;
     fn pick_export(&self, file_name: &str) -> Option<PathBuf>;
 }
@@ -59,11 +110,10 @@ pub use system::SystemBackend;
 #[cfg(windows)]
 mod system {
     use super::*;
+    use crate::platform::{self, MainWindow};
+    use crate::tray::Tray;
     use crate::voice::Live;
-    use eq_audio::{
-        Engine, MicEngine, Task,
-        apo::{Apo, Setup},
-    };
+    use eq_audio::{Engine, MicEngine, Task, apo::Apo};
 
     /// Empty in builds without the plugin.
     static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
@@ -75,10 +125,13 @@ mod system {
         filtering: bool,
         apo: Option<Apo>,
         plugin: Option<PathBuf>,
+        window: MainWindow,
+        tray: Tray,
+        menu: TrayMenu,
     }
 
     impl SystemBackend {
-        pub fn new() -> io::Result<Self> {
+        pub fn new(window: MainWindow) -> io::Result<Self> {
             let apo = Apo::detect();
             Ok(Self {
                 engine: Engine::start()?,
@@ -91,6 +144,9 @@ mod system {
                 filtering: false,
                 apo,
                 plugin: None,
+                window,
+                tray: Tray::start(window)?,
+                menu: TrayMenu::default(),
             })
         }
     }
@@ -138,18 +194,18 @@ mod system {
             self.apo.is_some()
         }
 
-        fn apply_apo(
-            &mut self,
-            profile: Option<&Profile>,
-            microphone: Option<&str>,
-        ) -> io::Result<()> {
+        fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {
             let Some(apo) = &mut self.apo else {
                 return Err(io::ErrorKind::NotFound.into());
             };
-            if profile.is_none() && microphone.is_none() {
+            if let Some(guid) = setup.microphone {
+                self.live.set_device(guid);
+            }
+            let for_plugin = setup.microphone.is_some() || setup.check.is_some();
+            if setup.profile.is_none() && !for_plugin {
                 return apo.release();
             }
-            let needs_plugin = microphone.is_some() || profile.is_some_and(|p| p.leveling > 0.0);
+            let needs_plugin = for_plugin || setup.profile.is_some_and(|p| p.leveling > 0.0);
             let mut result = Ok(());
             if needs_plugin && self.plugin.is_none() {
                 let installed = if PLUGIN.is_empty() {
@@ -164,11 +220,23 @@ mod system {
                 }
             }
             apo.apply(&Setup {
-                profile,
-                microphone,
                 plugin: self.plugin.as_deref(),
+                ..setup
             })?;
             result
+        }
+
+        fn verify_apo(&mut self) -> io::Result<usize> {
+            let apo = self.apo.as_mut().ok_or(io::ErrorKind::NotFound)?;
+            apo.verify()
+        }
+
+        fn last_check(&self) -> u64 {
+            self.microphone.last_check()
+        }
+
+        fn facts(&self) -> Result<Facts, String> {
+            eq_audio::gather(&self.engine.devices(), &self.engine.microphones())
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
@@ -220,11 +288,54 @@ mod system {
         }
 
         fn autostart(&self) -> bool {
-            crate::platform::autostart()
+            platform::autostart()
         }
 
         fn set_autostart(&mut self, on: bool) -> io::Result<()> {
-            crate::platform::set_autostart(on)
+            platform::set_autostart(on)
+        }
+
+        fn is_hidden(&self) -> bool {
+            self.window.is_hidden()
+        }
+
+        fn hide(&mut self) {
+            self.window.hide();
+        }
+
+        fn reveal(&mut self) {
+            self.window.reveal();
+        }
+
+        fn set_tray(&mut self, menu: TrayMenu) {
+            if self.menu != menu {
+                self.menu.clone_from(&menu);
+                self.tray.set_menu(menu);
+            }
+        }
+
+        fn explain_tray(&mut self) {
+            self.tray.explain();
+        }
+
+        fn tray_command(&mut self) -> Option<TrayCommand> {
+            self.tray.command()
+        }
+
+        fn running_programs(&self) -> Vec<String> {
+            let programs = eq_audio::programs::running();
+            programs.into_iter().map(|p| p.name).collect()
+        }
+
+        fn open_programs(&self) -> Vec<OpenProgram> {
+            platform::open_programs()
+        }
+
+        fn pick_program(&self) -> Option<PathBuf> {
+            rfd::FileDialog::new()
+                .set_title("게임 실행 파일 선택")
+                .add_filter("실행 파일", &["exe"])
+                .pick_file()
         }
 
         fn pick_import(&self) -> Option<PathBuf> {
@@ -266,6 +377,19 @@ pub mod demo {
         /// Lets writing the Equalizer APO setup fail.
         pub broken: bool,
         pub opened: Vec<&'static str>,
+        pub hidden: bool,
+        pub tray: TrayMenu,
+        pub tray_explained: usize,
+        /// To be picked from the menu.
+        pub commands: Vec<TrayCommand>,
+        pub running: Vec<String>,
+        pub facts: Facts,
+        /// Commands of others in the setup of Equalizer APO.
+        pub foreign: usize,
+        /// Output that should prove that it is processed.
+        pub check: Option<String>,
+        /// Windows has not loaded Equalizer APO yet.
+        pub needs_reboot: bool,
     }
 
     pub struct DemoBackend {
@@ -321,6 +445,7 @@ pub mod demo {
 
         fn status(&self) -> Status {
             let state = match &self.log.borrow().mode {
+                Mode::Idle => State::Idle,
                 Mode::Monitor => State::Monitoring,
                 Mode::Relay { output } => {
                     match self.devices.iter().find(|d| Some(&d.id) == output.as_ref()) {
@@ -361,18 +486,28 @@ pub mod demo {
             self.apo_installed
         }
 
-        fn apply_apo(
-            &mut self,
-            profile: Option<&Profile>,
-            microphone: Option<&str>,
-        ) -> io::Result<()> {
+        fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {
             let mut log = self.log.borrow_mut();
             if log.broken {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            log.apo = Some(profile.cloned());
-            log.microphone = microphone.map(Into::into);
+            log.apo = Some(setup.profile.cloned());
+            log.microphone = setup.microphone.map(Into::into);
+            log.check = setup.check.map(Into::into);
             Ok(())
+        }
+
+        fn verify_apo(&mut self) -> io::Result<usize> {
+            Ok(self.log.borrow().foreign)
+        }
+
+        fn last_check(&self) -> u64 {
+            let log = self.log.borrow();
+            (log.check.is_some() && !log.needs_reboot) as u64
+        }
+
+        fn facts(&self) -> Result<Facts, String> {
+            Ok(self.log.borrow().facts.clone())
         }
 
         fn open_apo_device_selector(&self) -> io::Result<()> {
@@ -433,6 +568,45 @@ pub mod demo {
         fn set_autostart(&mut self, on: bool) -> io::Result<()> {
             self.log.borrow_mut().autostart = on;
             Ok(())
+        }
+
+        fn is_hidden(&self) -> bool {
+            self.log.borrow().hidden
+        }
+
+        fn hide(&mut self) {
+            self.log.borrow_mut().hidden = true;
+        }
+
+        fn reveal(&mut self) {
+            self.log.borrow_mut().hidden = false;
+        }
+
+        fn set_tray(&mut self, menu: TrayMenu) {
+            self.log.borrow_mut().tray = menu;
+        }
+
+        fn explain_tray(&mut self) {
+            self.log.borrow_mut().tray_explained += 1;
+        }
+
+        fn tray_command(&mut self) -> Option<TrayCommand> {
+            self.log.borrow_mut().commands.pop()
+        }
+
+        fn running_programs(&self) -> Vec<String> {
+            self.log.borrow().running.clone()
+        }
+
+        fn open_programs(&self) -> Vec<OpenProgram> {
+            vec![OpenProgram {
+                title: "새 게임".into(),
+                name: "NewGame.exe".into(),
+            }]
+        }
+
+        fn pick_program(&self) -> Option<PathBuf> {
+            None
         }
 
         fn pick_import(&self) -> Option<PathBuf> {

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use eq_audio::Mode;
+use eq_audio::apo::Setup;
 
 use super::*;
 
@@ -71,6 +72,11 @@ impl App {
                 session.profile.clone()
             },
             microphone: microphone.map(|d| d.guid().to_owned()),
+            check: match &self.check {
+                Check::Running(Some(probe), _) => Some(probe.output.clone()),
+                _ => None,
+            },
+            visible: self.visible,
         }
     }
 
@@ -80,21 +86,24 @@ impl App {
             OutputMethod::Relay => Mode::Relay {
                 output: wanted.output.clone(),
             },
-            OutputMethod::Apo => Mode::Monitor,
+            OutputMethod::Apo if wanted.visible => Mode::Monitor,
+            OutputMethod::Apo => Mode::Idle,
         });
         let mut result = Ok(());
         if self.backend.apo_installed() {
             let in_apo = wanted.enabled && wanted.method == OutputMethod::Apo;
-            let profile = in_apo.then_some(&wanted.profile);
-            result = self
-                .backend
-                .apply_apo(profile, wanted.microphone.as_deref());
+            result = self.backend.apply_apo(Setup {
+                profile: in_apo.then_some(&wanted.profile),
+                microphone: wanted.microphone.as_deref(),
+                check: wanted.check.as_deref(),
+                plugin: None,
+            });
         }
         self.applied = Some(wanted);
         result
     }
 
-    pub(super) fn poll_audio(&mut self, ctx: &Context) {
+    pub(super) fn poll_audio(&mut self, ctx: &Context, hidden: bool) {
         self.devices = self.backend.devices();
         self.status = self.backend.status();
         let dt = ctx.input(|i| i.stable_dt).min(0.25);
@@ -117,12 +126,17 @@ impl App {
             analyzer.update(dt);
         }
 
+        // The icon in the notification area keeps the app going then.
+        if hidden {
+            return;
+        }
         // Animate only while someone is looking, games need the GPU.
         let focused = ctx.input(|i| i.focused);
         let silent = self.analyzer.as_ref().is_none_or(Analyzer::is_silent);
         let silent = match self.page {
             Page::Sound => silent,
             Page::Microphone => self.mic_status.streams == 0 && !self.test.is_active(),
+            Page::Games | Page::Settings => true,
         };
         let interval = match (focused, silent) {
             (true, false) => Duration::from_millis(16),
@@ -154,6 +168,8 @@ impl App {
     /// Ends undo steps and saves the session once the user pauses.
     pub(super) fn settle(&mut self, ctx: &Context) {
         let (now, pointer_down) = ctx.input(|i| (i.time, i.pointer.any_down()));
+        // A hidden window does not hear about the release.
+        let pointer_down = pointer_down && !self.backend.is_hidden();
         if self.last_profile != self.model.session.profile {
             self.last_profile.clone_from(&self.model.session.profile);
             self.changed_at = now;

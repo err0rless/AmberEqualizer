@@ -12,6 +12,8 @@
 pub const MICROPHONE: &str = "Mic";
 /// Plugin parameter with the amount of leveling from zero to one.
 pub const LEVELING: &str = "Level";
+/// Plugin parameter that makes an instance tell the app that it is running.
+pub const CHECK: &str = "Check";
 
 pub mod protocol;
 mod role;

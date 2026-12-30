@@ -3,10 +3,14 @@
 
 mod app;
 mod backend;
+mod cue;
+mod games;
 mod model;
 #[cfg(windows)]
 mod platform;
 mod theme;
+#[cfg(windows)]
+mod tray;
 mod ui;
 mod voice;
 
@@ -39,10 +43,11 @@ fn main() -> eframe::Result {
 }
 
 fn run() -> eframe::Result {
+    let in_background = std::env::args().any(|arg| arg == MINIMIZED);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)
-            .with_icon(icon())
+            .with_icon(icon(64))
             .with_inner_size([1180.0, 780.0])
             .with_min_inner_size([980.0, 640.0]),
         centered: true,
@@ -54,14 +59,18 @@ fn run() -> eframe::Result {
         Box::new(|cc| {
             #[cfg(windows)]
             let backend = {
-                platform::style_title_bar(cc);
-                backend::SystemBackend::new()?
+                let window = platform::MainWindow::new(cc).ok_or("no window")?;
+                window.style_title_bar();
+                if in_background {
+                    window.conceal();
+                }
+                backend::SystemBackend::new(window)?
             };
             #[cfg(not(windows))]
             let backend = backend::demo::DemoBackend::new();
             let mut app = app::App::new(&cc.egui_ctx, &data_dir(), Box::new(backend));
-            if std::env::args().any(|arg| arg == MINIMIZED) {
-                app.start_minimized();
+            if in_background {
+                app.start_hidden();
             }
             Ok(Box::new(app))
         }),
@@ -85,29 +94,44 @@ fn data_dir() -> PathBuf {
 }
 
 /// The logo on a rounded square.
-fn icon() -> IconData {
-    const SIZE: usize = 64;
-    let size = SIZE as f32;
-    let radius = 14.0;
-    let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-            let dx = (radius - x).max(x - (size - radius)).max(0.0);
-            let dy = (radius - y).max(y - (size - radius)).max(0.0);
-            let alpha = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
-            let on_bar = LOGO_BARS.iter().enumerate().any(|(i, (top, bottom))| {
-                let center = size * (0.27 + 0.23 * i as f32);
-                (x - center).abs() <= 4.0 && (top * size..=bottom * size).contains(&y)
-            });
-            let color = if on_bar { theme::ACCENT } else { theme::RAISED };
-            let [r, g, b, _] = color.to_array();
-            rgba.extend([r, g, b, (alpha * 255.0) as u8]);
+fn icon(size: usize) -> IconData {
+    /// Points per pixel and direction, for smooth edges.
+    const FINE: usize = 4;
+    let color_at = |x: f32, y: f32| {
+        let radius = 0.22;
+        let dx = (radius - x).max(x - (1.0 - radius)).max(0.0);
+        let dy = (radius - y).max(y - (1.0 - radius)).max(0.0);
+        if dx.hypot(dy) > radius {
+            return None;
+        }
+        let on_bar = LOGO_BARS.iter().enumerate().any(|(i, (top, bottom))| {
+            let center = 0.27 + 0.23 * i as f32;
+            (x - center).abs() <= 0.0625 && (*top..=*bottom).contains(&y)
+        });
+        Some(if on_bar { theme::ACCENT } else { theme::RAISED })
+    };
+    let at = |pixel: usize, part: usize| {
+        (pixel as f32 + (part as f32 + 0.5) / FINE as f32) / size as f32
+    };
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let parts = (0..FINE * FINE).filter_map(|i| color_at(at(x, i % FINE), at(y, i / FINE)));
+            let (mut sum, mut count) = ([0; 3], 0);
+            for color in parts {
+                let [r, g, b, _] = color.to_array();
+                for (sum, part) in sum.iter_mut().zip([r, g, b]) {
+                    *sum += part as usize;
+                }
+                count += 1;
+            }
+            rgba.extend(sum.map(|sum| (sum / count.max(1)) as u8));
+            rgba.push((count * 255 / (FINE * FINE)) as u8);
         }
     }
     IconData {
         rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
+        width: size as u32,
+        height: size as u32,
     }
 }

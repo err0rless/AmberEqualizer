@@ -1,15 +1,16 @@
 //! The page for voice isolation.
 
-use eframe::egui::{
-    Align, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Ui, UiBuilder, pos2, vec2,
-};
-use eq_voice::LockState;
+use eframe::egui::{Align, Layout, RichText, Ui, vec2};
+use eq_voice::{LockState, Tone};
 
-use super::widgets::{Emphasis, Icon, button, labelled_icon_button, progress, slider, switch};
+use super::page::{card, column, findings, heading, note, switch_card};
+use super::widgets::{
+    Emphasis, Icon, button, labelled_icon_button, progress, slider, switch, tabs,
+};
+use crate::app::check::Finding;
+use crate::app::notices::Remedy;
 use crate::theme;
 use crate::voice::{Heard, Microphone, TEST_SECONDS, TestState};
-
-const WIDTH: f32 = 720.0;
 
 pub enum Action {
     Enroll,
@@ -17,7 +18,7 @@ pub enum Action {
     Stop,
     Play(Heard),
     Autostart(bool),
-    Credits,
+    Remedy(Remedy),
 }
 
 /// What the page shows apart from the settings.
@@ -33,6 +34,8 @@ pub struct View {
     pub input: f32,
     pub output: f32,
     pub test: TestState,
+    /// What the last recording says about the microphone.
+    pub findings: Vec<Finding>,
     pub autostart: bool,
 }
 
@@ -44,57 +47,20 @@ impl View {
 
 pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
     let mut action = None;
-    ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let area = ui.available_rect_before_wrap();
-            let width = area.width().min(WIDTH);
-            let left = area.center().x - width / 2.0;
-            let column = Rect::from_min_size(pos2(left, area.top()), vec2(width, area.height()));
-            ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
-                status(ui, mic, view, &mut action);
-                suppression(ui, mic);
-                only_me(ui, mic, view, &mut action);
-                test(ui, mic, view, &mut action);
-                let credits = RichText::new("오픈 소스 정보")
-                    .color(theme::MUTED)
-                    .size(12.0);
-                if ui.link(credits).clicked() {
-                    action = Some(Action::Credits);
-                }
-            });
-        });
-    action
-}
-
-fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    Frame::new()
-        .fill(theme::SURFACE)
-        .corner_radius(theme::CARD_RADIUS)
-        .inner_margin(Margin::symmetric(20, 16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            // Rows of text are as high as the text.
-            ui.spacing_mut().interact_size.y = 0.0;
-            add(ui);
-        });
-}
-
-/// Title and explanation with controls on the right.
-fn heading(ui: &mut Ui, title: &str, text: &str, controls: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.set_min_height(44.0);
-            controls(ui);
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new(title).font(theme::semibold(15.0)));
-                ui.add(Label::new(RichText::new(text).color(theme::MUTED).size(13.0)).wrap());
-            });
-        });
+    column(ui, |ui| {
+        status(ui, mic, view, &mut action);
+        test(ui, mic, view, &mut action);
+        suppression(ui, mic);
+        only_me(ui, mic, view, &mut action);
+        tone(ui, mic);
+        switch_card(
+            ui,
+            &mut mic.voice.leveling,
+            "음량 자동 맞춤",
+            "작게 말해도 크게 말해도 비슷한 음량으로 전달합니다. Discord의 자동 증폭 조정은 꺼 두세요.",
+        );
     });
+    action
 }
 
 /// Headline and explanation of what is going on, only promising what is true.
@@ -131,8 +97,17 @@ fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
         ),
         (true, _) => (
             "내 목소리만 전달하는 중입니다",
-            "이 앱을 닫으면 원래 마이크 소리로 돌아갑니다. 최소화해 두세요.".into(),
+            "이 앱을 종료하면 원래 마이크 소리로 돌아갑니다.".into(),
         ),
+        (false, _)
+            if mic.voice.suppression == 0.0
+                && (mic.voice.leveling || mic.voice.tone != Tone::Off) =>
+        {
+            (
+                "목소리를 다듬어 전달하는 중입니다",
+                "소음 제거는 0%라서 소음은 남습니다.".into(),
+            )
+        }
         (false, _) if mic.voice.suppression == 0.0 => (
             "소리를 그대로 전달하는 중입니다",
             "소음 제거가 0%입니다. 아래에서 강도를 올리세요.".into(),
@@ -156,19 +131,19 @@ fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Ac
             meter(ui, "마이크", view.input, false);
             meter(ui, "상대방에게", view.output, true);
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mut on = view.autostart;
-                if switch(ui, &mut on, "PC를 켤 때 자동으로 시작 사용").changed() {
-                    *action = Some(Action::Autostart(on));
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let text = "PC를 켤 때 자동으로 시작 (꺼 두면 재부팅 후 소음 제거가 멈춥니다)";
-                    ui.label(RichText::new(text).color(theme::MUTED).size(13.0));
+        if mic.enabled && !view.autostart {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if button(ui, "자동 시작 켜기", Emphasis::Normal, true).clicked() {
+                        *action = Some(Action::Autostart(true));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        note(ui, "PC를 다시 켜면 이 앱도 켜야 소음 제거가 이어집니다.");
+                    });
                 });
             });
-        });
+        }
     });
 }
 
@@ -262,18 +237,41 @@ fn only_me(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<A
     });
 }
 
+fn tone(ui: &mut Ui, mic: &mut Microphone) {
+    let text = match mic.voice.tone {
+        Tone::Off => "마이크의 소리를 그대로 둡니다.",
+        Tone::Auto => "목소리를 들으면서 먹먹하거나 얇은 소리를 서서히 고칩니다.",
+        Tone::Clear => "저음을 줄이고 발음이 잘 들리게 합니다.",
+        Tone::Warm => "저음을 살리고 날카로운 소리를 줄입니다.",
+    };
+    card(ui, |ui| {
+        heading(ui, "음색 보정", text, |ui| {
+            // The layout runs from right to left.
+            let tones = [
+                (Tone::Warm, "부드럽게"),
+                (Tone::Clear, "또렷하게"),
+                (Tone::Auto, "자동"),
+                (Tone::Off, "끄기"),
+            ];
+            tabs(ui, &mut mic.voice.tone, &tones);
+        });
+    });
+}
+
 fn test(ui: &mut Ui, mic: &Microphone, view: &View, action: &mut Option<Action>) {
     card(ui, |ui| {
         let text = match view.test {
-            TestState::Empty => format!("{TEST_SECONDS}초 동안 녹음해 처리 전후를 비교합니다."),
+            TestState::Empty => format!(
+                "{TEST_SECONDS}초 동안 녹음해 음량과 소음을 판정하고, 상대방이 듣는 소리를 들려줍니다."
+            ),
             TestState::Recording(_) => "평소처럼 말하면서 키보드도 눌러 보세요.".into(),
             TestState::Processing => "처리하는 중입니다.".into(),
             TestState::Ready(_) if !mic.enabled => {
                 "지금은 꺼져 있어 상대방에게는 처리 전 소리가 들립니다.".into()
             }
-            TestState::Ready(_) => "위의 설정을 바꾸고 다시 들어 볼 수 있습니다.".into(),
+            TestState::Ready(_) => "아래의 설정을 바꾸고 다시 들어 볼 수 있습니다.".into(),
         };
-        heading(ui, "직접 들어 보기", &text, |ui| match view.test {
+        heading(ui, "마이크 상태 확인", &text, |ui| match view.test {
             TestState::Empty => {
                 if labelled_icon_button(
                     ui,
@@ -316,6 +314,12 @@ fn test(ui: &mut Ui, mic: &Microphone, view: &View, action: &mut Option<Action>)
         });
         if let TestState::Recording(done) = view.test {
             progress(ui, done, theme::ACCENT);
+        }
+        if let TestState::Ready(_) = view.test
+            && !view.findings.is_empty()
+            && let Some(remedy) = findings(ui, &view.findings)
+        {
+            *action = Some(Action::Remedy(remedy));
         }
     });
 }

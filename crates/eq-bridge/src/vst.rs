@@ -54,7 +54,7 @@ mod opcode {
 }
 
 /// Parameters select what an instance does, see [`crate::MICROPHONE`].
-const PARAMETERS: [&str; 2] = [crate::MICROPHONE, crate::LEVELING];
+const PARAMETERS: [&str; 3] = [crate::MICROPHONE, crate::LEVELING, crate::CHECK];
 
 /// The host only knows the pointer to `effect`, hence the fixed layout.
 #[repr(C)]
@@ -197,6 +197,7 @@ unsafe extern "C" fn set_parameter(effect: *mut Effect, index: i32, value: f32) 
     let plugin = unsafe { &mut *effect.cast::<Plugin>() };
     plugin.role = match PARAMETERS.get(index as usize) {
         Some(&crate::MICROPHONE) if value > 0.0 => Role::Microphone(Microphone::new(plugin.id)),
+        Some(&crate::CHECK) if value > 0.0 => Role::Check(None),
         Some(&crate::LEVELING) if value > 0.0 => Role::Leveling(Leveling::new(value)),
         _ => return,
     };

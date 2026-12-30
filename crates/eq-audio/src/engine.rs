@@ -228,6 +228,7 @@ impl Routing {
         };
         let source = source.id.clone();
         match &self.mode {
+            Mode::Idle => Route::Idle(State::Idle),
             Mode::Monitor => Route::Monitor { source },
             Mode::Relay { output } => {
                 let output = output.as_ref();

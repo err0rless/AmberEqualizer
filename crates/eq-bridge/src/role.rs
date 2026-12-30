@@ -43,6 +43,8 @@ pub enum Role {
     Idle,
     Microphone(Microphone),
     Leveling(Leveling),
+    /// Shows the app that the sound of an output gets here.
+    Check(Option<Arc<Memory>>),
 }
 
 impl Role {
@@ -50,6 +52,7 @@ impl Role {
     pub fn prepare(&mut self, sample_rate: u32) {
         match self {
             Role::Idle => {}
+            Role::Check(connection) => *connection = memory(),
             Role::Microphone(microphone) => {
                 microphone.memory();
             }
@@ -63,6 +66,11 @@ impl Role {
     pub fn process(&mut self, sample_rate: u32, member: &Member, audio: &mut [f32]) {
         match self {
             Role::Idle => {}
+            Role::Check(connection) => {
+                if let Some(memory) = connection {
+                    memory.mark_checked(now());
+                }
+            }
             Role::Microphone(microphone) => microphone.process(sample_rate, audio),
             Role::Leveling(leveling) => leveling.process(sample_rate, member, audio),
         }

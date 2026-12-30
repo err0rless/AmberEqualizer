@@ -23,7 +23,10 @@ pub struct Setup<'a> {
     pub profile: Option<&'a Profile>,
     /// [`Device::guid`](crate::Device::guid) of the microphone to process.
     pub microphone: Option<&'a str>,
-    /// The library built from `eq-bridge`. Leveling and the microphone need it.
+    /// Guid of an output that should prove that its sound gets here, see
+    /// [`MicEngine::last_check`](crate::MicEngine::last_check).
+    pub check: Option<&'a str>,
+    /// The library built from `eq-bridge`. All but the bands need it.
     pub plugin: Option<&'a Path>,
 }
 
@@ -83,6 +86,18 @@ impl Apo {
         }
     }
 
+    /// Repairs the setup if another program has changed it, and returns how many
+    /// commands of others apply on top of it.
+    pub fn verify(&mut self) -> io::Result<usize> {
+        if let Some(body) = &self.written
+            && !body.is_empty()
+        {
+            self.ensure_included()?;
+        }
+        let content = fs::read(self.config_dir.join(MAIN_FILE))?;
+        Ok(foreign_commands(&String::from_utf8_lossy(&content)))
+    }
+
     fn ensure_included(&self) -> io::Result<()> {
         let main = self.config_dir.join(MAIN_FILE);
         let content = match fs::read(&main) {
@@ -136,6 +151,10 @@ impl Setup<'_> {
             // Equalizer APO resets the device selection at the end of the file.
             text += &format!("Device: {guid}\n");
             text += &plugin(eq_bridge::MICROPHONE, 1.0);
+        }
+        if let Some(guid) = self.check {
+            text += &format!("Device: {guid}\n");
+            text += &plugin(eq_bridge::CHECK, 1.0);
         }
         text
     }
@@ -208,22 +227,34 @@ fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
     Ok(Some([INCLUDE.as_bytes(), b"\r\n", content].concat()))
 }
 
+/// Counts the lines that change the sound apart from ours.
+fn foreign_commands(config: &str) -> usize {
+    const HARMLESS: [&str; 6] = ["device", "channel", "stage", "if", "elseif", "endif"];
+    let commands = config.lines().filter_map(|line| line.split_once(':'));
+    commands
+        .filter(|(name, value)| {
+            let name = name
+                .trim_start_matches('\u{feff}')
+                .trim()
+                .to_ascii_lowercase();
+            let is_ours = name == "include" && INCLUDE.ends_with(value.trim());
+            !name.is_empty()
+                && !name.starts_with('#')
+                && !HARMLESS.contains(&name.as_str())
+                && !is_ours
+        })
+        .count()
+}
+
 /// Whether Equalizer APO processes this device.
 #[cfg(windows)]
 pub(crate) fn is_attached(device: &crate::Device, capture: bool) -> bool {
-    use winreg::enums::HKEY_LOCAL_MACHINE;
-
     // Class ids of the pre-mix and post-mix effects.
     const CLASS_IDS: [&str; 2] = [
         "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}",
         "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}",
     ];
-    let flow = if capture { "Capture" } else { "Render" };
-    let guid = device.guid();
-    let path = format!(
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{flow}\{guid}\FxProperties"
-    );
-    let Ok(key) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else {
+    let Some(key) = crate::facts::effects(device, capture) else {
         return false;
     };
     key.enum_values().flatten().any(|(_, value)| {
@@ -259,6 +290,7 @@ mod tests {
         let setup = Setup {
             profile: Some(&profile),
             microphone: Some("{19e50bcb}"),
+            check: Some("{73c2047f}"),
             plugin: Some(Path::new("C:\\Program Data\\x.dll")),
         };
         assert_eq!(
@@ -268,7 +300,9 @@ mod tests {
              VSTPlugin: Library \"C:\\Program Data\\x.dll\" Level 0.500\n\
              EndIf:\n\
              Device: {19e50bcb}\n\
-             VSTPlugin: Library \"C:\\Program Data\\x.dll\" Mic 1.000\n"
+             VSTPlugin: Library \"C:\\Program Data\\x.dll\" Mic 1.000\n\
+             Device: {73c2047f}\n\
+             VSTPlugin: Library \"C:\\Program Data\\x.dll\" Check 1.000\n"
         );
     }
 
@@ -346,5 +380,23 @@ mod tests {
         let (mut apo, dir) = setup("utf16", b"\xff\xfeP\0");
         assert!(apo.apply(&eq(&Profile::flat())).is_err());
         assert_eq!(fs::read(dir.join(MAIN_FILE)).unwrap(), b"\xff\xfeP\0");
+    }
+
+    #[test]
+    fn a_removed_include_line_comes_back() {
+        let (mut apo, dir) = setup("verify", b"# Preamp: -9 dB\nDevice: all\nPreamp: -6 dB\n");
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        fs::write(
+            dir.join(MAIN_FILE),
+            "Include: example.txt\nGraphicEQ: 25 0\n",
+        )
+        .unwrap();
+        assert_eq!(apo.verify().unwrap(), 2);
+        let config = fs::read_to_string(dir.join(MAIN_FILE)).unwrap();
+        assert!(config.starts_with(INCLUDE));
+        assert_eq!(
+            foreign_commands("# Preamp: -9 dB\nInclude: rust-eq.txt\nIf: 1\n"),
+            0
+        );
     }
 }

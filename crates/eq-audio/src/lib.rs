@@ -12,7 +12,11 @@
 pub mod apo;
 #[cfg(windows)]
 mod engine;
+#[cfg(windows)]
+mod facts;
 mod mic;
+#[cfg(windows)]
+pub mod programs;
 #[cfg(any(windows, test))]
 mod rates;
 #[cfg(windows)]
@@ -22,6 +26,8 @@ mod wasapi;
 
 #[cfg(windows)]
 pub use engine::Engine;
+#[cfg(windows)]
+pub use facts::gather;
 #[cfg(windows)]
 pub use mic::{Factory, MicEngine, play};
 pub use mic::{MicStatus, VoiceFilter};
@@ -51,6 +57,8 @@ pub enum Mode {
     /// Only listen to the default output for the spectrum display.
     #[default]
     Monitor,
+    /// Do nothing, as nobody sees the display.
+    Idle,
     /// Play the equalized default output on the given device.
     Relay { output: Option<String> },
 }
@@ -59,6 +67,7 @@ pub enum Mode {
 pub enum State {
     #[default]
     Starting,
+    Idle,
     Monitoring,
     Relaying,
     /// Relay needs an output device to be chosen, or the chosen one is missing.
@@ -82,6 +91,26 @@ pub struct Status {
     /// How often the relay ran out of audio since it started, including pauses
     /// of the source. The hardware test checks it.
     pub rebuffers: u32,
+}
+
+/// A program that is playing or recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    /// Name of its file, like `game.exe`.
+    pub program: String,
+    /// [`Device::id`]
+    pub device: String,
+}
+
+/// What may keep the sound from changing.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub playing: Vec<Use>,
+    pub recording: Vec<Use>,
+    /// Ids of devices on which Windows skips all effects, Equalizer APO included.
+    pub effects_off: Vec<String>,
+    /// Ids of devices on which Windows evens out the volume.
+    pub evened_out: Vec<String>,
 }
 
 /// Opens the Windows sound settings page.
