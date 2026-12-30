@@ -9,6 +9,8 @@ mod tray;
 mod views;
 mod volume;
 
+pub use tray::menu_window;
+
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -124,8 +126,8 @@ pub struct App {
     last_page: Page,
     /// The side that the page comes from, 1 is the right one.
     turn: f32,
-    /// Missing when the graphics card cannot do it.
-    glass: Option<Arc<Glass>>,
+    /// Of each window. Missing when the graphics card cannot do it.
+    glass: Vec<Arc<Glass>>,
     /// When to ask again whether anything may move.
     animations_at: f64,
     mic: MicState,
@@ -197,7 +199,7 @@ impl App {
             page: Page::Sound,
             last_page: Page::Sound,
             turn: 0.0,
-            glass: None,
+            glass: Vec::new(),
             animations_at: 0.0,
             mic: MicState::default(),
             autostart: backend.autostart(),
@@ -240,7 +242,7 @@ impl App {
 
     /// Panels let what is behind them shine through. They are plain without this.
     pub fn use_glass(&mut self, glass: Arc<Glass>) {
-        self.glass = Some(glass);
+        self.glass.push(glass);
     }
 
     /// eframe shows the window after the first frame, whatever it was before.
@@ -724,8 +726,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        if let (Some(glass), Some(gl)) = (&self.glass, gl) {
-            glass.destroy(gl);
+        if let Some(gl) = gl {
+            self.glass.iter().for_each(|glass| glass.destroy(gl));
         }
         self.restore_volumes();
         // The window is gone, there is nobody left to tell about a failure.

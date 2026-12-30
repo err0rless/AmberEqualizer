@@ -3,13 +3,13 @@
 
 use std::sync::Mutex;
 
-use eframe::egui::{ColorImage, ViewportBuilder, ViewportId};
+use eframe::egui::{ColorImage, Id, ViewportBuilder, ViewportId};
 
 use super::*;
 use crate::backend::{MENU_TITLE, TrayCommand, Waker};
 use crate::lock;
 use crate::ui::presets;
-use crate::ui::tray::{self, Group, Menu};
+use crate::ui::tray::{self, Group, Menu, View};
 
 /// Until everything has its place.
 const HIDDEN_FRAMES: u32 = 3;
@@ -37,10 +37,18 @@ enum Stage {
 struct Shared {
     menu: Menu,
     logo: TextureHandle,
+    /// What lies behind the window.
+    behind: TextureHandle,
+    id: Id,
     frames: u32,
     had_focus: bool,
     picked: Vec<TrayCommand>,
     is_done: bool,
+}
+
+/// The window of the menu.
+pub fn menu_window() -> ViewportId {
+    ViewportId::from_hash_of("tray menu")
 }
 
 impl App {
@@ -110,6 +118,7 @@ impl App {
         let menu = self.tray_menu();
         let logo = self.model.session.logo.paint(LOGO_SIZE);
         let logo = ColorImage::from_rgba_unmultiplied([LOGO_SIZE; 2], &logo);
+        let nothing = ColorImage::filled([1, 1], theme::CANVAS);
         self.tray = Some(TrayMenu {
             at,
             size: menu.size(),
@@ -117,6 +126,8 @@ impl App {
             shared: Arc::new(Mutex::new(Shared {
                 menu,
                 logo: ctx.load_texture("tray menu", logo, TextureOptions::LINEAR),
+                behind: ctx.load_texture("behind the menu", nothing, TextureOptions::LINEAR),
+                id: Id::new(("tray menu", ctx.cumulative_frame_nr())),
                 frames: 0,
                 had_focus: false,
                 picked: Vec::new(),
@@ -134,7 +145,7 @@ impl App {
         let Some(tray) = &mut self.tray else {
             return;
         };
-        let id = ViewportId::from_hash_of("tray menu");
+        let id = menu_window();
         let mut shared = lock(&tray.shared);
         if shared.menu != menu {
             shared.menu = menu;
@@ -143,17 +154,20 @@ impl App {
         let is_painted = shared.frames >= HIDDEN_FRAMES;
         drop(shared);
         match tray.stage {
-            Stage::Waiting(_) if self.backend.place_menu(tray.at, tray.size) => {
-                tray.stage = Stage::Placed;
-            }
-            Stage::Waiting(TRIES) => {
-                self.tray = None;
-                return;
-            }
             Stage::Waiting(tries) => {
-                // The window is made at the end of this frame.
-                tray.stage = Stage::Waiting(tries + 1);
-                wake();
+                let behind = self.backend.place_menu(tray.at, tray.size, tray::EDGE);
+                if let Some(behind) = behind {
+                    let options = TextureOptions::LINEAR;
+                    lock(&tray.shared).behind.set(behind, options);
+                    tray.stage = Stage::Placed;
+                } else if tries < TRIES {
+                    // The window is made at the end of this frame.
+                    tray.stage = Stage::Waiting(tries + 1);
+                    wake();
+                } else {
+                    self.tray = None;
+                    return;
+                }
             }
             Stage::Placed if is_painted => {
                 self.backend.show_menu();
@@ -163,7 +177,7 @@ impl App {
         }
         let builder = ViewportBuilder::default()
             .with_title(MENU_TITLE)
-            .with_inner_size(tray.size)
+            .with_inner_size(tray.size + egui::Vec2::splat(2.0 * tray::EDGE.width))
             .with_decorations(false)
             .with_resizable(false)
             .with_active(false)
@@ -178,14 +192,30 @@ impl App {
 fn draw(ctx: &Context, shared: &Mutex<Shared>, wake: &Waker) {
     let mut shared = lock(shared);
     let is_new = shared.frames < HIDDEN_FRAMES;
-    let Shared { menu, logo, .. } = &mut *shared;
-    let picked = tray::show(ctx, menu, logo, is_new);
+    let Shared {
+        menu,
+        logo,
+        behind,
+        id,
+        ..
+    } = &mut *shared;
+    let view = View {
+        id: *id,
+        logo,
+        behind,
+        is_new,
+    };
+    let place = tray::place(ctx, menu);
+    let picked = tray::show(ctx, menu, &view);
     shared.frames = shared.frames.saturating_add(1);
     if shared.frames <= HIDDEN_FRAMES {
         ctx.request_repaint();
     }
     let (has_focus, is_closed) = ctx.input(|i| {
         let is_closed = i.viewport().close_requested() || i.key_pressed(Key::Escape);
+        // Next to the menu one can see what lies behind.
+        let pressed = i.pointer.interact_pos().filter(|_| i.pointer.any_pressed());
+        let is_closed = is_closed || pressed.is_some_and(|at| !place.contains(at));
         (i.focused, is_closed)
     });
     let is_left = shared.had_focus && !has_focus;

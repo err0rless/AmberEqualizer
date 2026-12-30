@@ -41,6 +41,15 @@ pub enum TrayCommand {
 /// Runs the app once more, even while its window is hidden.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// What the window of the menu has around the menu, in points.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Edge {
+    pub width: f32,
+    /// Of the corners of the window.
+    pub radius: f32,
+}
+
 /// By this name the backend finds the window of the menu.
 pub const MENU_TITLE: &str = "AmberEQ menu";
 
@@ -123,8 +132,9 @@ pub trait Backend {
     fn tray_command(&mut self) -> Option<TrayCommand>;
     fn waker(&self) -> Waker;
     /// Puts the window of the menu, which is still hidden, next to this place and lets it
-    /// paint. Returns whether there is one. `size` is in points.
-    fn place_menu(&mut self, at: [i32; 2], size: Vec2) -> bool;
+    /// paint. `size` is that of the menu alone. Returns what lies behind the window, or
+    /// `None` as long as there is none.
+    fn place_menu(&mut self, at: [i32; 2], size: Vec2, edge: Edge) -> Option<ColorImage>;
     /// Lets the user see it and use it.
     fn show_menu(&mut self);
 

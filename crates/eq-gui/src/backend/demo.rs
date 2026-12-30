@@ -394,8 +394,8 @@ impl Backend for DemoBackend {
         Arc::new(|| {})
     }
 
-    fn place_menu(&mut self, _: [i32; 2], _: Vec2) -> bool {
-        true
+    fn place_menu(&mut self, _: [i32; 2], _: Vec2, _: Edge) -> Option<ColorImage> {
+        Some(ColorImage::example())
     }
 
     fn show_menu(&mut self) {}

@@ -273,9 +273,8 @@ impl Backend for SystemBackend {
         Arc::new(move || window.pulse())
     }
 
-    fn place_menu(&mut self, at: [i32; 2], size: Vec2) -> bool {
-        let window = MenuWindow::find();
-        window.is_some_and(|window| window.place(at, size).is_ok())
+    fn place_menu(&mut self, at: [i32; 2], size: Vec2, edge: Edge) -> Option<ColorImage> {
+        MenuWindow::find()?.place(at, size, edge).ok()
     }
 
     fn show_menu(&mut self) {

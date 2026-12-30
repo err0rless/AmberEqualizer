@@ -844,6 +844,12 @@ fn the_tray_has_a_menu() {
     ui.run();
     assert!(ui.app().tray.is_none() && ui.places("발소리 강조").is_empty());
     command(&mut ui, TrayCommand::Menu([0, 0]));
+    ui.event(Event::PointerMoved(pos2(20.0, 20.0)));
+    ui.button(pos2(20.0, 20.0), true);
+    ui.button(pos2(20.0, 20.0), false);
+    ui.run();
+    assert!(ui.app().tray.is_none());
+    command(&mut ui, TrayCommand::Menu([0, 0]));
     ui.click("열기");
     assert!(ui.app().tray.is_none() && !ui.log.borrow().hidden);
 }

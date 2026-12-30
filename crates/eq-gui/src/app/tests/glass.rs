@@ -26,7 +26,8 @@ fn painted_on(
                 paint(ui.painter(), ui.max_rect());
             });
         });
-    let glass = Glass::install(&harness.ctx, &screen.gl()).expect("shaders that work");
+    let glass =
+        Glass::install(&harness.ctx, ViewportId::ROOT, &screen.gl()).expect("shaders that work");
     if !has_shaders {
         glass.destroy(&screen.gl());
     }

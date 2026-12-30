@@ -40,6 +40,7 @@ The default window is 1180×780, the smallest 980×640. The bar covers the lowes
 - **Text must stay readable.** What shines through has a maximum brightness (`Look::limit`). The test `text_stays_readable_on_glass` checks with the real shader that `MUTED` has 4.5:1 and `TEXT` 7:1 on white and on orange. Run it after changing a `Look` or a gray.
 - A handle that is being held and a moving tab are a `glass::lens`. They appear and vanish by strength, not by opacity. Blending by opacity would show the texts and lines below twice.
 - Every capture copies the whole window. Don't capture often within one screen. It costs nothing while the window isn't redrawn.
+- Every window has a `Glass` of its own. The menu of the tray puts its panel on a picture of the screen (`glass::put_on`).
 - Without shaders, glass becomes an opaque surface of the same shape.
 
 ## Motion

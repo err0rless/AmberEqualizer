@@ -136,7 +136,7 @@ pub fn launch(
             .with_pixels_per_point(scale)
             .renderer(screen.clone())
     });
-    let glass = Glass::install(&ui.harness.ctx, &screen.gl());
+    let glass = Glass::install(&ui.harness.ctx, ViewportId::ROOT, &screen.gl());
     glass.expect("shaders that work");
     Some((ui, screen))
 }

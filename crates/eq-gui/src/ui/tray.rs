@@ -2,17 +2,25 @@
 
 use eframe::egui::{
     Align, Area, Context, CornerRadius, Id, Image, Order, Rect, ScrollArea, Sense, TextStyle,
-    TextureHandle, Ui, UiBuilder, Vec2, pos2, style::ScrollAnimation, vec2,
+    TextureHandle, Ui, UiBuilder, Vec2, ViewportId, lerp, pos2, style::ScrollAnimation, vec2,
 };
 use eq_core::tr;
 
+use super::glass::{self, Look};
 use super::menus;
+use super::motion::{self, Spring};
 use super::widgets::{elided_text, endless, even_button, switch};
-use crate::backend::TrayCommand;
+use crate::backend::{Edge, TrayCommand};
 use crate::theme;
 
 const WIDTH: f32 = 264.0;
 const MARGIN: f32 = 12.0;
+const LOOK: Look = Look::PANEL.radius(18.0).small();
+/// Of the window, with room for the shadow.
+pub const EDGE: Edge = Edge {
+    width: 16.0,
+    radius: LOOK.radius + 16.0,
+};
 const HEAD: f32 = 30.0;
 const SWITCH_ROW: f32 = 38.0;
 const PRESET_ROW: f32 = 28.0;
@@ -40,7 +48,7 @@ pub struct Group {
 }
 
 impl Menu {
-    /// The window has to have this size.
+    /// Without the room around it.
     pub fn size(&self) -> Vec2 {
         let height = 2.0 * MARGIN + HEAD + 2.0 * SWITCH_ROW + self.list_height();
         let height = height + theme::CONTROL_HEIGHT + 3.0 * GAP;
@@ -61,38 +69,62 @@ impl Menu {
     }
 }
 
-/// Fills the window. What the user picks is shown at once. `is_new` lets the list start
-/// at the current preset.
-pub fn show(
-    ctx: &Context,
-    menu: &mut Menu,
-    logo: &TextureHandle,
-    is_new: bool,
-) -> Option<TrayCommand> {
-    let size = menu.size();
+pub struct View<'a> {
+    /// Another one each time the menu opens.
+    pub id: Id,
+    pub logo: &'a TextureHandle,
+    /// What the window covers.
+    pub behind: &'a TextureHandle,
+    /// The list starts at the current preset.
+    pub is_new: bool,
+}
+
+/// Where the menu lies in its window.
+pub fn place(ctx: &Context, menu: &Menu) -> Rect {
+    let corner = ctx.content_rect().max - Vec2::splat(EDGE.width);
+    Rect::from_min_max(corner - menu.size(), corner)
+}
+
+/// Fills the window. What the user picks is shown at once.
+pub fn show(ctx: &Context, menu: &mut Menu, view: &View) -> Option<TrayCommand> {
+    let place = place(ctx, menu);
     let area = Area::new(Id::new("tray menu"))
         .order(Order::Foreground)
         .fade_in(false)
-        .fixed_pos(ctx.content_rect().max - size);
+        .fixed_pos(place.min);
     let response = area.show(ctx, |ui| {
-        let (window, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        // The window can be a pixel larger.
-        ui.painter()
-            .rect_filled(window.expand(2.0), 0.0, theme::GLASS_SHEET);
-        let mut picked = None;
-        let mut rest = window.shrink(MARGIN);
-        head(ui, take(&mut rest, HEAD), &menu.state, logo);
-        if let Some(command) = switches(ui, take(&mut rest, 2.0 * SWITCH_ROW), menu) {
-            picked = Some(command);
+        let (menu_rect, _) = ui.allocate_exact_size(place.size(), Sense::click_and_drag());
+        ui.set_clip_rect(ctx.content_rect());
+        if ctx.viewport_id() == ViewportId::ROOT {
+            // A test, which has the app behind it.
+            glass::capture(ui.painter());
+        } else {
+            glass::put_on(ui.painter(), view.behind);
         }
-        let list = take(&mut rest, menu.list_height());
-        if let Some(id) = presets(ui, list, menu, is_new) {
-            menu.preset = Some(id.clone());
-            picked = Some(TrayCommand::Preset(id));
-        }
-        buttons(ui, rest).or(picked)
+        let t = motion::appear(ctx, view.id, Spring::SNAPPY);
+        ui.multiply_opacity(t.clamp(0.0, 1.0));
+        // It grows out of the icon below.
+        let hinge = menu_rect.center_bottom();
+        motion::scaled(ui, hinge, lerp(0.9..=1.0, t), |ui| {
+            glass::panel(ui.painter(), menu_rect, LOOK);
+            contents(ui, menu_rect.shrink(MARGIN), menu, view)
+        })
     });
     response.inner
+}
+
+fn contents(ui: &mut Ui, mut rest: Rect, menu: &mut Menu, view: &View) -> Option<TrayCommand> {
+    let mut picked = None;
+    head(ui, take(&mut rest, HEAD), &menu.state, view.logo);
+    if let Some(command) = switches(ui, take(&mut rest, 2.0 * SWITCH_ROW), menu) {
+        picked = Some(command);
+    }
+    let list = take(&mut rest, menu.list_height());
+    if let Some(id) = presets(ui, list, menu, view.is_new) {
+        menu.preset = Some(id.clone());
+        picked = Some(TrayCommand::Preset(id));
+    }
+    buttons(ui, rest).or(picked)
 }
 
 /// Cuts a strip from the top, with the gap below it.

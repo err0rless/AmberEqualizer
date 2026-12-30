@@ -11,12 +11,14 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
+    DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmFlush,
+    DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
-    HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC,
+    BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateRoundRectRgn, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC, SRCCOPY,
+    SelectObject, SetWindowRgn,
 };
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -38,7 +40,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
-use crate::backend::{Look, MENU_TITLE, OpenProgram};
+use crate::backend::{Edge, Look, MENU_TITLE, OpenProgram};
 use crate::logo::Logo;
 use crate::theme;
 
@@ -270,7 +272,7 @@ impl MainWindow {
 }
 
 /// The window of the menu in the notification area. eframe makes it, but it can neither
-/// place it on a screen with another scale nor give it round corners.
+/// place it on a screen with another scale nor see what lies behind it.
 pub struct MenuWindow(HWND);
 
 impl MenuWindow {
@@ -292,8 +294,10 @@ impl MenuWindow {
         }
     }
 
-    /// Puts it next to a place on the screen and lets it paint without being seen.
-    pub fn place(&self, at: [i32; 2], size: Vec2) -> windows::core::Result<()> {
+    /// Puts it next to a place on the screen and lets it paint without being seen. Returns
+    /// what lies behind it. With that its edge looks as if one could see through. A window
+    /// that is really transparent depends on the graphics driver.
+    pub fn place(&self, at: [i32; 2], size: Vec2, edge: Edge) -> windows::core::Result<ColorImage> {
         // SAFETY: plain calls with structures of the right size.
         unsafe {
             let at = POINT { x: at[0], y: at[1] };
@@ -307,10 +311,17 @@ impl MenuWindow {
             GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same)?;
             let scale = dpi as f32 / USER_DEFAULT_SCREEN_DPI as f32;
             let [width, height] = [size.x, size.y].map(|n| (n * scale).round() as i32);
-            let [left, top] = menu_place([at.x, at.y], [width, height], info.rcWork, scale);
+            let around = (edge.width * scale).round() as i32;
+            let place = menu_place([at.x, at.y], [width, height], info.rcWork, scale);
+            let [left, top] = place.map(|start| start - around);
+            let [width, height] = [width, height].map(|length| length + 2 * around);
 
             self.set_attribute(DWMWA_CLOAK, 1);
-            self.set_attribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+            if IsWindowVisible(self.0).as_bool() {
+                // It must not see itself.
+                let _ = DwmFlush();
+            }
+            let behind = screen([left, top], [width, height]);
             // Not in the taskbar.
             let style = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
             let style = style & !(WS_EX_APPWINDOW.0 as isize) | WS_EX_TOOLWINDOW.0 as isize;
@@ -320,9 +331,13 @@ impl MenuWindow {
                 let (above, how) = (Some(HWND_TOPMOST), SWP_NOACTIVATE);
                 SetWindowPos(self.0, above, left, top, width, height, how)?;
             }
+            let round = (2.0 * edge.radius * scale).round() as i32;
+            let shape = CreateRoundRectRgn(0, 0, width + 1, height + 1, round, round);
+            // From now on it belongs to the window.
+            SetWindowRgn(self.0, Some(shape), true);
             let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
+            Ok(behind.unwrap_or_else(|| ColorImage::filled([1, 1], theme::CANVAS)))
         }
-        Ok(())
     }
 
     /// Lets the user see it. It gets the keyboard, and closes when that goes elsewhere.
@@ -334,6 +349,30 @@ impl MenuWindow {
 
     fn set_attribute(&self, attribute: DWMWINDOWATTRIBUTE, value: u32) {
         MainWindow(self.0).set_attribute(attribute, value);
+    }
+}
+
+/// What the screen shows at this place.
+fn screen(at: [i32; 2], size: [i32; 2]) -> Option<ColorImage> {
+    let [width, height] = size;
+    // SAFETY: everything is freed once, and the bitmap is no longer in use when it is read.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let old = SelectObject(memory, bitmap.into());
+        let [x, y] = at;
+        let result = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY);
+        SelectObject(memory, old);
+        let image = pixels(bitmap, size.map(|length| length as usize));
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        let mut image = image.filter(|_| result.is_ok())?;
+        for pixel in &mut image.pixels {
+            *pixel = pixel.to_opaque();
+        }
+        Some(image)
     }
 }
 
@@ -441,7 +480,7 @@ fn file_icon(path: &Path) -> Option<ColorImage> {
         let result = GetIconInfo(icon, &mut info);
         let _ = DestroyIcon(icon);
         result.ok()?;
-        let image = pixels(info.hbmColor, SIZE);
+        let image = pixels(info.hbmColor, [SIZE; 2]);
         let _ = DeleteObject(info.hbmColor.into());
         let _ = DeleteObject(info.hbmMask.into());
         image
@@ -450,23 +489,23 @@ fn file_icon(path: &Path) -> Option<ColorImage> {
 
 /// # Safety
 /// The bitmap has to be valid or null.
-unsafe fn pixels(bitmap: HBITMAP, size: usize) -> Option<ColorImage> {
+unsafe fn pixels(bitmap: HBITMAP, [width, height]: [usize; 2]) -> Option<ColorImage> {
     if bitmap.is_invalid() {
         return None;
     }
     let mut info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size as i32,
+            biWidth: width as i32,
             // From top to bottom.
-            biHeight: -(size as i32),
+            biHeight: -(height as i32),
             biPlanes: 1,
             biBitCount: 32,
             ..Default::default()
         },
         ..Default::default()
     };
-    let mut bytes = vec![0u8; size * size * 4];
+    let mut bytes = vec![0u8; width * height * 4];
     // SAFETY: the buffer has the size that the header describes.
     let lines = unsafe {
         let screen = GetDC(None);
@@ -475,7 +514,7 @@ unsafe fn pixels(bitmap: HBITMAP, size: usize) -> Option<ColorImage> {
             screen,
             bitmap,
             0,
-            size as u32,
+            height as u32,
             buffer,
             &mut info,
             DIB_RGB_COLORS,
@@ -483,7 +522,7 @@ unsafe fn pixels(bitmap: HBITMAP, size: usize) -> Option<ColorImage> {
         ReleaseDC(None, screen);
         lines
     };
-    if lines != size as i32 {
+    if lines != height as i32 {
         return None;
     }
     // Old icons have no transparency in the colours.
@@ -494,7 +533,7 @@ unsafe fn pixels(bitmap: HBITMAP, size: usize) -> Option<ColorImage> {
             pixel[3] = 255;
         }
     }
-    Some(ColorImage::from_rgba_unmultiplied([size, size], &bytes))
+    Some(ColorImage::from_rgba_unmultiplied([width, height], &bytes))
 }
 
 /// Programs with a window on the desktop, for choosing a game.

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, Id, LayerId, PaintCallback, PaintCallbackInfo, Painter, Rect,
-    Shadow, Shape, Stroke, StrokeKind, ViewportId, layers::ShapeIdx, lerp,
+    Shadow, Shape, Stroke, StrokeKind, TextureHandle, ViewportId, layers::ShapeIdx, lerp, pos2,
 };
 use eframe::egui_glow::{self, CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext};
@@ -163,6 +163,14 @@ pub fn capture(painter: &Painter) {
     }
 }
 
+/// Lets the panels of a window show a picture instead of what the window has behind them.
+pub fn put_on(painter: &Painter, behind: &TextureHandle) {
+    let window = painter.ctx().content_rect();
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(behind.id(), window, whole, Color32::WHITE);
+    capture(painter);
+}
+
 /// Paints a panel. Its content comes on top.
 pub fn panel(painter: &Painter, rect: Rect, look: Look) {
     let slot = painter.add(Shape::Noop);
@@ -267,15 +275,12 @@ pub fn painted(ctx: &Context, layer: LayerId) -> Vec<Painted> {
 }
 
 fn find(ctx: &Context) -> Option<Arc<Glass>> {
-    // The pictures show what is in the main window.
-    if ctx.viewport_id() != ViewportId::ROOT {
-        return None;
-    }
-    let glass: Arc<Glass> = ctx.data(|data| data.get_temp(Id::NULL))?;
+    let id = Glass::id(ctx.viewport_id());
+    let glass: Arc<Glass> = ctx.data(|data| data.get_temp(id))?;
     (!glass.is_broken.load(Ordering::Relaxed)).then_some(glass)
 }
 
-/// The shaders and pictures on the graphics card.
+/// The shaders of a window and its pictures on the graphics card.
 pub struct Glass {
     parts: Mutex<Option<Parts>>,
     is_broken: AtomicBool,
@@ -283,13 +288,21 @@ pub struct Glass {
 
 impl Glass {
     /// Prepares the shaders for this window. Panels stay plain if that fails.
-    pub fn install(ctx: &Context, gl: &glow::Context) -> Result<Arc<Self>, String> {
+    pub fn install(
+        ctx: &Context,
+        window: ViewportId,
+        gl: &glow::Context,
+    ) -> Result<Arc<Self>, String> {
         let glass = Arc::new(Self {
             parts: Mutex::new(Some(Parts::new(gl)?)),
             is_broken: AtomicBool::new(false),
         });
-        ctx.data_mut(|data| data.insert_temp(Id::NULL, glass.clone()));
+        ctx.data_mut(|data| data.insert_temp(Self::id(window), glass.clone()));
         Ok(glass)
+    }
+
+    fn id(window: ViewportId) -> Id {
+        Id::new(("glass", window))
     }
 
     /// Frees everything. Panels are plain from now on.
