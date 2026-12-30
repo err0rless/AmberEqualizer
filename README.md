@@ -70,8 +70,8 @@ AmberEQ doesn't open game processes or read their memory. Whether a game's publi
 
 **Steps**
 
-1. [Build](#building) `rust-eq.exe`. There are no prebuilt downloads yet.
-2. Run `rust-eq.exe`. It is a single file with no installer.
+1. Download `rust-eq.exe` from the [latest release](https://github.com/err0rless/AmberEqualizer/releases/latest), or [build](#building) it yourself.
+2. Put it in a folder where it can stay, and run it. It is a single file with no installer. It isn't signed, so Windows may show a warning. If you want to run it anyway, choose **More info**, then **Run anyway**.
 3. Follow the app to install Equalizer APO, and check your output device and microphone in its list. Restart your PC if you are asked to.
 4. Turn on noise removal on the **Mic** page, and turn off noise suppression in Discord. Using both can blur your voice.
 5. Pick a preset on the **Sound** page. If nothing changes, go to **Settings** and press **Check**.
@@ -150,6 +150,8 @@ AmberEQ is released under the [MIT License](LICENSE). It includes work by others
 | Music presets | [Webamp](https://github.com/captbaritone/webamp), [EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets) | MIT |
 | Game presets | [Fone FPS](https://github.com/unkdevv/fone-fps), [Sound Deck](https://github.com/Pnipper/sound-deck) | MIT |
 | Font | [Pretendard](https://github.com/orioncactus/pretendard) | SIL OFL 1.1 |
+
+Each release comes with `THIRD-PARTY-LICENSES.txt`, the licenses of the Rust libraries in the app.
 
 [crates/eq-voice/models/README.md](crates/eq-voice/models/README.md) describes how the networks were converted. The source of each preset is listed in [docs/features/equalizer.md](docs/features/equalizer.md#sources-of-the-built-in-presets).
 
