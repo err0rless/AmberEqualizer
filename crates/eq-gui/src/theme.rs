@@ -99,6 +99,7 @@ fn visuals() -> Visuals {
     v.override_text_color = None;
     v.panel_fill = BG;
     v.window_fill = SURFACE;
+    v.hyperlink_color = ACCENT;
     v.window_stroke = Stroke::new(1.0, LINE);
     v.window_corner_radius = CARD_RADIUS;
     v.menu_corner_radius = CornerRadius::same(10);

@@ -178,7 +178,21 @@ pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Res
         Emphasis::Normal if enabled => button,
         _ => button.fill(fill),
     };
-    ui.add_enabled(enabled, button)
+    let response = ui.add_enabled(enabled, button);
+    outer_ring(ui, &response, theme::RADIUS);
+    response
+}
+
+/// Marks the keyboard focus around filled controls.
+fn outer_ring(ui: &Ui, response: &Response, radius: impl Into<CornerRadius>) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.expand(2.0),
+            radius.into() + CornerRadius::same(2),
+            Stroke::new(1.5, theme::ACCENT),
+            egui::StrokeKind::Outside,
+        );
+    }
 }
 
 /// An on/off switch.
@@ -201,14 +215,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let knob = if *on { theme::ON_ACCENT } else { theme::MUTED };
     ui.painter()
         .circle_filled(pos2(x, rect.center().y), 7.0, knob);
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.expand(2.0),
-            CornerRadius::same(13),
-            Stroke::new(1.5, theme::ACCENT),
-            egui::StrokeKind::Outside,
-        );
-    }
+    outer_ring(ui, &response, CornerRadius::same(11));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

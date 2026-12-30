@@ -1,7 +1,7 @@
 # Development helper: drives and captures the rust-eq window without moving the
 # user's cursor. Coordinates are client pixels. Every button message directly
 # follows a move because Windows reports the pointer as gone in between.
-#   windows-shot.ps1 -Out shot.png -Do "click 100 200; dbl 10 10; drag 1 2 3 4; wheel 5 5 120; key 0x20; text abc; wait 300"
+#   windows-shot.ps1 -Out shot.png -Do "click 100 200; dbl 10 10; drag 1 2 3 4; wheel 5 5 120; key 0x20; focus; text abc; wait 300"
 param([string]$Out, [string]$Do = "", [int]$ProcessId = 0, [int]$Width = 0, [int]$Height = 0)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -39,6 +39,8 @@ foreach ($c in $Do.Split(';')) {
               Start-Sleep -Milliseconds 40; B 0x202 0 $a[3] $a[4] }
     'wheel' { $q = New-Object U+P; $q.X = $a[1]; $q.Y = $a[2]; [void][U]::ClientToScreen($h, [ref]$q); M 0x200 0 (L $a[1] $a[2]); M 0x20A ([int]$a[3] -shl 16) (L $q.X $q.Y) }
     'key'   { M 0x100 ([int]$a[1]) ([IntPtr]1); Start-Sleep -Milliseconds 40; M 0x101 ([int]$a[1]) ([IntPtr]0xC0000001L) }
+    # Shows the keyboard focus without taking it from the user's window.
+    'focus' { M 0x86 1 ([IntPtr]0); M 0x7 0 ([IntPtr]0) }
     'text'  { foreach ($ch in $c.Trim().Substring(5).ToCharArray()) { M 0x102 ([int]$ch) ([IntPtr]1); Start-Sleep -Milliseconds 20 } }
     'wait'  { Start-Sleep -Milliseconds ([int]$a[1]) }
   }
