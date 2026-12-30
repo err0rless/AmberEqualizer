@@ -237,6 +237,8 @@ fn slope(tokens: &[&str], comma_decimals: bool) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
+
     use super::*;
 
     #[test]
@@ -304,14 +306,14 @@ mod tests {
         };
         for (filter, freq, q) in [
             ("PK Fc 1000 Hz Gain -9 dB BW Oct 0.167", 1000.0, 8.634),
-            ("PK Fc 1000 Hz Gain -9 dB BW Oct 1", 1000.0, 1.4142),
-            ("LSC 12 dB Fc 100 Hz Gain 5 dB", 100.0, 0.7071),
+            ("PK Fc 1000 Hz Gain -9 dB BW Oct 1", 1000.0, SQRT_2),
+            ("LSC 12 dB Fc 100 Hz Gain 5 dB", 100.0, FRAC_1_SQRT_2),
             ("LSC 6 dB Fc 100 Hz Gain 0 dB", 100.0, 0.5),
             ("LSC 6dB Fc 100 Hz Gain 0 dB", 100.0, 0.5),
             // The corner is where half of the gain is left.
-            ("LS 12dB Fc 100 Hz Gain 8 dB", 125.89, 0.7071),
-            ("HS 12dB Fc 1000 Hz Gain -8 dB", 794.33, 0.7071),
-            ("LS Fc 100 Hz Gain 8 dB Q 0.7071", 125.89, 0.7071),
+            ("LS 12dB Fc 100 Hz Gain 8 dB", 125.89, FRAC_1_SQRT_2),
+            ("HS 12dB Fc 1000 Hz Gain -8 dB", 794.33, FRAC_1_SQRT_2),
+            ("LS Fc 100 Hz Gain 8 dB Q 0.7071", 125.89, FRAC_1_SQRT_2),
             // Without a slope the frequency is the centre.
             ("LS Fc 100 Hz Gain 0 dB", 100.0, 0.6708),
         ] {

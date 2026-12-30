@@ -61,7 +61,7 @@ mod system {
     use super::*;
     use crate::voice::Live;
     use eq_audio::{
-        Engine, MicEngine, Player, Recording,
+        Engine, MicEngine, Task,
         apo::{Apo, Setup},
     };
 
@@ -91,23 +91,13 @@ mod system {
         }
     }
 
-    impl Job for Recording {
+    impl Job for Task {
         fn is_finished(&self) -> bool {
-            Recording::is_finished(self)
+            Task::is_finished(self)
         }
 
         fn finish(self: Box<Self>) -> Result<(), String> {
-            Recording::finish(*self)
-        }
-    }
-
-    impl Job for Player {
-        fn is_finished(&self) -> bool {
-            Player::is_finished(self)
-        }
-
-        fn finish(self: Box<Self>) -> Result<(), String> {
-            Player::finish(*self)
+            Task::finish(*self)
         }
     }
 
@@ -197,7 +187,9 @@ mod system {
         }
 
         fn mic_status(&self) -> (MicStatus, VoiceStatus) {
-            (self.microphone.status(), self.live.status())
+            let (microphone, mut voice) = (self.microphone.status(), self.live.status());
+            voice.failed |= microphone.failed;
+            (microphone, voice)
         }
 
         fn set_voice(&mut self, config: Option<&VoiceConfig>) {
@@ -220,7 +212,7 @@ mod system {
         }
 
         fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
-            Ok(Box::new(Player::start(audio)?))
+            Ok(Box::new(eq_audio::play(audio)?))
         }
 
         fn autostart(&self) -> bool {
@@ -401,7 +393,7 @@ pub mod demo {
         fn mic_status(&self) -> (MicStatus, VoiceStatus) {
             let active = self.log.borrow().voice.is_some();
             let status = MicStatus {
-                connected: active,
+                failed: false,
                 streams: active as usize,
                 input_peak: if active { 0.2 } else { 0.0 },
                 output_peak: if active { 0.15 } else { 0.0 },

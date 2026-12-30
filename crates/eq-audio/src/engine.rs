@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eq_core::{DriftController, Processor, Profile, Resampler};
 
+use crate::sync::{Meter, lock};
 use crate::wasapi::{Com, Enumerator, Playback, ProAudio, Recorder};
 use crate::{Device, Mode, State, Status};
 
@@ -60,25 +61,6 @@ struct Settings {
 struct Tap {
     sample_rate: u32,
     samples: Vec<f32>,
-}
-
-/// Highest value since the last reset.
-#[derive(Default)]
-pub(crate) struct Meter(AtomicU32);
-
-impl Meter {
-    pub(crate) fn record(&self, value: f32) {
-        // Bit patterns of non negative floats order like the floats.
-        self.0.fetch_max(value.max(0.0).to_bits(), Relaxed);
-    }
-
-    pub(crate) fn take(&self) -> f32 {
-        f32::from_bits(self.0.swap(0, Relaxed))
-    }
-}
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Engine {
@@ -221,8 +203,8 @@ fn watch_devices(shared: &Shared) {
             // The audio service may have been restarted.
             _ => enumerator = None,
         }
-        let deadline = std::time::Instant::now() + DEVICE_POLL;
-        while shared.running() && std::time::Instant::now() < deadline {
+        let deadline = Instant::now() + DEVICE_POLL;
+        while shared.running() && Instant::now() < deadline {
             shared.sleep(DEVICE_POLL);
         }
     }
@@ -321,9 +303,11 @@ fn monitor(com: &Com, mut watch: RouteWatch, source: &str) -> windows::core::Res
     let shared = watch.shared;
     shared.set_state(State::Monitoring);
     let mut audio = Vec::new();
+    let mut pause = Pause::new(loopback.sample_rate());
     while watch.is_current() {
         audio.clear();
         loopback.read(&mut audio)?;
+        pause.fill(&mut audio);
         shared.publish(&audio, loopback.sample_rate());
         thread::sleep(MONITOR_POLL);
     }
@@ -349,6 +333,7 @@ fn relay(
     };
     let mut stream = Stream::new(sample_rate, playback.buffer_frames() as usize);
     let mut audio = Vec::with_capacity(sample_rate as usize);
+    let mut pause = Pause::new(sample_rate);
     let mut timeouts = 0;
     shared.set_state(State::Relaying);
 
@@ -377,9 +362,10 @@ fn relay(
         if !audio.is_empty() {
             let gain = processor.process(&mut audio);
             shared.limiter.record(1.0 - gain);
-            shared.publish(&audio, sample_rate);
             stream.push(&audio);
         }
+        pause.fill(&mut audio);
+        shared.publish(&audio, sample_rate);
         playback.write(|out| stream.fill(out))?;
         shared.rebuffers.store(stream.rebuffers, Relaxed);
 
@@ -388,6 +374,38 @@ fn relay(
         shared.latency_ms.store(latency.to_bits(), Relaxed);
     }
     Ok(())
+}
+
+/// A loopback delivers nothing while no program plays. The spectrum needs to know.
+struct Pause {
+    sample_rate: u32,
+    /// How far the audio has been delivered.
+    until: Instant,
+}
+
+impl Pause {
+    /// Longer than the usual time between two packets.
+    const SHORTEST: Duration = Duration::from_millis(100);
+
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate,
+            until: Instant::now(),
+        }
+    }
+
+    /// Turns a pause into stereo silence.
+    fn fill(&mut self, audio: &mut Vec<f32>) {
+        let missing = self.until.elapsed();
+        if audio.is_empty() {
+            if missing < Self::SHORTEST {
+                return;
+            }
+            let seconds = missing.as_secs_f32().min(1.0);
+            audio.resize((seconds * self.sample_rate as f32) as usize * 2, 0.0);
+        }
+        self.until = Instant::now();
+    }
 }
 
 /// Bridges the clocks of the two devices.
@@ -461,7 +479,20 @@ impl Stream {
 mod tests {
     use super::*;
     use eq_core::Band;
-    use std::time::Instant;
+
+    #[test]
+    fn a_long_pause_becomes_silence() {
+        let mut pause = Pause::new(48_000);
+        let mut audio = Vec::new();
+        pause.fill(&mut audio);
+        assert!(audio.is_empty());
+        thread::sleep(Pause::SHORTEST);
+        pause.fill(&mut audio);
+        assert!(audio.len() >= 9600 && audio.iter().all(|x| *x == 0.0));
+        audio.clear();
+        pause.fill(&mut audio);
+        assert!(audio.is_empty());
+    }
 
     fn device(id: &str, is_default: bool) -> Device {
         Device {

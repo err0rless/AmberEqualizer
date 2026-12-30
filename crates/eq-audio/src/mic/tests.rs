@@ -153,6 +153,16 @@ fn plugin_exchanges_audio_with_the_engine() {
     println!("{} beside another stream", wrong(&beside));
     assert_eq!((streams, wrong(&beside)), (2, 0));
 
+    // A filter that crashes must not take the microphone with it.
+    engine.set_filter(Some(Arc::new(|| panic!("on purpose"))));
+    let crashed = run(&mut instances, 60, 0);
+    assert!(engine.status().failed);
+    assert!(crashed[BLOCK * 40..].iter().any(|x| x.abs() > 0.09));
+    engine.set_filter(Some(Arc::new(|| Box::new(Constant))));
+    let again = run(&mut instances, 60, 0);
+    assert_eq!(wrong(&again[BLOCK * 40..]), 0);
+    assert!(!engine.status().failed);
+
     // The app quits: back to the original without silence.
     drop(engine);
     let after = run(&mut instances, 40, 0);

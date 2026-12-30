@@ -1,10 +1,13 @@
-//! Gets the equalizer into the Windows audio path.
+//! Gets the equalizer and the voice filter into the Windows audio path.
 //!
-//! There are two ways to do that:
+//! There are two ways to do that for the equalizer:
 //! * [`apo::Apo`] hands the curve to an installed Equalizer APO. It runs inside
 //!   the Windows audio engine, so it adds no latency.
 //! * [`Engine`] in [`Mode::Relay`] captures the default output, equalizes it
 //!   with `eq-core` and plays it on another device. It needs no driver.
+//!
+//! [`MicEngine`] runs a [`VoiceFilter`] on the microphone, which it exchanges with
+//! the `eq-bridge` plugin inside Equalizer APO.
 
 pub mod apo;
 #[cfg(windows)]
@@ -13,13 +16,17 @@ mod mic;
 #[cfg(any(windows, test))]
 mod rates;
 #[cfg(windows)]
+mod sync;
+#[cfg(windows)]
 mod wasapi;
 
 #[cfg(windows)]
 pub use engine::Engine;
 #[cfg(windows)]
-pub use mic::{Factory, MicEngine, Player, Recording};
+pub use mic::{Factory, MicEngine, play};
 pub use mic::{MicStatus, VoiceFilter};
+#[cfg(windows)]
+pub use sync::Task;
 
 /// An active playback or recording device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +80,7 @@ pub struct Status {
     /// Estimated delay added by the relay.
     pub latency_ms: f32,
     /// How often the relay ran out of audio since it started, including pauses
-    /// of the source.
+    /// of the source. The hardware test checks it.
     pub rebuffers: u32,
 }
 

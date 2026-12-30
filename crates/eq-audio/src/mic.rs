@@ -4,7 +4,9 @@
 //! `eq-bridge`. The processed signal goes back the same way.
 
 #[cfg(windows)]
-pub use service::{Factory, MicEngine, Player, Recording};
+pub use recording::play;
+#[cfg(windows)]
+pub use service::{Factory, MicEngine};
 
 /// Mono 48 kHz audio processing, such as voice isolation.
 pub trait VoiceFilter: Send {
@@ -15,8 +17,8 @@ pub trait VoiceFilter: Send {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MicStatus {
-    /// The plugin has been loaded by Equalizer APO.
-    pub connected: bool,
+    /// The filter crashed, the microphone passes unfiltered.
+    pub failed: bool,
     /// Number of applications (or audio engine modes) using the microphone.
     pub streams: usize,
     /// Peaks since the last query, linear.
@@ -24,6 +26,8 @@ pub struct MicStatus {
     pub output_peak: f32,
 }
 
+#[cfg(windows)]
+mod recording;
 #[cfg(windows)]
 mod service;
 #[cfg(all(windows, test))]
