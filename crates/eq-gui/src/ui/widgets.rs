@@ -222,7 +222,7 @@ fn control(content: impl egui::IntoAtoms<'static>) -> Button<'static> {
 }
 
 /// Adds a button with an icon at its left.
-pub fn with_icon(
+fn with_icon(
     ui: &mut Ui,
     icon: Icon,
     color: Color32,
@@ -298,6 +298,13 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool, label: &str) -> Response {
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, label));
     outer_ring(ui, &response, theme::RADIUS);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A device in the header. Its name may be too long for the space next to the tabs.
+pub fn device_button(ui: &mut Ui, name: &str, icon: Icon, color: Color32, hint: &str) -> Response {
+    let text = RichText::new(name).font(theme::regular(13.0));
+    let response = with_icon(ui, icon, color, text, Button::truncate);
+    response.on_hover_text(format!("{name}\n{hint}"))
 }
 
 /// Moves the value of a horizontal slider with the pointer and the arrow keys.

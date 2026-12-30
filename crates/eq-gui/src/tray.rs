@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
 
 use crate::backend::{TrayCommand, TrayMenu};
+use crate::lock;
 use crate::platform::{MainWindow, icon};
 
 /// From the icon, with the mouse message.
@@ -46,10 +47,6 @@ pub struct Tray {
 struct Handle(HWND);
 // SAFETY: messages can be posted to a window from every thread.
 unsafe impl Send for Handle {}
-
-fn lock(menu: &Mutex<TrayMenu>) -> MutexGuard<'_, TrayMenu> {
-    menu.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 impl Tray {
     pub fn start(app: MainWindow) -> std::io::Result<Self> {

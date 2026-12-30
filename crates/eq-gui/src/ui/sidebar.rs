@@ -7,7 +7,7 @@ use eframe::egui::{
 use eq_core::{Category, Preset, Profile};
 
 use super::widgets::{Icon, elided_text, focus_ring, icon_button, paint_icon};
-use crate::model::{Model, NEUTRAL};
+use crate::model::Model;
 use crate::theme;
 
 const ROW_HEIGHT: f32 = 36.0;
@@ -44,14 +44,15 @@ pub fn show(ui: &mut Ui, model: &Model) -> Option<Action> {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if let Some(neutral) = model.library().get(NEUTRAL)
-                && let Some(a) = row(ui, model, neutral)
-            {
-                action = Some(a);
+            for (category, presets) in model.preset_groups() {
+                let title = match category {
+                    None => "",
+                    Some(Category::User) => "내 프리셋",
+                    Some(Category::Game) => "게임",
+                    Some(Category::Music) => "음악",
+                };
+                section(ui, model, title, &presets, &mut action);
             }
-            section(ui, model, Category::User, "내 프리셋", &mut action);
-            section(ui, model, Category::Game, "게임", &mut action);
-            section(ui, model, Category::Music, "음악", &mut action);
         });
     action
 }
@@ -59,35 +60,34 @@ pub fn show(ui: &mut Ui, model: &Model) -> Option<Action> {
 fn section(
     ui: &mut Ui,
     model: &Model,
-    category: Category,
     title: &str,
+    presets: &[&Preset],
     action: &mut Option<Action>,
 ) {
-    ui.add_space(8.0);
-    ui.label(
-        RichText::new(title)
-            .font(theme::semibold(12.0))
-            .color(theme::MUTED),
-    );
-    ui.add_space(2.0);
-    let mut empty = true;
-    for preset in model.library().in_category(category) {
-        if preset.id == NEUTRAL {
-            continue;
-        }
-        empty = false;
+    if !title.is_empty() {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(title)
+                .font(theme::semibold(12.0))
+                .color(theme::MUTED),
+        );
+        ui.add_space(2.0);
+    }
+    for preset in presets {
         if let Some(a) = row(ui, model, preset) {
             *action = Some(a);
         }
     }
-    if empty {
+    if presets.is_empty() {
         ui.label(
             RichText::new("소리를 조절한 뒤 + 버튼으로 저장하세요")
                 .small()
                 .color(theme::MUTED),
         );
     }
-    ui.add_space(6.0);
+    if !title.is_empty() {
+        ui.add_space(6.0);
+    }
 }
 
 fn row(ui: &mut Ui, model: &Model, preset: &Preset) -> Option<Action> {

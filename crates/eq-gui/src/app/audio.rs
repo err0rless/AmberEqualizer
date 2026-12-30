@@ -8,15 +8,6 @@ use eq_audio::apo::Setup;
 use super::*;
 
 impl App {
-    /// The chosen microphone, or the Windows default.
-    pub(super) fn microphone(&self) -> Option<&Device> {
-        let id = self.model.session.microphone.device.as_ref();
-        self.microphones.iter().find(|d| match id {
-            Some(id) => d.id == *id,
-            None => d.is_default,
-        })
-    }
-
     /// The device that the user listens to.
     pub(super) fn output(&self) -> Option<&Device> {
         let session = &self.model.session;
@@ -29,7 +20,7 @@ impl App {
     /// Brings the audio path in line with the session.
     pub(super) fn sync_audio(&mut self, ctx: &Context) {
         // Before the first scan the microphone would seem to be missing.
-        if self.devices.is_empty() && self.microphones.is_empty() {
+        if self.devices.is_empty() && self.mic.devices.is_empty() {
             return;
         }
         let session = &self.model.session;
@@ -131,12 +122,12 @@ impl App {
         let dt = ctx.input(|i| i.stable_dt).min(0.25);
         self.meter
             .update(self.status.peak, self.status.limiter_gain, dt);
-        self.microphones = self.backend.microphones();
-        (self.mic_status, self.voice_status) = self.backend.mic_status();
+        self.mic.devices = self.backend.microphones();
+        (self.mic.status, self.mic.voice) = self.backend.mic_status();
         self.watch_setup(ctx);
-        self.mic_input.update(self.mic_status.input_peak, 1.0, dt);
-        self.mic_output.update(self.mic_status.output_peak, 1.0, dt);
-        self.mic_unreached.take_if(|_| self.mic_status.streams > 0);
+        self.mic.input.update(self.mic.status.input_peak, 1.0, dt);
+        self.mic.output.update(self.mic.status.output_peak, 1.0, dt);
+        self.mic.unreached.take_if(|_| self.mic.status.streams > 0);
         let sample_rate = self.backend.take_samples(&mut self.samples) as f32;
         if sample_rate > 0.0 {
             let analyzer = self
@@ -164,7 +155,7 @@ impl App {
         let silent = self.analyzer.as_ref().is_none_or(Analyzer::is_silent);
         let silent = match self.page {
             Page::Sound => silent,
-            Page::Microphone => self.mic_status.streams == 0 && !self.test.is_active(),
+            Page::Microphone => self.mic.status.streams == 0 && !self.mic.test.is_active(),
             Page::Volume => self.mixing.is_silent(),
             Page::Games | Page::Settings => true,
         };
@@ -184,7 +175,7 @@ impl App {
     /// Tells the user when Equalizer APO has been installed on a device.
     pub(super) fn watch_setup(&mut self, ctx: &Context) {
         let mut installed = None;
-        for device in self.devices.iter().chain(&self.microphones) {
+        for device in self.devices.iter().chain(&self.mic.devices) {
             let known = self.seen_without_apo.contains(&device.id);
             if !device.has_apo && !known {
                 self.seen_without_apo.push(device.id.clone());
@@ -235,43 +226,6 @@ impl App {
             // The player comes back later, so a message would be gone.
             self.page = Page::Games;
             self.notify(ctx, "게임 소리 측정이 끝났습니다", None);
-        }
-    }
-
-    /// Continues recordings that run in the background.
-    pub(super) fn update_recordings(&mut self, ctx: &Context) {
-        let was_recording = self.test.is_recording();
-        self.mic_reached |= was_recording && self.mic_status.streams > 0;
-        let config = &self.model.session.microphone.voice;
-        let problem = self.test.update(&mut *self.backend, config);
-        if was_recording && !self.test.is_recording() && problem.is_none() {
-            let expected = self.voice.is_some() && !self.mic_reached;
-            let device = self.microphone().filter(|d| d.has_apo && expected);
-            self.mic_unreached = device.map(|d| d.id.clone());
-        }
-        if let Some(problem) = problem {
-            self.notify(ctx, problem, None);
-        }
-
-        let Some(result) = self.enrollment.as_mut().and_then(Enrollment::result) else {
-            return;
-        };
-        self.enrollment = None;
-        match result {
-            Ok(print) => {
-                let microphone = &mut self.model.session.microphone;
-                microphone.voice.print = Some(print);
-                microphone.voice.lock = true;
-                // Nobody enrols without wanting to use it.
-                microphone.enabled = true;
-                self.dialog = None;
-                self.notify(
-                    ctx,
-                    "내 목소리를 등록했습니다. 이제 다른 사람 목소리를 막습니다.",
-                    None,
-                );
-            }
-            Err(problem) => self.enroll_error = Some(problem),
         }
     }
 }

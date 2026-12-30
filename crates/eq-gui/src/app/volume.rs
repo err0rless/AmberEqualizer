@@ -33,6 +33,10 @@ impl Mixing {
     pub(super) fn is_silent(&self) -> bool {
         self.peaks.values().all(|peak| *peak < 1e-3)
     }
+
+    fn is_calling(&self) -> bool {
+        is_calling(&self.status.recording)
+    }
 }
 
 impl App {
@@ -87,7 +91,7 @@ impl App {
         let session = &mut self.model.session;
         let changes = session.mixer.follow(
             session.games.active().map(|g| &g.volumes),
-            is_calling(&status.recording),
+            self.mixing.is_calling(),
             &status.channels,
             &mut self.mixing.applied,
         );
@@ -109,7 +113,7 @@ impl App {
     fn choose_volume(&mut self, program: &str, level: Level) {
         let session = &mut self.model.session;
         let held = session.mixer.held();
-        let calling = is_calling(&self.mixing.status.recording);
+        let calling = self.mixing.is_calling();
         let mut changes = Vec::new();
         let channels = self.mixing.status.channels.iter();
         for channel in channels.filter(|c| c.program == program) {
@@ -152,13 +156,12 @@ impl App {
         mixing.faces.insert(channel.program.clone(), face);
     }
 
-    pub(super) fn volume_view(&mut self, ui: &mut Ui) {
-        self.look_at_programs(ui.ctx());
+    fn describe_volumes(&self) -> volume::View<'_> {
         let session = &self.model.session;
         let status = &self.mixing.status;
         let active = session.games.active();
         let volumes = self.game_volumes();
-        let calling = is_calling(&status.recording);
+        let calling = self.mixing.is_calling();
         let name_of = |program: &str| {
             let game = session.games.find(program).map(|g| g.name.clone());
             let face = self.mixing.faces.get(program).map(|f| f.name.clone());
@@ -224,14 +227,18 @@ impl App {
                 quiet.push((program.clone(), name_of(program), true));
             }
         }
-        let view = volume::View {
+        volume::View {
             rows,
             quiet,
             game: active.map(|g| &*g.name),
             has_own: volumes.is_some_and(|v| !v.is_empty()),
             follows_games: session.games.enabled,
-        };
-        match volume::show(ui, &view) {
+        }
+    }
+
+    pub(super) fn volume_view(&mut self, ui: &mut Ui) {
+        self.look_at_programs(ui.ctx());
+        match volume::show(ui, &self.describe_volumes()) {
             None => {}
             Some(volume::Action::Set(program, level)) => self.choose_volume(&program, level),
             Some(volume::Action::Quiet(program, on)) => {

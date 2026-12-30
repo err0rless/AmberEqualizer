@@ -7,33 +7,6 @@ pub(super) struct Notice {
     pub(super) remedy: Remedy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Remedy {
-    /// A dialog explains the setup.
-    SetUp(Page),
-    /// The same when there is nothing left to do in it.
-    ShowSetup(Page),
-    SwitchOn(Page),
-    Retry,
-    UseDefaultMicrophone,
-    OpenSoundSettings,
-    Quit,
-}
-
-impl Remedy {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SetUp(_) => "설정하기",
-            Self::ShowSetup(_) => "설정 보기",
-            Self::SwitchOn(_) => "켜기",
-            Self::Retry => "다시 시도",
-            Self::UseDefaultMicrophone => "기본 마이크 사용",
-            Self::OpenSoundSettings => "소리 설정 열기",
-            Self::Quit => "종료",
-        }
-    }
-}
-
 fn notice(remedy: Remedy, text: impl Into<String>) -> Option<Notice> {
     Some(Notice {
         text: text.into(),
@@ -63,8 +36,8 @@ impl App {
             },
             Remedy::Retry => self.apo_error = self.apo_error.take().map(|(e, _)| (e, 0.0)),
             Remedy::UseDefaultMicrophone => self.model.session.microphone.device = None,
-            Remedy::OpenSoundSettings => self.outcome(ctx, Outcome::OpenSoundSettings),
-            Remedy::Quit => self.outcome(ctx, Outcome::Quit),
+            Remedy::OpenSoundSettings => self.open_sound_settings(ctx),
+            Remedy::Quit => self.quit(ctx),
         }
     }
 
@@ -122,7 +95,7 @@ impl App {
         }
         let Some(device) = self.microphone() else {
             // The chosen one is missing, the default one may be there.
-            return if self.microphones.is_empty() {
+            return if self.mic.devices.is_empty() {
                 notice(
                     Remedy::OpenSoundSettings,
                     "마이크가 연결되어 있지 않습니다.",
@@ -144,7 +117,7 @@ impl App {
         if let Some(notice) = self.apo_notice() {
             return Some(notice);
         }
-        if self.voice_status.failed {
+        if self.mic.voice.failed {
             return notice(
                 Remedy::Quit,
                 "소음 제거를 시작하지 못해 마이크 소리가 그대로 전달됩니다. 앱을 다시 시작하세요.",
@@ -157,12 +130,6 @@ impl App {
             );
         }
         None
-    }
-
-    /// Windows has not loaded the plugin for the current microphone yet.
-    pub(super) fn needs_reboot(&self) -> bool {
-        let device = self.microphone().map(|d| &d.id);
-        device.is_some() && device == self.mic_unreached.as_ref()
     }
 
     fn apo_notice(&self) -> Option<Notice> {

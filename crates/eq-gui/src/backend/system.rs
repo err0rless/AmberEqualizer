@@ -1,0 +1,271 @@
+//! The app on Windows.
+
+use super::*;
+use crate::platform::{self, MainWindow, shell_open};
+use crate::tray::Tray;
+use crate::voice::Live;
+use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
+use eq_core::Band;
+
+/// Empty in builds without the plugin.
+static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
+
+pub struct SystemBackend {
+    engine: Engine,
+    microphone: MicEngine,
+    mixer: Mixer,
+    live: Arc<Live>,
+    filtering: bool,
+    apo: Option<Apo>,
+    plugin: Option<PathBuf>,
+    window: MainWindow,
+    tray: Tray,
+    menu: TrayMenu,
+}
+
+impl SystemBackend {
+    pub fn new(window: MainWindow) -> io::Result<Self> {
+        let apo = Apo::detect();
+        Ok(Self {
+            engine: Engine::start()?,
+            microphone: MicEngine::start(if crate::is_separate() {
+                "Local"
+            } else {
+                "Global"
+            })?,
+            mixer: Mixer::start()?,
+            live: Arc::default(),
+            filtering: false,
+            apo,
+            plugin: None,
+            window,
+            tray: Tray::start(window)?,
+            menu: TrayMenu::default(),
+        })
+    }
+}
+
+impl Job for Task {
+    fn is_finished(&self) -> bool {
+        Task::is_finished(self)
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        Task::finish(*self)
+    }
+}
+
+/// The audio service runs as another user, so it has to be a shared place.
+fn plugin_dir() -> PathBuf {
+    let base = ["RUST_EQ_DATA", "ProgramData"]
+        .into_iter()
+        .find_map(std::env::var_os);
+    PathBuf::from(base.unwrap_or_else(|| r"C:\ProgramData".into())).join("rust-eq")
+}
+
+impl Backend for SystemBackend {
+    fn devices(&self) -> Vec<Device> {
+        self.engine.devices()
+    }
+
+    fn status(&self) -> Status {
+        self.engine.status()
+    }
+
+    fn take_samples(&mut self, samples: &mut Vec<f32>) -> u32 {
+        self.engine.take_samples(samples)
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.engine.set_mode(mode);
+    }
+
+    fn set_profile(&mut self, profile: &Profile, enabled: bool) {
+        self.engine.set_profile(profile, enabled);
+    }
+
+    fn apo_installed(&self) -> bool {
+        self.apo.is_some()
+    }
+
+    fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {
+        let Some(apo) = &mut self.apo else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        if let Some(guid) = setup.microphone {
+            self.live.set_device(guid);
+        }
+        let for_plugin = setup.microphone.is_some() || setup.check.is_some();
+        if setup.profile.is_none() && !for_plugin {
+            return apo.release();
+        }
+        let needs_plugin = for_plugin
+            || setup
+                .profile
+                .is_some_and(|p| p.leveling > 0.0 || p.bands.iter().any(Band::is_dynamic));
+        let mut result = Ok(());
+        if needs_plugin && self.plugin.is_none() {
+            let installed = if PLUGIN.is_empty() {
+                Err(io::Error::other("플러그인 없이 빌드된 버전입니다"))
+            } else {
+                eq_audio::apo::install_plugin(&plugin_dir(), PLUGIN)
+            };
+            match installed {
+                Ok(path) => self.plugin = Some(path),
+                // The bands work without it.
+                Err(e) => result = Err(e),
+            }
+        }
+        apo.apply(&Setup {
+            plugin: self.plugin.as_deref(),
+            ..setup
+        })?;
+        result
+    }
+
+    fn verify_apo(&mut self) -> io::Result<usize> {
+        let apo = self.apo.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        apo.verify()
+    }
+
+    fn last_check(&self) -> u64 {
+        self.microphone.last_check()
+    }
+
+    fn facts(&self) -> Result<Facts, String> {
+        eq_audio::gather(&self.engine.devices(), &self.engine.microphones())
+    }
+
+    fn open_apo_device_selector(&self) -> io::Result<()> {
+        // Windows asks for administrator rights.
+        let tool = self.apo.as_ref().and_then(Apo::device_selector);
+        shell_open(&tool.ok_or(io::ErrorKind::NotFound)?.to_string_lossy())
+    }
+
+    fn open_apo_website(&self) -> io::Result<()> {
+        shell_open("https://sourceforge.net/projects/equalizerapo/")
+    }
+
+    fn open_sound_settings(&self) -> io::Result<()> {
+        shell_open("ms-settings:sound")
+    }
+
+    fn microphones(&self) -> Vec<Device> {
+        self.engine.microphones()
+    }
+
+    fn mic_status(&self) -> (MicStatus, VoiceStatus) {
+        let (microphone, mut voice) = (self.microphone.status(), self.live.status());
+        voice.failed |= microphone.failed;
+        (microphone, voice)
+    }
+
+    fn set_voice(&mut self, config: Option<&VoiceConfig>) {
+        if let Some(config) = config {
+            self.live.set(config);
+        }
+        // A new filter would interrupt the voice, so only when needed.
+        if self.filtering != config.is_some() {
+            self.filtering = config.is_some();
+            let live = self.live.clone();
+            let filtering = self.filtering;
+            self.microphone.set_filter(
+                filtering.then(|| -> eq_audio::Factory { Arc::new(move || live.filter()) }),
+            );
+        }
+    }
+
+    fn record(&mut self, device: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
+        Ok(Box::new(self.microphone.record(device.into(), sink)?))
+    }
+
+    fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>> {
+        Ok(Box::new(eq_audio::programs::record(name, sink)?))
+    }
+
+    fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
+        Ok(Box::new(eq_audio::play(audio)?))
+    }
+
+    fn mixer(&self) -> MixerStatus {
+        self.mixer.status()
+    }
+
+    fn set_mixer_pace(&mut self, pace: Pace) {
+        self.mixer.set_pace(pace);
+    }
+
+    fn set_volume(&mut self, channel: &str, level: Level) {
+        self.mixer.set(channel, level);
+    }
+
+    fn look_at(&self, path: &Path) -> Look {
+        platform::look_at(path)
+    }
+
+    fn autostart(&self) -> bool {
+        platform::autostart()
+    }
+
+    fn set_autostart(&mut self, on: bool) -> io::Result<()> {
+        platform::set_autostart(on)
+    }
+
+    fn is_hidden(&self) -> bool {
+        self.window.is_hidden()
+    }
+
+    fn hide(&mut self) {
+        self.window.hide();
+    }
+
+    fn reveal(&mut self) {
+        self.window.reveal();
+    }
+
+    fn set_tray(&mut self, menu: TrayMenu) {
+        if self.menu != menu {
+            self.menu.clone_from(&menu);
+            self.tray.set_menu(menu);
+        }
+    }
+
+    fn explain_tray(&mut self) {
+        self.tray.explain();
+    }
+
+    fn tray_command(&mut self) -> Option<TrayCommand> {
+        self.tray.command()
+    }
+
+    fn running_programs(&self) -> Vec<String> {
+        let programs = eq_audio::programs::running();
+        programs.into_iter().map(|p| p.name).collect()
+    }
+
+    fn open_programs(&self) -> Vec<OpenProgram> {
+        platform::open_programs()
+    }
+
+    fn pick_program(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("게임 실행 파일 선택")
+            .add_filter("실행 파일", &["exe"])
+            .pick_file()
+    }
+
+    fn pick_import(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("프리셋 가져오기")
+            .add_filter("Equalizer APO / AutoEq 텍스트", &["txt"])
+            .pick_file()
+    }
+
+    fn pick_export(&self, file_name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("프리셋 내보내기")
+            .add_filter("Equalizer APO 텍스트", &["txt"])
+            .set_file_name(file_name)
+            .save_file()
+    }
+}

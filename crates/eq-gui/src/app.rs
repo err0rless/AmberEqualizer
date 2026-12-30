@@ -1,7 +1,8 @@
 mod audio;
 mod background;
-pub mod check;
-pub mod notices;
+mod check;
+mod microphone;
+mod notices;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -19,9 +20,10 @@ use eframe::egui::{
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile};
 use eq_voice::VoiceConfig;
+use microphone::MicState;
 
 use crate::backend::{Backend, Job, OpenProgram};
-use crate::cue::Cue;
+use crate::finding::Remedy;
 use crate::measuring::Measuring;
 use crate::model::{Model, OutputMethod};
 use crate::theme;
@@ -29,8 +31,7 @@ use crate::ui::bands::{self, LevelMeter};
 use crate::ui::dialogs::{self, Dialog, Outcome, System};
 use crate::ui::graph::Graph;
 use crate::ui::sidebar::{self, Action};
-use crate::voice::{Enrollment, Test, VoiceStatus};
-use notices::Remedy;
+use crate::voice::Enrollment;
 
 const SPECTRUM_POINTS: usize = 160;
 /// Pauses that end an edit, so that a drag or a scroll is one undo step.
@@ -95,9 +96,6 @@ pub struct App {
     backend: Box<dyn Backend>,
     devices: Vec<Device>,
     status: Status,
-    microphones: Vec<Device>,
-    mic_status: MicStatus,
-    voice_status: VoiceStatus,
     /// Devices that Equalizer APO was not installed on at some point since the
     /// start, and those of them that have it now. Windows may need a restart
     /// for these.
@@ -107,13 +105,7 @@ pub struct App {
     page: Page,
     /// The one of the previous frame.
     last_page: Page,
-    test: Test,
-    enrollment: Option<Enrollment>,
-    enroll_error: Option<String>,
-    /// The current recording has reached the plugin.
-    mic_reached: bool,
-    /// Id of the microphone whose last one did not although the plugin is set up.
-    mic_unreached: Option<String>,
+    mic: MicState,
     autostart: bool,
 
     applied: Option<Applied>,
@@ -138,8 +130,6 @@ pub struct App {
     follower: Option<Follower>,
     samples: Vec<f32>,
     meter: LevelMeter,
-    mic_input: LevelMeter,
-    mic_output: LevelMeter,
 
     dialog: Option<Dialog>,
     dialog_is_new: bool,
@@ -160,7 +150,7 @@ pub struct App {
     check: Check,
     audible: Audible,
     /// The sound that is confirming a change.
-    cue: Option<(Box<dyn Job>, Cue)>,
+    cue: Option<Box<dyn Job>>,
 }
 
 impl App {
@@ -172,18 +162,11 @@ impl App {
             last_profile: model.session.profile.clone(),
             devices: Vec::new(),
             status: Status::default(),
-            microphones: Vec::new(),
-            mic_status: MicStatus::default(),
-            voice_status: VoiceStatus::default(),
             seen_without_apo: Vec::new(),
             newly_set_up: Vec::new(),
             page: Page::Sound,
             last_page: Page::Sound,
-            test: Test::default(),
-            enrollment: None,
-            enroll_error: None,
-            mic_reached: false,
-            mic_unreached: None,
+            mic: MicState::default(),
             autostart: backend.autostart(),
             apo_error: None,
             verify_at: 0.0,
@@ -198,8 +181,6 @@ impl App {
             follower: None,
             samples: Vec::new(),
             meter: LevelMeter::default(),
-            mic_input: LevelMeter::default(),
-            mic_output: LevelMeter::default(),
             dialog: needs_install.then_some(Dialog::Output),
             dialog_is_new: true,
             toast: (!problems.is_empty()).then(|| Toast {
@@ -235,7 +216,7 @@ impl App {
         }
         match left {
             // It would play the recording without a way to stop it.
-            Page::Microphone => self.test.stop(),
+            Page::Microphone => self.mic.test.stop(),
             // What was found may no longer be true later.
             Page::Settings => {
                 self.check = Check::Idle;
@@ -248,7 +229,7 @@ impl App {
 
     fn open(&mut self, dialog: Dialog) {
         // It would go on behind another dialog.
-        self.enrollment = None;
+        self.mic.enrollment = None;
         self.dialog = Some(dialog);
         self.dialog_is_new = true;
     }
@@ -460,21 +441,14 @@ impl App {
             microphone: self.microphone(),
             needs_reboot: self.needs_reboot(),
             newly_set_up: &self.newly_set_up,
-            enrollment: self.enrollment.as_ref(),
-            enroll_error: self.enroll_error.as_deref(),
+            enrollment: self.mic.enrollment.as_ref(),
+            enroll_error: self.mic.enroll_error.as_deref(),
         };
         // The system borrows the app, so the settings are edited on the side.
         let mut session = self.model.session.clone();
         let outcome = dialogs::show(ctx, &mut dialog, &mut session, &system, is_new);
         self.model.session = session;
-        if matches!(
-            outcome,
-            Outcome::Open
-                | Outcome::OpenDeviceSelector
-                | Outcome::OpenApoWebsite
-                | Outcome::OpenSoundSettings
-                | Outcome::StartEnrollment
-        ) {
+        if outcome.keeps_open() {
             self.dialog = Some(dialog);
         }
         self.outcome(ctx, outcome);
@@ -483,14 +457,14 @@ impl App {
     fn outcome(&mut self, ctx: &Context, outcome: Outcome) {
         match outcome {
             Outcome::Open => {}
-            Outcome::Close => self.enrollment = None,
+            Outcome::Close => self.mic.enrollment = None,
             Outcome::StartEnrollment => {
-                self.test.stop();
-                self.enroll_error = None;
+                self.mic.test.stop();
+                self.mic.enroll_error = None;
                 let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
                 match Enrollment::start(&mut *self.backend, &device) {
-                    Ok(enrollment) => self.enrollment = Some(enrollment),
-                    Err(e) => self.enroll_error = Some(e),
+                    Ok(enrollment) => self.mic.enrollment = Some(enrollment),
+                    Err(e) => self.mic.enroll_error = Some(e),
                 }
             }
             Outcome::Hide => self.hide(),
@@ -517,10 +491,7 @@ impl App {
                 let result = self.model.rename_preset(&id, &name);
                 self.report(ctx, "이름을 바꾸지 못했습니다", result);
             }
-            Outcome::Quit => {
-                self.closing = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
+            Outcome::Quit => self.quit(ctx),
             Outcome::OpenDeviceSelector => {
                 let result = self.backend.open_apo_device_selector();
                 self.report(ctx, "장치 선택 도구를 열지 못했습니다", result);
@@ -529,11 +500,18 @@ impl App {
                 let result = self.backend.open_apo_website();
                 self.report(ctx, "브라우저를 열지 못했습니다", result);
             }
-            Outcome::OpenSoundSettings => {
-                let result = self.backend.open_sound_settings();
-                self.report(ctx, "소리 설정을 열지 못했습니다", result);
-            }
+            Outcome::OpenSoundSettings => self.open_sound_settings(ctx),
         }
+    }
+
+    fn quit(&mut self, ctx: &Context) {
+        self.closing = true;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    fn open_sound_settings(&mut self, ctx: &Context) {
+        let result = self.backend.open_sound_settings();
+        self.report(ctx, "소리 설정을 열지 못했습니다", result);
     }
 }
 

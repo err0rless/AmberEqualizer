@@ -202,6 +202,21 @@ impl Model {
 
     // --- Presets ---------------------------------------------------------
 
+    /// The presets in the order in which they are listed: the neutral one on its
+    /// own, then each category.
+    pub fn preset_groups(&self) -> Vec<(Option<Category>, Vec<&Preset>)> {
+        let neutral = self.library.get(NEUTRAL).into_iter().collect();
+        let mut groups = vec![(None, neutral)];
+        for category in [Category::User, Category::Game, Category::Music] {
+            let presets = self.library.in_category(category);
+            groups.push((
+                Some(category),
+                presets.filter(|p| p.id != NEUTRAL).collect(),
+            ));
+        }
+        groups
+    }
+
     pub fn preset(&self) -> Option<&Preset> {
         self.library.get(self.session.preset_id.as_ref()?)
     }

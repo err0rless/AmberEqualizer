@@ -4,9 +4,8 @@ use eframe::egui::{RichText, Ui};
 
 use super::page::{card, column, findings, heading, switch_card};
 use super::widgets::{Emphasis, button, tabs};
-use crate::app::check::Finding;
-use crate::app::notices::Remedy;
 use crate::cue::CueMode;
+use crate::finding::{Finding, Remedy};
 use crate::model::Session;
 use crate::theme;
 

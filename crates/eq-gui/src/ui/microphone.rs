@@ -7,8 +7,7 @@ use super::page::{card, column, findings, heading, note, switch_card};
 use super::widgets::{
     Emphasis, Icon, button, labelled_icon_button, progress, slider, switch, tabs,
 };
-use crate::app::check::Finding;
-use crate::app::notices::Remedy;
+use crate::finding::{Finding, Remedy};
 use crate::theme;
 use crate::voice::{Heard, Microphone, TEST_SECONDS, TestState};
 
@@ -94,6 +93,10 @@ fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
         (true, LockState::Closed) => (
             "다른 사람 목소리를 막는 중입니다",
             "내가 말하면 다시 전달합니다.".into(),
+        ),
+        (true, LockState::Starting) => (
+            "등록한 목소리를 불러오는 중입니다",
+            "잠시 뒤부터 다른 사람 목소리를 막습니다.".into(),
         ),
         (true, _) => (
             "내 목소리만 전달하는 중입니다",

@@ -1,18 +1,17 @@
 //! What the app does without its window: the icon in the notification area, games
 //! and sounds that confirm a change.
 
-use eq_core::{Category, Preset};
+use eq_core::Preset;
 
 use super::*;
 use crate::backend::{TrayCommand, TrayMenu};
 use crate::cue::{Cue, CueMode};
-use crate::model::{GameSwitch, NEUTRAL};
+use crate::model::{GameSwitch, Session};
 
 /// Time between two looks at the running programs.
 const GAMES_INTERVAL: f64 = 2.0;
 
 /// The settings that are confirmed with a sound.
-#[derive(Clone, PartialEq)]
 pub(super) struct Audible {
     equalizer: bool,
     microphone: bool,
@@ -29,6 +28,14 @@ impl Audible {
             preset: session.preset_id.clone(),
             profile: session.profile.clone(),
         }
+    }
+
+    /// The same as with `of`, without a copy.
+    fn is_of(&self, session: &Session) -> bool {
+        self.equalizer == session.enabled
+            && self.microphone == session.microphone.enabled
+            && self.preset == session.preset_id
+            && self.profile == session.profile
     }
 
     /// The most important difference to an earlier state.
@@ -53,7 +60,7 @@ impl App {
                 TrayCommand::Microphone => self.model.session.microphone.enabled ^= true,
                 TrayCommand::Preset(id) => self.preset_action(ctx, Action::Select(id)),
                 TrayCommand::Quit => self.ask_to_quit(ctx),
-                TrayCommand::EndNow => self.outcome(ctx, Outcome::Quit),
+                TrayCommand::EndNow => self.quit(ctx),
             }
         }
     }
@@ -69,16 +76,10 @@ impl App {
         } else {
             "이퀄라이저 꺼짐"
         };
-        // In the order of the list in the window.
-        let library = self.model.library();
         let entry = |p: &Preset| (p.id.clone(), p.name.clone());
-        let is_neutral = |p: &&Preset| p.id == NEUTRAL;
-        let mut presets = vec![library.iter().filter(is_neutral).map(entry).collect()];
-        for category in [Category::User, Category::Game, Category::Music] {
-            let group = library.in_category(category).filter(|p| !is_neutral(p));
-            presets.push(group.map(entry).collect());
-        }
-        presets.retain(|group: &Vec<_>| !group.is_empty());
+        let groups = self.model.preset_groups().into_iter();
+        let groups = groups.map(|(_, group)| group.into_iter().map(entry).collect());
+        let presets = groups.filter(|group: &Vec<_>| !group.is_empty()).collect();
         self.backend.set_tray(TrayMenu {
             title: format!("{} · {state}", crate::TITLE),
             equalizer: session.enabled,
@@ -104,25 +105,25 @@ impl App {
     /// Closing a running relay silences the listening device, and others would
     /// suddenly hear the unfiltered microphone.
     fn is_needed(&self) -> bool {
-        self.status.state == State::Relaying || self.mic_status.streams > 0
+        self.status.state == State::Relaying || self.mic.status.streams > 0
     }
 
     fn ask_to_quit(&mut self, ctx: &Context) {
         if !self.is_needed() {
-            return self.outcome(ctx, Outcome::Quit);
+            return self.quit(ctx);
         }
         // Nobody would see the question otherwise.
         self.backend.reveal();
         self.open(Dialog::ConfirmClose {
             relaying: self.status.state == State::Relaying,
-            microphone: self.mic_status.streams > 0,
+            microphone: self.mic.status.streams > 0,
         });
     }
 
     /// Leaves only the icon in the notification area.
     pub(super) fn hide(&mut self) {
-        self.enrollment = None;
-        self.test.stop();
+        self.mic.enrollment = None;
+        self.mic.test.stop();
         self.dialog
             .take_if(|d| matches!(d, Dialog::ConfirmClose { .. }));
         self.backend.hide();
@@ -165,16 +166,9 @@ impl App {
 
     /// Plays a sound when a setting has changed.
     pub(super) fn confirm_changes(&mut self, ctx: &Context, hidden: bool) {
-        self.cue
-            .take_if(|(job, _)| job.is_finished())
-            .map(|(job, _)| job.finish());
+        self.cue.take_if(|job| job.is_finished());
         let session = &self.model.session;
-        let current = &self.audible;
-        if current.equalizer == session.enabled
-            && current.microphone == session.microphone.enabled
-            && current.preset == session.preset_id
-            && current.profile == session.profile
-        {
+        if self.audible.is_of(session) {
             return;
         }
         let before = std::mem::replace(&mut self.audible, Audible::of(&self.model));
@@ -188,7 +182,7 @@ impl App {
             // Without a device there is nothing to hear anyway.
             && let Ok(job) = self.backend.play(cue.sound().into())
         {
-            self.cue = Some((job, cue));
+            self.cue = Some(job);
         }
     }
 }

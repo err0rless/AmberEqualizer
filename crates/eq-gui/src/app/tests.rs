@@ -13,10 +13,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use eq_audio::{Facts, Mode, Use};
 
-use super::check::Verdict;
 use super::*;
 use crate::backend::TrayCommand;
 use crate::backend::demo::{DemoBackend, Log};
+use crate::finding::Verdict;
 
 struct Ui {
     harness: Harness<'static, App>,
@@ -1251,9 +1251,9 @@ fn leaving_a_page_ends_what_belongs_to_it() {
 
     ui.click("마이크");
     ui.click("녹음 시작");
-    assert!(ui.app().test.is_active());
+    assert!(ui.app().mic.test.is_active());
     ui.click("소리");
-    assert!(!ui.app().test.is_active());
+    assert!(!ui.app().mic.test.is_active());
 }
 
 #[test]
@@ -1276,10 +1276,10 @@ fn a_restart_is_only_asked_for_the_tested_microphone() {
     let mut ui = microphone_page("other-mic");
     let app = ui.app();
     app.model.session.microphone.enabled = true;
-    app.mic_unreached = app.microphone().map(|d| d.id.clone());
-    app.mic_status.streams = 0;
+    app.mic.unreached = app.microphone().map(|d| d.id.clone());
+    app.mic.status.streams = 0;
     assert!(app.needs_reboot());
-    let other = app.microphones.iter().find(|d| !d.is_default).unwrap();
+    let other = app.mic.devices.iter().find(|d| !d.is_default).unwrap();
     app.model.session.microphone.device = Some(other.id.clone());
     assert!(!app.needs_reboot());
 }

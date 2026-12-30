@@ -6,40 +6,7 @@ use eq_audio::{Facts, Use};
 
 use super::*;
 use crate::backend::Job;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Good,
-    Bad,
-    /// Good to know, but no reason for silence.
-    Note,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Finding {
-    pub verdict: Verdict,
-    pub title: String,
-    pub text: String,
-    pub remedy: Option<Remedy>,
-}
-
-impl Finding {
-    pub fn new(verdict: Verdict, title: impl Into<String>, text: impl Into<String>) -> Self {
-        Self {
-            verdict,
-            title: title.into(),
-            text: text.into(),
-            remedy: None,
-        }
-    }
-
-    pub fn with(self, remedy: Remedy) -> Self {
-        Self {
-            remedy: Some(remedy),
-            ..self
-        }
-    }
-}
+use crate::finding::{Finding, Verdict};
 
 /// Whether the sound of an output gets to Equalizer APO is only visible while
 /// something plays, so this plays silence.
@@ -225,7 +192,7 @@ impl App {
             findings.push(effects_off(microphone));
         }
         let is_ours = |d: &Device| d.id == microphone.id;
-        for (device, programs) in elsewhere(&facts.recording, &self.microphones, is_ours) {
+        for (device, programs) in elsewhere(&facts.recording, &self.mic.devices, is_ours) {
             findings.push(Finding::new(
                 Bad,
                 format!("{programs}에서 {}를 쓰고 있습니다", device.name),
@@ -233,7 +200,7 @@ impl App {
             ));
         }
         let used = facts.recording.iter().any(|u| u.device == microphone.id);
-        findings.push(match (self.mic_status.streams > 0, used) {
+        findings.push(match (self.mic.status.streams > 0, used) {
             (true, _) => Finding::new(Good, format!("{name}의 소음을 지우고 있습니다"), ""),
             (false, true) => Finding::new(
                 Bad,

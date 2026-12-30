@@ -50,6 +50,20 @@ pub enum Outcome {
     Hide,
 }
 
+impl Outcome {
+    /// Whether the dialog stays, as the user is not done with it.
+    pub fn keeps_open(&self) -> bool {
+        match self {
+            Self::Open
+            | Self::OpenDeviceSelector
+            | Self::OpenApoWebsite
+            | Self::OpenSoundSettings
+            | Self::StartEnrollment => true,
+            Self::Close | Self::SaveAs(..) | Self::Rename { .. } | Self::Quit | Self::Hide => false,
+        }
+    }
+}
+
 /// What the dialogs need to know about the system.
 pub struct System<'a> {
     pub devices: &'a [Device],

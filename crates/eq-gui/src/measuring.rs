@@ -1,12 +1,13 @@
 //! Records a game while the player does what sounds tell them to.
 
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use eq_core::measurement::{Flaw, Measurement, RATE, Recordings};
 
 use crate::backend::{Backend, Job};
 use crate::cue;
+use crate::lock;
 
 /// Time to get back to the game.
 pub const LEAD_SECONDS: f32 = 8.0;
@@ -196,10 +197,6 @@ impl Measuring {
             Phase::Done(measurement) => View::Done(measurement),
         }
     }
-}
-
-fn lock(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
-    heard.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn explain(flaw: Flaw) -> &'static str {

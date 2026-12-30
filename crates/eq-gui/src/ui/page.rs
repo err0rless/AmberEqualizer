@@ -6,8 +6,7 @@ use eframe::egui::{
 };
 
 use super::widgets::{Emphasis, Icon, button, paint_icon, switch};
-use crate::app::check::{Finding, Verdict};
-use crate::app::notices::Remedy;
+use crate::finding::{Finding, Remedy, Verdict};
 use crate::theme;
 
 const WIDTH: f32 = 720.0;

@@ -4,6 +4,7 @@
 mod app;
 mod backend;
 mod cue;
+mod finding;
 mod games;
 mod measuring;
 mod mixer;
@@ -17,6 +18,7 @@ mod ui;
 mod voice;
 
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use eframe::egui::{IconData, ViewportBuilder};
 
@@ -93,6 +95,11 @@ fn data_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join(TITLE)))
         .unwrap_or_else(|| std::env::temp_dir().join(TITLE))
+}
+
+/// A thread that has panicked leaves nothing behind that would be worse than old.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The logo on a rounded square.

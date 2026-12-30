@@ -1,0 +1,341 @@
+//! Plays nothing and shows synthetic audio. Used by tests and for UI work on
+//! other platforms.
+
+use super::*;
+use crate::measuring::Stage;
+use eq_audio::{Channel, State};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// What the UI asked for, visible to tests.
+#[derive(Default)]
+pub struct Log {
+    pub mode: Mode,
+    pub profile: Option<(Profile, bool)>,
+    pub apo: Option<Option<Profile>>,
+    pub microphone: Option<String>,
+    pub voice: Option<VoiceConfig>,
+    pub played: usize,
+    pub autostart: bool,
+    /// Lets writing the Equalizer APO setup fail.
+    pub broken: bool,
+    pub verified: usize,
+    pub opened: Vec<&'static str>,
+    pub hidden: bool,
+    pub tray: TrayMenu,
+    pub tray_explained: usize,
+    /// To be picked from the menu.
+    pub commands: Vec<TrayCommand>,
+    pub running: Vec<String>,
+    pub facts: Facts,
+    /// Commands of others in the setup of Equalizer APO.
+    pub foreign: usize,
+    /// Output that should prove that it is processed.
+    pub check: Option<String>,
+    /// Windows has not loaded Equalizer APO yet.
+    pub needs_reboot: bool,
+    pub mixer: MixerStatus,
+    pub pace: Pace,
+}
+
+pub struct DemoBackend {
+    pub log: Rc<RefCell<Log>>,
+    pub devices: Vec<Device>,
+    pub microphones: Vec<Device>,
+    pub apo_installed: bool,
+    pub import: Option<PathBuf>,
+    phase: usize,
+}
+
+struct DemoJob(std::thread::JoinHandle<Result<(), String>>);
+
+impl Job for DemoJob {
+    fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        self.0.join().map_err(|_| "panic".to_string())?
+    }
+}
+
+impl DemoBackend {
+    pub fn new() -> Self {
+        let device = |id: &str, name: &str, is_default| Device {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+            has_apo: false,
+        };
+        let channel = |program: &str, volume, peak| Channel {
+            id: format!("{program}|a"),
+            program: program.into(),
+            path: None,
+            level: Level {
+                volume,
+                muted: false,
+            },
+            peak,
+            is_active: peak > 0.0,
+        };
+        let log = Log {
+            mixer: MixerStatus {
+                channels: vec![
+                    channel(eq_audio::SYSTEM_SOUNDS, 1.0, 0.0),
+                    channel("chrome.exe", 0.7, 0.0),
+                    channel("Discord.exe", 0.8, 0.1),
+                    channel("Overwatch.exe", 1.0, 0.4),
+                    channel("Spotify.exe", 0.5, 0.3),
+                ],
+                recording: Vec::new(),
+                is_settled: true,
+            },
+            ..Log::default()
+        };
+        Self {
+            log: Rc::new(RefCell::new(log)),
+            devices: vec![
+                device("a", "헤드폰(FiiO K11)", true),
+                device("b", "스피커(Realtek(R) Audio)", false),
+            ],
+            microphones: vec![
+                device("m.{mic}", "마이크(fifine Microphone)", true),
+                device("n.{cam}", "마이크(HD Webcam)", false),
+            ],
+            apo_installed: true,
+            import: None,
+            phase: 0,
+        }
+    }
+}
+
+impl Backend for DemoBackend {
+    fn devices(&self) -> Vec<Device> {
+        self.devices.clone()
+    }
+
+    fn status(&self) -> Status {
+        let state = match &self.log.borrow().mode {
+            Mode::Idle => State::Idle,
+            Mode::Monitor => State::Monitoring,
+            Mode::Relay { output } => {
+                match self.devices.iter().find(|d| Some(&d.id) == output.as_ref()) {
+                    None => State::NoOutput,
+                    Some(d) if d.is_default => State::SameDevice,
+                    Some(_) => State::Relaying,
+                }
+            }
+        };
+        Status {
+            state,
+            peak: 0.4,
+            limiter_gain: 1.0,
+            latency_ms: 31.0,
+            rebuffers: 0,
+        }
+    }
+
+    fn take_samples(&mut self, samples: &mut Vec<f32>) -> u32 {
+        samples.clear();
+        for _ in 0..1600 {
+            self.phase = self.phase.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let noise = (self.phase >> 16 & 0x7fff) as f32 / 32_768.0 - 0.5;
+            samples.extend([noise * 0.3; 2]);
+        }
+        48_000
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.log.borrow_mut().mode = mode;
+    }
+
+    fn set_profile(&mut self, profile: &Profile, enabled: bool) {
+        self.log.borrow_mut().profile = Some((profile.clone(), enabled));
+    }
+
+    fn apo_installed(&self) -> bool {
+        self.apo_installed
+    }
+
+    fn apply_apo(&mut self, setup: Setup) -> io::Result<()> {
+        let mut log = self.log.borrow_mut();
+        if log.broken {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        log.apo = Some(setup.profile.cloned());
+        log.microphone = setup.microphone.map(Into::into);
+        log.check = setup.check.map(Into::into);
+        Ok(())
+    }
+
+    fn verify_apo(&mut self) -> io::Result<usize> {
+        let mut log = self.log.borrow_mut();
+        log.verified += 1;
+        if log.broken {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(log.foreign)
+    }
+
+    fn last_check(&self) -> u64 {
+        let log = self.log.borrow();
+        (log.check.is_some() && !log.needs_reboot) as u64
+    }
+
+    fn facts(&self) -> Result<Facts, String> {
+        Ok(self.log.borrow().facts.clone())
+    }
+
+    fn open_apo_device_selector(&self) -> io::Result<()> {
+        self.log.borrow_mut().opened.push("device selector");
+        Ok(())
+    }
+
+    fn open_apo_website(&self) -> io::Result<()> {
+        self.log.borrow_mut().opened.push("website");
+        Ok(())
+    }
+
+    fn open_sound_settings(&self) -> io::Result<()> {
+        self.log.borrow_mut().opened.push("sound settings");
+        Ok(())
+    }
+
+    fn microphones(&self) -> Vec<Device> {
+        self.microphones.clone()
+    }
+
+    fn mic_status(&self) -> (MicStatus, VoiceStatus) {
+        let active = self.log.borrow().voice.is_some();
+        let status = MicStatus {
+            failed: false,
+            streams: active as usize,
+            input_peak: if active { 0.2 } else { 0.0 },
+            output_peak: if active { 0.15 } else { 0.0 },
+        };
+        (status, VoiceStatus::default())
+    }
+
+    fn set_voice(&mut self, config: Option<&VoiceConfig>) {
+        self.log.borrow_mut().voice = config.cloned();
+    }
+
+    /// Synthetic speech, much faster than in reality.
+    fn record(&mut self, _: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
+        let speech = eq_voice::demo_speech(20.0);
+        Ok(Box::new(DemoJob(std::thread::spawn(move || {
+            for block in speech.chunks(eq_voice::FRAME).cycle() {
+                if !sink(block) {
+                    break;
+                }
+            }
+            Ok(())
+        }))))
+    }
+
+    /// High steps and low shots whenever they are asked for.
+    fn record_program(&mut self, name: &str, mut sink: Sink) -> io::Result<Box<dyn Job>> {
+        let is_running = self.log.borrow().running.iter().any(|p| p == name);
+        Ok(Box::new(DemoJob(std::thread::spawn(move || {
+            if !is_running {
+                return Err("게임이 실행 중이 아닙니다. 게임을 먼저 켜세요.".into());
+            }
+            let mut samples = Vec::new();
+            for i in 0.. {
+                let t = i as f32 / 48_000.0;
+                let (freq, level) = match crate::measuring::stage_at(t).0 {
+                    Stage::Lead | Stage::Idle => (300.0, 0.001),
+                    Stage::Steps => (2000.0, 0.02),
+                    Stage::Shots => (250.0, 0.5),
+                };
+                samples.extend([(std::f32::consts::TAU * freq * t).sin() * level; 2]);
+                if samples.len() == 960 {
+                    if !sink(&samples) {
+                        break;
+                    }
+                    samples.clear();
+                }
+            }
+            Ok(())
+        }))))
+    }
+
+    fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
+        self.log.borrow_mut().played += 1;
+        Ok(Box::new(DemoJob(std::thread::spawn(|| Ok(())))))
+    }
+
+    fn mixer(&self) -> MixerStatus {
+        self.log.borrow().mixer.clone()
+    }
+
+    fn set_mixer_pace(&mut self, pace: Pace) {
+        self.log.borrow_mut().pace = pace;
+    }
+
+    fn set_volume(&mut self, channel: &str, level: Level) {
+        let channels = &mut self.log.borrow_mut().mixer.channels;
+        let own = channels.iter_mut().filter(|c| c.id == channel);
+        own.for_each(|c| c.level = level);
+    }
+
+    fn look_at(&self, _: &Path) -> Look {
+        Look::default()
+    }
+
+    fn autostart(&self) -> bool {
+        self.log.borrow().autostart
+    }
+
+    fn set_autostart(&mut self, on: bool) -> io::Result<()> {
+        self.log.borrow_mut().autostart = on;
+        Ok(())
+    }
+
+    fn is_hidden(&self) -> bool {
+        self.log.borrow().hidden
+    }
+
+    fn hide(&mut self) {
+        self.log.borrow_mut().hidden = true;
+    }
+
+    fn reveal(&mut self) {
+        self.log.borrow_mut().hidden = false;
+    }
+
+    fn set_tray(&mut self, menu: TrayMenu) {
+        self.log.borrow_mut().tray = menu;
+    }
+
+    fn explain_tray(&mut self) {
+        self.log.borrow_mut().tray_explained += 1;
+    }
+
+    fn tray_command(&mut self) -> Option<TrayCommand> {
+        self.log.borrow_mut().commands.pop()
+    }
+
+    fn running_programs(&self) -> Vec<String> {
+        self.log.borrow().running.clone()
+    }
+
+    fn open_programs(&self) -> Vec<OpenProgram> {
+        vec![OpenProgram {
+            title: "새 게임".into(),
+            name: "NewGame.exe".into(),
+        }]
+    }
+
+    fn pick_program(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn pick_import(&self) -> Option<PathBuf> {
+        self.import.clone()
+    }
+
+    fn pick_export(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}

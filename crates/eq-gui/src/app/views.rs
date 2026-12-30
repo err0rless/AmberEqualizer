@@ -7,9 +7,9 @@ use eframe::egui::{Align, Layout, RichText, vec2};
 use super::*;
 use crate::games::Game;
 use crate::ui::widgets::{
-    Emphasis, Icon, button, icon_button, paint_icon, switch, tabs, with_icon,
+    Emphasis, Icon, button, device_button, icon_button, paint_icon, switch, tabs,
 };
-use crate::ui::{games, microphone, settings};
+use crate::ui::{games, settings};
 
 impl App {
     pub(super) fn header(&mut self, ui: &mut Ui) {
@@ -62,25 +62,6 @@ impl App {
         });
     }
 
-    pub(super) fn microphone_menu(&mut self, ui: &mut Ui) {
-        let name = self
-            .microphone()
-            .map_or("마이크 없음".into(), |d| d.name.clone());
-        let ok = self.notice().is_none();
-        let color = if ok { theme::ACCENT } else { theme::WARNING };
-        let response = header_button(ui, &name, Icon::Mic, color, "마이크 선택");
-        let device = &mut self.model.session.microphone.device;
-        egui::Popup::menu(&response).show(|ui| {
-            ui.set_min_width(220.0);
-            ui.selectable_value(device, None, "Windows 기본 마이크 따르기");
-            ui.separator();
-            for microphone in &self.microphones {
-                let id = Some(microphone.id.clone());
-                ui.selectable_value(device, id, &microphone.name);
-            }
-        });
-    }
-
     /// Shows where the sound goes and opens the output dialog.
     pub(super) fn output_button(&mut self, ui: &mut Ui) {
         let text = match (self.model.session.method, self.output()) {
@@ -93,7 +74,7 @@ impl App {
         };
         let ok = self.notice().is_none();
         let color = if ok { theme::ACCENT } else { theme::WARNING };
-        if header_button(ui, &text, Icon::Output, color, "출력 설정 열기").clicked() {
+        if device_button(ui, &text, Icon::Output, color, "출력 설정 열기").clicked() {
             self.open(Dialog::Output);
         }
     }
@@ -211,51 +192,7 @@ impl App {
         bands::strip(ui, &mut self.model, &self.meter, live);
     }
 
-    pub(super) fn microphone_view(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 12.0;
-        self.banner(ui);
-        let view = microphone::View {
-            notice: self.notice().is_some(),
-            in_use: self.mic_status.streams > 0,
-            lock: self.voice_status.lock,
-            device: self.microphone().map(|d| d.name.clone()),
-            input: self.mic_input.level(),
-            output: self.mic_output.level(),
-            test: self.test.state(),
-            findings: self.test.findings(&self.model.session.microphone),
-            autostart: self.autostart,
-        };
-        let settings = &mut self.model.session.microphone;
-        let Some(action) = microphone::show(ui, settings, &view) else {
-            return;
-        };
-        let device = self.microphone().map(|d| d.id.clone()).unwrap_or_default();
-        let backend = &mut *self.backend;
-        let result = match action {
-            microphone::Action::Enroll => {
-                self.enroll_error = None;
-                self.open(Dialog::Enroll);
-                Ok(())
-            }
-            microphone::Action::Remedy(remedy) => return self.remedy(ui.ctx(), remedy),
-            microphone::Action::Autostart(on) => return self.set_autostart(ui.ctx(), on),
-            microphone::Action::Record => {
-                self.mic_reached = false;
-                self.test.record(backend, &device)
-            }
-            microphone::Action::Stop => {
-                self.test.stop();
-                Ok(())
-            }
-            microphone::Action::Play(heard) => {
-                let config = &self.model.session.microphone.voice;
-                self.test.play(backend, heard, config)
-            }
-        };
-        self.report(ui.ctx(), "녹음하거나 재생하지 못했습니다", result);
-    }
-
-    fn set_autostart(&mut self, ctx: &Context, on: bool) {
+    pub(super) fn set_autostart(&mut self, ctx: &Context, on: bool) {
         let result = self.backend.set_autostart(on);
         self.autostart = self.backend.autostart();
         self.report(ctx, "자동 시작을 바꾸지 못했습니다", result);
@@ -428,19 +365,6 @@ impl App {
             None => {}
         }
     }
-}
-
-/// A device in the header. Its name may be too long for the space next to the tabs.
-fn header_button(
-    ui: &mut Ui,
-    name: &str,
-    icon: Icon,
-    color: egui::Color32,
-    hint: &str,
-) -> egui::Response {
-    let text = RichText::new(name).font(theme::regular(13.0));
-    let response = with_icon(ui, icon, color, text, egui::Button::truncate);
-    response.on_hover_text(format!("{name}\n{hint}"))
 }
 
 /// Three slider bars.
