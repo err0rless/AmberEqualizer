@@ -1036,3 +1036,86 @@ fn the_check_names_the_reason() {
     ui.click("켜기");
     assert!(ui.app().model.session.enabled);
 }
+
+fn volume_of(ui: &Ui, program: &str) -> eq_audio::Level {
+    let log = ui.log.borrow();
+    let mut channels = log.mixer.channels.iter();
+    channels.find(|c| c.program == program).unwrap().level
+}
+
+#[test]
+fn volumes_belong_to_the_running_game() {
+    let mut ui = Ui::new("volume");
+    assert_eq!(ui.log.borrow().pace, eq_audio::Pace::Off);
+    ui.app().page = Page::Volume;
+    ui.run();
+    assert_eq!(ui.log.borrow().pace, eq_audio::Pace::Fast);
+    let slider = ui.harness.get_by_label("Spotify 음량").rect();
+    let at = |t: f32| {
+        pos2(
+            slider.left() + 5.0 + (slider.width() - 10.0) * t,
+            slider.center().y,
+        )
+    };
+    ui.drag(at(0.5), vec2(0.0, 0.0) + (at(0.6) - at(0.5)));
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.6);
+
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    ui.drag(at(0.6), at(0.2) - at(0.6));
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.2);
+    ui.click("Discord 음소거");
+    assert!(volume_of(&ui, "Discord.exe").muted);
+
+    // It also ends while nobody looks.
+    ui.app().page = Page::Sound;
+    run_programs(&mut ui, &[]);
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.6);
+    assert!(!volume_of(&ui, "Discord.exe").muted);
+    assert_eq!(ui.log.borrow().pace, eq_audio::Pace::Off);
+
+    // The next time it is the same, until the user drops it.
+    run_programs(&mut ui, &["Overwatch.exe"]);
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.2);
+    ui.app().page = Page::Volume;
+    ui.run();
+    ui.click("평소 음량으로");
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.6);
+    assert!(!volume_of(&ui, "Discord.exe").muted);
+}
+
+#[test]
+fn music_gets_quieter_during_calls() {
+    let mut ui = Ui::new("call");
+    ui.app().page = Page::Volume;
+    ui.run();
+    ui.click("통화할 때 Spotify 줄이기");
+    ui.app().page = Page::Sound;
+    ui.run();
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.5);
+    ui.log.borrow_mut().mixer.recording = vec!["Discord.exe".into()];
+    ui.run();
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.2);
+    assert_eq!(volume_of(&ui, "chrome.exe").volume, 0.7);
+
+    // Quitting changes it back.
+    eframe::App::on_exit(ui.app(), None);
+    assert_eq!(volume_of(&ui, "Spotify.exe").volume, 0.5);
+    let (saved, _) = Model::load(&ui.dir);
+    assert_eq!(saved.session.mixer, ui.app().model.session.mixer);
+}
+
+#[test]
+fn the_volume_page_fits_the_smallest_window() {
+    let mut ui = Ui::new("volume-fit");
+    ui.harness.set_size(vec2(980.0, 640.0));
+    ui.app().page = Page::Volume;
+    ui.run();
+    for label in ["Discord 음량", "Discord 음소거", "설정"] {
+        let rect = ui.harness.get_by_label(label).rect();
+        assert!(
+            rect.width() > 20.0 && rect.right() <= 980.0,
+            "{label}: {rect:?}"
+        );
+    }
+    assert!(ui.harness.get_by_label("Discord 음량").rect().width() > 200.0);
+}

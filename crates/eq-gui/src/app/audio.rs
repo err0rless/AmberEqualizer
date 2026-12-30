@@ -144,6 +144,7 @@ impl App {
         let silent = match self.page {
             Page::Sound => silent,
             Page::Microphone => self.mic_status.streams == 0 && !self.test.is_active(),
+            Page::Volume => self.mixing.status.channels.iter().all(|c| c.peak < 1e-4),
             Page::Games | Page::Settings => true,
         };
         let interval = match (focused, silent) {

@@ -1,8 +1,8 @@
-//! Header, banner and the two pages.
+//! Header, banner and most pages.
 
 use std::time::Duration;
 
-use eframe::egui::{Align, Layout, RichText, Ui, vec2};
+use eframe::egui::{Align, Layout, RichText, vec2};
 
 use super::*;
 use crate::games::Game;
@@ -17,6 +17,7 @@ impl App {
             ui.add_space(20.0);
             let pages = [
                 (Page::Sound, "소리"),
+                (Page::Volume, "음량"),
                 (Page::Microphone, "마이크"),
                 (Page::Games, "게임"),
                 (Page::Settings, "설정"),
@@ -40,7 +41,7 @@ impl App {
                         "게임별 자동 전환",
                         "게임별 자동 전환 켜기/끄기",
                     ),
-                    Page::Settings => return,
+                    Page::Volume | Page::Settings => return,
                 };
                 switch(ui, enabled, name).on_hover_text(hint);
                 let (text, color) = if *enabled {
@@ -53,7 +54,7 @@ impl App {
                 match self.page {
                     Page::Sound => self.output_button(ui),
                     Page::Microphone => self.microphone_menu(ui),
-                    Page::Games | Page::Settings => {}
+                    Page::Volume | Page::Games | Page::Settings => {}
                 }
             });
         });
@@ -329,6 +330,7 @@ impl App {
                 name,
                 program,
                 preset: "factory.fps".into(),
+                volumes: Default::default(),
             };
             games.list.insert(0, game);
         }

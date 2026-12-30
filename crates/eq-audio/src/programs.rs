@@ -95,7 +95,7 @@ fn uses(enumerator: &Enumerator, flow: EDataFlow, programs: &[Program]) -> Resul
 /// until it returns false, silence included.
 pub fn record(
     name: &str,
-    mut sink: Box<dyn FnMut(&[f32]) -> bool + Send>,
+    mut sink: impl FnMut(&[f32]) -> bool + Send + 'static,
 ) -> std::io::Result<Task> {
     let name = name.to_owned();
     Task::start("eq-program", move |quit| {
@@ -157,7 +157,7 @@ fn player(enumerator: &Enumerator, name: &str) -> Result<Option<u32>> {
 }
 
 /// Process ids of the sessions on a device. System sounds have none.
-fn sessions(
+pub(crate) fn sessions(
     enumerator: &Enumerator,
     device: &str,
     wanted: impl Fn(AudioSessionState) -> bool,
@@ -197,14 +197,11 @@ mod tests {
         let peak_of = |name: &str| {
             let audio = Arc::new(Mutex::new(Vec::new()));
             let sink = audio.clone();
-            let task = record(
-                name,
-                Box::new(move |samples| {
-                    let mut audio = lock(&sink);
-                    audio.extend_from_slice(samples);
-                    audio.len() < 2 * RATE as usize
-                }),
-            );
+            let task = record(name, move |samples: &[f32]| {
+                let mut audio = lock(&sink);
+                audio.extend_from_slice(samples);
+                audio.len() < 2 * RATE as usize
+            });
             let started = Instant::now();
             task.unwrap().finish().unwrap();
             // It takes as long as it claims to.
@@ -219,7 +216,7 @@ mod tests {
         assert!((own - 0.01).abs() < 0.003);
         assert!(peak_of("explorer.exe") < 0.001);
         drop(playing);
-        let missing = record("no such program.exe", Box::new(|_| true)).unwrap();
+        let missing = record("no such program.exe", |_: &[f32]| true).unwrap();
         assert!(missing.finish().unwrap_err().contains("실행 중이 아닙니다"));
     }
 }

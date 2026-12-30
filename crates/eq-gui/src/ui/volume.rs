@@ -1,0 +1,223 @@
+//! The page with the volumes of single programs.
+
+use eframe::egui::{
+    Align, Align2, CornerRadius, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2,
+    vec2,
+};
+use eq_audio::{Level, SYSTEM_SOUNDS};
+
+use super::page::{card, column, heading, note};
+use super::widgets::{Emphasis, Icon, button, chip, icon_button, slider};
+use crate::mixer::DURING_CALLS;
+use crate::theme;
+
+pub enum Action {
+    Set(String, Level),
+    /// Whether a program gets quieter during calls.
+    Quiet(String, bool),
+    /// Drops the volumes of the running game.
+    Forget,
+}
+
+pub struct Row<'a> {
+    /// Name of its file.
+    pub program: &'a str,
+    pub name: String,
+    pub icon: Option<&'a TextureHandle>,
+    pub level: Level,
+    pub peak: f32,
+    /// It is playing, or could at any moment.
+    pub is_active: bool,
+    pub state: &'static str,
+    pub is_game: bool,
+    pub is_caller: bool,
+}
+
+pub struct View<'a> {
+    pub rows: Vec<Row<'a>>,
+    /// Files and names of programs, and whether they get quieter during calls.
+    pub quiet: Vec<(String, String, bool)>,
+    /// The game that is running.
+    pub game: Option<&'a str>,
+    /// It has volumes of its own.
+    pub has_own: bool,
+    pub follows_games: bool,
+}
+
+/// A name for a program that has none.
+pub fn plain_name(program: &str) -> String {
+    if program == SYSTEM_SOUNDS {
+        return "Windows 알림음".into();
+    }
+    let stem = program.rsplit_once('.').map_or(program, |(stem, _)| stem);
+    let mut letters = stem.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+pub fn show(ui: &mut Ui, view: &View) -> Option<Action> {
+    let mut action = None;
+    column(ui, |ui| {
+        card(ui, |ui| status(ui, view, &mut action));
+        card(ui, |ui| {
+            if view.rows.is_empty() {
+                note(
+                    ui,
+                    "소리를 내는 프로그램이 아직 없습니다. 게임이나 음악을 켜면 여기에 나타납니다.",
+                );
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, row) in view.rows.iter().enumerate() {
+                if i > 0 {
+                    let (line, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, theme::LINE);
+                }
+                if let Some(level) = channel(ui, row) {
+                    action = Some(Action::Set(row.program.into(), level));
+                }
+            }
+        });
+        card(ui, |ui| calls(ui, view, &mut action));
+    });
+    action
+}
+
+fn status(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
+    let (title, text) = match view.game {
+        Some(game) => (
+            format!("{game} 음량"),
+            "지금 바꾸는 음량은 이 게임에만 기억합니다. 게임을 끄면 평소 음량으로 돌아갑니다.",
+        ),
+        None if view.follows_games => (
+            "평소 음량".into(),
+            "게임을 켠 동안 바꾼 음량은 그 게임에만 기억하고, 게임을 끄면 평소 음량으로 돌아갑니다.",
+        ),
+        None => (
+            "평소 음량".into(),
+            "게임마다 음량을 따로 기억하려면 게임 화면에서 자동 전환을 켜세요.",
+        ),
+    };
+    heading(ui, &title, text, |ui| {
+        if view.has_own && button(ui, "평소 음량으로", Emphasis::Normal, true).clicked() {
+            *action = Some(Action::Forget);
+        }
+    });
+}
+
+/// Returns a new volume.
+fn channel(ui: &mut Ui, row: &Row) -> Option<Level> {
+    const HEIGHT: f32 = 56.0;
+    const NAME_WIDTH: f32 = 196.0;
+    let mut level = row.level;
+    let size = vec2(ui.available_width(), HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(HEIGHT);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        picture(ui, row);
+        let size = vec2(NAME_WIDTH, 38.0);
+        ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+            ui.set_min_size(size);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add(Label::new(RichText::new(&row.name).font(theme::semibold(14.0))).truncate());
+            let color = if row.state.starts_with("통화") {
+                theme::ACCENT
+            } else {
+                theme::MUTED
+            };
+            ui.add(Label::new(RichText::new(row.state).color(color).size(12.0)).truncate());
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (icon, label) = if level.muted {
+                (Icon::Muted, format!("{} 음소거 해제", row.name))
+            } else {
+                (Icon::Output, format!("{} 음소거", row.name))
+            };
+            if icon_button(ui, icon, &label, true).clicked() {
+                level.muted ^= true;
+            }
+            let (number, _) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::hover());
+            let (text, color) = if level.muted {
+                ("꺼짐".into(), theme::FAINT)
+            } else {
+                (format!("{:.0}%", level.volume * 100.0), theme::TEXT)
+            };
+            ui.painter().text(
+                number.right_center(),
+                Align2::RIGHT_CENTER,
+                text,
+                theme::semibold(13.0),
+                color,
+            );
+            let label = format!("{} 음량", row.name);
+            let response = slider(ui, &mut level.volume, &label, row.is_active && !level.muted);
+            if response.changed() {
+                level.muted = false;
+            }
+            meter(ui, response.rect, row.peak * level.volume, level.muted);
+        });
+    });
+    (level != row.level).then_some(level)
+}
+
+/// A thin line under the slider that shows what plays.
+fn meter(ui: &Ui, slider: Rect, peak: f32, muted: bool) {
+    const FLOOR_DB: f32 = -60.0;
+    let track = Rect::from_min_max(
+        pos2(slider.left() + 5.0, slider.bottom() + 1.0),
+        pos2(slider.right() - 5.0, slider.bottom() + 3.0),
+    );
+    let t = (eq_core::gain_to_db(peak) / -FLOOR_DB + 1.0).clamp(0.0, 1.0);
+    let t = if muted { 0.0 } else { t };
+    let t = ui
+        .ctx()
+        .animate_value_with_time(ui.id().with(("meter", slider.top() as i32)), t, 0.08);
+    let mut filled = track;
+    filled.max.x = track.left() + track.width() * t;
+    let round = CornerRadius::same(1);
+    ui.painter().rect_filled(track, round, theme::RAISED);
+    ui.painter().rect_filled(filled, round, theme::MUTED);
+}
+
+/// The icon of the program, or its first letter.
+fn picture(ui: &mut Ui, row: &Row) {
+    let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+    ui.painter().rect_filled(rect, theme::RADIUS, theme::RAISED);
+    match row.icon {
+        Some(icon) => {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let color = eframe::egui::Color32::WHITE;
+            ui.painter().image(icon.id(), rect.shrink(6.0), uv, color);
+        }
+        None => {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                row.name.chars().next().unwrap_or('?'),
+                theme::semibold(16.0),
+                theme::MUTED,
+            );
+        }
+    }
+}
+
+fn calls(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
+    let text = format!(
+        "Discord나 카카오톡이 마이크를 쓰는 동안 고른 프로그램을 {:.0}%로 줄이고, 통화가 끝나면 되돌립니다.",
+        DURING_CALLS * 100.0
+    );
+    heading(ui, "통화할 때 줄이기", &text, |_| {});
+    if view.quiet.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for (program, name, on) in &view.quiet {
+            let label = format!("통화할 때 {name} 줄이기");
+            if chip(ui, name, *on, &label).clicked() {
+                *action = Some(Action::Quiet(program.clone(), !on));
+            }
+        }
+    });
+}

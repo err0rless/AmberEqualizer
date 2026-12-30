@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cue::CueMode;
 use crate::games::{Games, Switch};
+use crate::mixer::Mixer;
 use crate::voice::Microphone;
 
 const PRESETS: &str = "presets.json";
@@ -47,6 +48,7 @@ pub struct Session {
     pub relay_output: Option<String>,
     pub microphone: Microphone,
     pub games: Games,
+    pub mixer: Mixer,
     /// Closing the window leaves the app running.
     pub close_to_tray: bool,
     /// The user has been told where the app is then.
@@ -64,6 +66,7 @@ impl Default for Session {
             relay_output: None,
             microphone: Microphone::default(),
             games: Games::default(),
+            mixer: Mixer::default(),
             close_to_tray: true,
             tray_explained: false,
             cue: CueMode::default(),

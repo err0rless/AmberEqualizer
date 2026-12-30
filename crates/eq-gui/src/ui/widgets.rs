@@ -18,6 +18,7 @@ pub enum Icon {
     Trash,
     Import,
     Output,
+    Muted,
     Warning,
     Check,
     Close,
@@ -68,7 +69,7 @@ pub fn paint_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(5.0, 7.2), (8.0, 10.2), (11.0, 7.2)]);
             line(&[(3.0, 10.5), (3.0, 13.5), (13.0, 13.5), (13.0, 10.5)]);
         }
-        Icon::Output => {
+        Icon::Output | Icon::Muted => {
             line(&[
                 (2.5, 6.0),
                 (5.0, 6.0),
@@ -78,6 +79,11 @@ pub fn paint_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
                 (2.5, 10.0),
                 (2.5, 6.0),
             ]);
+            if icon == Icon::Muted {
+                line(&[(10.8, 6.0), (14.8, 10.0)]);
+                line(&[(14.8, 6.0), (10.8, 10.0)]);
+                return;
+            }
             let arc: Vec<(f32, f32)> = (0..=8)
                 .map(|i| {
                     let a = (-50.0 + 100.0 * i as f32 / 8.0).to_radians();
@@ -218,6 +224,23 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     ui.painter()
         .circle_filled(pos2(x, rect.center().y), 7.0, knob);
     outer_ring(ui, &response, CornerRadius::same(11));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A small button that stays pressed.
+pub fn chip(ui: &mut Ui, text: &str, on: bool, label: &str) -> Response {
+    let (fill, color) = if on {
+        (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT)
+    } else {
+        (theme::RAISED, theme::MUTED)
+    };
+    let button = Button::new(RichText::new(text).color(color).font(theme::semibold(13.0)))
+        .fill(fill)
+        .corner_radius(theme::RADIUS)
+        .min_size(vec2(0.0, 30.0));
+    let response = ui.add(button);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, label));
+    outer_ring(ui, &response, theme::RADIUS);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

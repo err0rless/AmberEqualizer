@@ -6,6 +6,7 @@ mod backend;
 mod cue;
 mod games;
 mod measuring;
+mod mixer;
 mod model;
 #[cfg(windows)]
 mod platform;

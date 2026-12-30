@@ -5,6 +5,7 @@ pub mod notices;
 #[cfg(test)]
 mod tests;
 mod views;
+mod volume;
 
 use std::io;
 use std::path::Path;
@@ -13,7 +14,7 @@ use background::Audible;
 use check::Check;
 use eframe::egui::{
     self, CentralPanel, Context, CornerRadius, Event, Frame, Key, KeyboardShortcut, Margin,
-    Modifiers, SidePanel, Stroke, TopBottomPanel, ViewportCommand,
+    Modifiers, SidePanel, Stroke, TopBottomPanel, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile};
@@ -61,6 +62,7 @@ struct Applied {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Sound,
+    Volume,
     Microphone,
     Games,
     Settings,
@@ -141,6 +143,7 @@ pub struct App {
     programs: Vec<OpenProgram>,
     /// Finds out how a game sounds.
     measuring: Option<Measuring>,
+    mixing: volume::Mixing,
     check: Check,
     audible: Audible,
     /// The sound that is confirming a change.
@@ -195,6 +198,7 @@ impl App {
             games_at: 0.0,
             programs: Vec::new(),
             measuring: None,
+            mixing: volume::Mixing::default(),
             check: Check::default(),
             audible: Audible::of(&model),
             cue: None,
@@ -497,6 +501,7 @@ impl App {
         self.poll_audio(ctx, hidden);
         self.handle_close(ctx);
         self.follow_games(ctx);
+        self.update_mixer();
         self.update_recordings(ctx);
         self.update_check();
         self.update_measuring(ctx);
@@ -570,6 +575,7 @@ impl App {
             )
             .show(ctx, |ui| match self.page {
                 Page::Sound => self.main_view(ui),
+                Page::Volume => self.volume_view(ui),
                 Page::Microphone => self.microphone_view(ui),
                 Page::Games => self.games_view(ui),
                 Page::Settings => self.settings_view(ui),
@@ -596,6 +602,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.restore_volumes();
         // The window is gone, there is nobody left to tell about a failure.
         let _ = self.model.save_session();
         // Equalizer APO keeps the last setup, so it has to be the final one.

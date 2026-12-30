@@ -6,4 +6,5 @@ pub mod microphone;
 pub mod page;
 pub mod settings;
 pub mod sidebar;
+pub mod volume;
 pub mod widgets;

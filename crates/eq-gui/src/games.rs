@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::mixer::Volumes;
 use crate::model::Snapshot;
 
 /// Presets for the two games that are listed from the start.
@@ -17,6 +18,9 @@ pub struct Game {
     pub program: String,
     /// Id of the preset.
     pub preset: String,
+    /// Volumes of programs while it runs.
+    #[serde(default, skip_serializing_if = "Volumes::is_empty")]
+    pub volumes: Volumes,
 }
 
 impl Game {
@@ -66,6 +70,7 @@ impl Default for Games {
             name: name.into(),
             program: program.into(),
             preset: preset.into(),
+            volumes: Volumes::new(),
         };
         Self {
             enabled: true,
@@ -92,8 +97,17 @@ impl Games {
         self.list.iter().find(|g| g.program == *program)
     }
 
+    pub fn active_mut(&mut self) -> Option<&mut Game> {
+        let program = &self.active.as_ref()?.program;
+        self.list.iter_mut().find(|g| g.program == *program)
+    }
+
+    pub fn find(&self, program: &str) -> Option<&Game> {
+        self.list.iter().find(|g| g.is(program))
+    }
+
     pub fn has(&self, program: &str) -> bool {
-        self.list.iter().any(|g| g.is(program))
+        self.find(program).is_some()
     }
 
     /// Reacts to the programs that are running now. `seen` remembers when the

@@ -16,6 +16,8 @@ mod engine;
 mod facts;
 mod mic;
 #[cfg(windows)]
+mod mixer;
+#[cfg(windows)]
 pub mod programs;
 #[cfg(any(windows, test))]
 mod rates;
@@ -31,6 +33,8 @@ pub use facts::gather;
 #[cfg(windows)]
 pub use mic::{Factory, MicEngine, play};
 pub use mic::{MicStatus, VoiceFilter};
+#[cfg(windows)]
+pub use mixer::Mixer;
 #[cfg(windows)]
 pub use sync::Task;
 
@@ -111,6 +115,49 @@ pub struct Facts {
     pub effects_off: Vec<String>,
     /// Ids of devices on which Windows evens out the volume.
     pub evened_out: Vec<String>,
+}
+
+/// The volume of a program in Windows.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Level {
+    /// From zero to one, as Windows shows it in percent.
+    pub volume: f32,
+    pub muted: bool,
+}
+
+/// Stands for the sounds of Windows itself in [`Channel::program`].
+pub const SYSTEM_SOUNDS: &str = "";
+
+/// A program that can play something.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Channel {
+    /// Name of its file, like `game.exe`.
+    pub program: String,
+    pub path: Option<std::path::PathBuf>,
+    pub level: Level,
+    /// Highest sample at the moment, before the volume.
+    pub peak: f32,
+    /// It is playing, or could at any moment.
+    pub is_active: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MixerStatus {
+    pub channels: Vec<Channel>,
+    /// Programs that use a microphone.
+    pub recording: Vec<String>,
+    /// Everything here is new enough to contain all changes.
+    pub is_settled: bool,
+}
+
+/// How often [`MixerStatus`] is renewed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    #[default]
+    Off,
+    Slow,
+    /// Often enough for a level display.
+    Fast,
 }
 
 /// Opens the Windows sound settings page.

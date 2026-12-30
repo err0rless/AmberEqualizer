@@ -47,7 +47,7 @@ impl App {
         match self.page {
             Page::Sound => self.sound_notice(),
             Page::Microphone => self.microphone_notice(),
-            Page::Games | Page::Settings => None,
+            Page::Volume | Page::Games | Page::Settings => None,
         }
     }
 

@@ -1,11 +1,12 @@
 //! The connection between the UI and the system, replaceable for tests.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use eframe::egui::ColorImage;
 use eq_audio::apo::Setup;
-use eq_audio::{Device, Facts, MicStatus, Mode, Status};
+use eq_audio::{Device, Facts, Level, MicStatus, MixerStatus, Mode, Pace, Status};
 #[cfg(windows)]
 use eq_core::Band;
 use eq_core::Profile;
@@ -53,6 +54,13 @@ pub struct OpenProgram {
     pub name: String,
 }
 
+/// How a program presents itself.
+#[derive(Default)]
+pub struct Look {
+    pub name: Option<String>,
+    pub icon: Option<ColorImage>,
+}
+
 pub trait Backend {
     fn devices(&self) -> Vec<Device>;
     fn status(&self) -> Status;
@@ -84,6 +92,13 @@ pub trait Backend {
     fn record_program(&mut self, name: &str, sink: Sink) -> io::Result<Box<dyn Job>>;
     /// Plays mono 48 kHz audio.
     fn play(&mut self, audio: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>>;
+
+    /// Volumes of programs as of the last look, see [`Pace`].
+    fn mixer(&self) -> MixerStatus;
+    fn set_mixer_pace(&mut self, pace: Pace);
+    fn set_volume(&mut self, program: &str, level: Level);
+    /// Reads name and icon from the file of a program.
+    fn look_at(&self, path: &Path) -> Look;
 
     /// Whether the app starts together with Windows.
     fn autostart(&self) -> bool;
@@ -117,7 +132,7 @@ mod system {
     use crate::platform::{self, MainWindow};
     use crate::tray::Tray;
     use crate::voice::Live;
-    use eq_audio::{Engine, MicEngine, Task, apo::Apo};
+    use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
 
     /// Empty in builds without the plugin.
     static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
@@ -125,6 +140,7 @@ mod system {
     pub struct SystemBackend {
         engine: Engine,
         microphone: MicEngine,
+        mixer: Mixer,
         live: Arc<Live>,
         filtering: bool,
         apo: Option<Apo>,
@@ -144,6 +160,7 @@ mod system {
                 } else {
                     "Global"
                 })?,
+                mixer: Mixer::start()?,
                 live: Arc::default(),
                 filtering: false,
                 apo,
@@ -298,6 +315,22 @@ mod system {
             Ok(Box::new(eq_audio::play(audio)?))
         }
 
+        fn mixer(&self) -> MixerStatus {
+            self.mixer.status()
+        }
+
+        fn set_mixer_pace(&mut self, pace: Pace) {
+            self.mixer.set_pace(pace);
+        }
+
+        fn set_volume(&mut self, program: &str, level: Level) {
+            self.mixer.set(program, level);
+        }
+
+        fn look_at(&self, path: &Path) -> Look {
+            platform::look_at(path)
+        }
+
         fn autostart(&self) -> bool {
             platform::autostart()
         }
@@ -372,7 +405,7 @@ mod system {
 pub mod demo {
     use super::*;
     use crate::measuring::Stage;
-    use eq_audio::State;
+    use eq_audio::{Channel, State};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -402,6 +435,8 @@ pub mod demo {
         pub check: Option<String>,
         /// Windows has not loaded Equalizer APO yet.
         pub needs_reboot: bool,
+        pub mixer: MixerStatus,
+        pub pace: Pace,
     }
 
     pub struct DemoBackend {
@@ -433,8 +468,32 @@ pub mod demo {
                 is_default,
                 has_apo: false,
             };
+            let channel = |program: &str, volume, peak| Channel {
+                program: program.into(),
+                path: None,
+                level: Level {
+                    volume,
+                    muted: false,
+                },
+                peak,
+                is_active: peak > 0.0,
+            };
+            let log = Log {
+                mixer: MixerStatus {
+                    channels: vec![
+                        channel(eq_audio::SYSTEM_SOUNDS, 1.0, 0.0),
+                        channel("chrome.exe", 0.7, 0.0),
+                        channel("Discord.exe", 0.8, 0.1),
+                        channel("Overwatch.exe", 1.0, 0.4),
+                        channel("Spotify.exe", 0.5, 0.3),
+                    ],
+                    recording: Vec::new(),
+                    is_settled: true,
+                },
+                ..Log::default()
+            };
             Self {
-                log: Rc::default(),
+                log: Rc::new(RefCell::new(log)),
                 devices: vec![
                     device("a", "헤드폰(FiiO K11)", true),
                     device("b", "스피커(Realtek(R) Audio)", false),
@@ -599,6 +658,24 @@ pub mod demo {
         fn play(&mut self, _: Arc<Vec<f32>>) -> io::Result<Box<dyn Job>> {
             self.log.borrow_mut().played += 1;
             Ok(Box::new(DemoJob(std::thread::spawn(|| Ok(())))))
+        }
+
+        fn mixer(&self) -> MixerStatus {
+            self.log.borrow().mixer.clone()
+        }
+
+        fn set_mixer_pace(&mut self, pace: Pace) {
+            self.log.borrow_mut().pace = pace;
+        }
+
+        fn set_volume(&mut self, program: &str, level: Level) {
+            let channels = &mut self.log.borrow_mut().mixer.channels;
+            let own = channels.iter_mut().filter(|c| c.program == program);
+            own.for_each(|channel| channel.level = level);
+        }
+
+        fn look_at(&self, _: &Path) -> Look {
+            Look::default()
         }
 
         fn autostart(&self) -> bool {
