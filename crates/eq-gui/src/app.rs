@@ -15,7 +15,7 @@ use std::sync::Arc;
 use check::Check;
 use eframe::egui::{
     self, CentralPanel, Context, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Order,
-    Rect, Ui, ViewportCommand,
+    Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Follower, Profile};
@@ -24,6 +24,7 @@ use microphone::MicState;
 
 use crate::backend::{Backend, OpenProgram};
 use crate::finding::Remedy;
+use crate::logo::Logo;
 use crate::measuring::Measuring;
 use crate::model::{Model, OutputMethod};
 use crate::outputs::Sounds;
@@ -168,6 +169,8 @@ pub struct App {
     /// Finds out how a game sounds.
     measuring: Option<Measuring>,
     mixing: volume::Mixing,
+    /// To choose from in the settings.
+    logos: Vec<(Logo, TextureHandle)>,
     check: Check,
 }
 
@@ -219,6 +222,7 @@ impl App {
             programs: Vec::new(),
             measuring: None,
             mixing: volume::Mixing::default(),
+            logos: Vec::new(),
             check: Check::default(),
             model,
             backend,

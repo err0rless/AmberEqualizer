@@ -52,7 +52,8 @@ fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(logo::NAME)
-            .with_icon(icon(64))
+            // Without this it would be the one of egui. The backend sets ours.
+            .with_icon(IconData::default())
             .with_inner_size([1180.0, 780.0])
             .with_min_inner_size([980.0, 640.0]),
         centered: true,
@@ -105,12 +106,4 @@ fn data_dir() -> PathBuf {
 /// A thread that has panicked leaves nothing behind that would be worse than old.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn icon(size: usize) -> IconData {
-    IconData {
-        rgba: logo::paint(size),
-        width: size as u32,
-        height: size as u32,
-    }
 }

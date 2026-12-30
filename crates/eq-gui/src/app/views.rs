@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    Align, Area, Id, Label, Layout, Order, Rect, Response, RichText, UiBuilder, emath::TSTransform,
-    pos2, vec2,
+    Align, Area, ColorImage, Id, Label, Layout, Order, Rect, Response, RichText, UiBuilder,
+    emath::TSTransform, pos2, vec2,
 };
 
 use super::*;
@@ -366,7 +366,9 @@ impl App {
     }
 
     pub(super) fn settings_view(&mut self, ui: &mut Ui) {
+        self.paint_logos(ui.ctx());
         let view = settings::View {
+            logos: &self.logos,
             autostart: self.autostart,
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
@@ -385,6 +387,23 @@ impl App {
             Some(settings::Action::Autostart(on)) => self.set_autostart(ui.ctx(), on),
             Some(settings::Action::Credits) => self.open(Dialog::Credits),
         }
+    }
+
+    /// Again if the window moves to a screen with another scale.
+    fn paint_logos(&mut self, ctx: &Context) {
+        let size = (settings::LOGO_SIZE * ctx.pixels_per_point()).round() as usize;
+        let known = self.logos.first().map(|(_, picture)| picture.size()[0]);
+        if known == Some(size) {
+            return;
+        }
+        let load = |logo: Logo| {
+            let image = ColorImage::from_rgba_unmultiplied([size; 2], &logo.paint(size));
+            (
+                logo,
+                ctx.load_texture(logo.name(), image, TextureOptions::LINEAR),
+            )
+        };
+        self.logos = Logo::ALL.map(load).into();
     }
 
     /// A message that drops out of the upper edge.

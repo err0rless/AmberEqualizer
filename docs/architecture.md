@@ -18,7 +18,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | [eq-voice](../crates/eq-voice/src/lib.rs) | 마이크 소음 제거, 화자 구분, 음색·음량 보정. 자체 SIMD 신경망 추론 | 무관 |
 | [eq-gui](../crates/eq-gui/src/main.rs) | egui 화면, 트레이, 세션 저장. 실행 파일 `rust-eq` | Linux에서는 시연용 백엔드 |
 
-`eq-bridge`는 DLL(`cdylib`)이면서 `eq-audio`가 쓰는 라이브러리(`rlib`)입니다. 빌드된 DLL은 [build.rs](../crates/eq-gui/build.rs)가 `rust-eq.exe`에 넣습니다. Windows가 작업 표시줄 메뉴와 탐색기에 보여 주는 아이콘과 이름도 함께 넣습니다. 둘 다 [logo.rs](../crates/eq-gui/src/logo.rs)에서 정합니다.
+`eq-bridge`는 DLL(`cdylib`)이면서 `eq-audio`가 쓰는 라이브러리(`rlib`)입니다. 빌드된 DLL은 [build.rs](../crates/eq-gui/build.rs)가 `rust-eq.exe`에 넣습니다. Windows가 작업 표시줄 메뉴와 탐색기에 보여 주는 아이콘과 이름도 함께 넣습니다. 둘 다 [logo.rs](../crates/eq-gui/src/logo.rs)에서 정합니다. 실행 파일의 아이콘은 언제나 기본 로고(`Logo::Gem`)입니다.
 
 ## 소리가 지나는 길
 

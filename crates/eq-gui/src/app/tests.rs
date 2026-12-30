@@ -1279,6 +1279,17 @@ fn the_output_of_windows_can_be_chosen() {
 }
 
 #[test]
+fn the_logo_can_be_chosen() {
+    let mut ui = Ui::new("logo");
+    ui.app().page = Page::Settings;
+    ui.run();
+    assert_eq!(ui.log.borrow().logo, Logo::Gem);
+    ui.click("나뉜 유리 로고");
+    assert_eq!(ui.log.borrow().logo, Logo::Split);
+    assert_eq!(ui.app().model.session.logo, Logo::Split);
+}
+
+#[test]
 fn music_gets_quieter_during_calls() {
     let mut ui = Ui::new("call");
     ui.app().page = Page::Volume;

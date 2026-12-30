@@ -10,6 +10,7 @@ use eq_audio::{Device, Facts, Level, MicStatus, MixerStatus, Mode, Pace, Status}
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
+use crate::logo::Logo;
 use crate::voice::VoiceStatus;
 
 /// Receives 48 kHz audio on another thread until it returns false.
@@ -116,6 +117,8 @@ pub trait Backend {
     fn hide(&mut self);
     /// Shows the window in front of the others.
     fn reveal(&mut self);
+    /// The logo in the title bar, the taskbar and the notification area.
+    fn set_logo(&mut self, logo: Logo);
     fn set_tray(&mut self, menu: TrayMenu);
     /// Points at the icon.
     fn explain_tray(&mut self);

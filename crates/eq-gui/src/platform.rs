@@ -22,17 +22,19 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, DestroyIcon, EnumWindows, FindWindowW, GetIconInfo, GetWindowTextW,
-    GetWindowThreadProcessId, HICON, ICONINFO, IsIconic, IsWindowVisible, MB_ICONERROR,
-    MessageBoxW, PostMessageW, PrivateExtractIconsW, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
-    ShowWindow, SystemParametersInfoW, WM_PAINT,
+    CreateIcon, DestroyIcon, EnumWindows, FindWindowW, GetIconInfo, GetSystemMetrics,
+    GetWindowTextW, GetWindowThreadProcessId, HICON, ICON_BIG, ICON_SMALL, ICONINFO, IsIconic,
+    IsWindowVisible, MB_ICONERROR, MessageBoxW, PostMessageW, PrivateExtractIconsW, SM_CXICON,
+    SM_CXSMICON, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, ShowWindow,
+    SystemParametersInfoW, WM_PAINT, WM_SETICON,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
 use crate::backend::{Look, OpenProgram};
+use crate::logo::Logo;
 use crate::theme;
 
 /// Held for the lifetime of the process.
@@ -173,6 +175,24 @@ impl MainWindow {
         self.set_attribute(DWMWA_CAPTION_COLOR, u32::from_le_bytes([r, g, b, 0]));
     }
 
+    /// Shows a logo in the title bar and the taskbar.
+    pub fn set_logo(self, logo: Logo) {
+        for (kind, size) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            // SAFETY: plain calls. The window belongs to this thread and only has icons
+            // from here, so nobody else uses the one that it returns.
+            unsafe {
+                let Ok(new) = icon(logo, GetSystemMetrics(size)) else {
+                    continue;
+                };
+                let (kind, new) = (WPARAM(kind as usize), LPARAM(new.0 as isize));
+                let old = SendMessageW(self.0, WM_SETICON, Some(kind), Some(new));
+                if old.0 != 0 {
+                    let _ = DestroyIcon(HICON(old.0 as _));
+                }
+            }
+        }
+    }
+
     fn set_attribute(self, attribute: DWMWINDOWATTRIBUTE, value: u32) {
         // SAFETY: the attributes used here are 32 bits. Older versions of
         // Windows reject some, which is fine.
@@ -225,24 +245,25 @@ impl MainWindow {
     }
 }
 
-/// The app icon, to be destroyed by the caller.
-pub fn icon(size: i32) -> windows::core::Result<HICON> {
-    let mut pixels = crate::icon(size.max(16) as usize);
-    for pixel in pixels.rgba.chunks_exact_mut(4) {
+/// A logo as an icon, to be destroyed by the caller.
+pub fn icon(logo: Logo, size: i32) -> windows::core::Result<HICON> {
+    let size = size.max(16) as usize;
+    let mut pixels = logo.paint(size);
+    for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
     // The alpha channel decides, so the mask is empty. Its rows are words.
-    let mask = vec![0u8; pixels.width.div_ceil(16) as usize * 2 * pixels.height as usize];
+    let mask = vec![0u8; size.div_ceil(16) * 2 * size];
     // SAFETY: both bitmaps have the size that belongs to these dimensions.
     unsafe {
         CreateIcon(
             None,
-            pixels.width as i32,
-            pixels.height as i32,
+            size as i32,
+            size as i32,
             1,
             32,
             mask.as_ptr(),
-            pixels.rgba.as_ptr(),
+            pixels.as_ptr(),
         )
     }
 }

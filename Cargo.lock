@@ -953,6 +953,7 @@ dependencies = [
  "eq-audio",
  "eq-core",
  "eq-voice",
+ "png",
  "raw-window-handle",
  "rfd",
  "serde",

@@ -25,6 +25,7 @@ impl App {
 
     pub(super) fn update_tray(&mut self) {
         let session = &self.model.session;
+        self.backend.set_logo(session.logo);
         let name = self
             .model
             .preset()

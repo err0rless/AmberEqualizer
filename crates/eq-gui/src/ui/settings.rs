@@ -1,14 +1,22 @@
 //! The page for the app itself.
 
-use eframe::egui::{CornerRadius, Rect, Sense, Ui, WidgetInfo, WidgetType, vec2};
+use eframe::egui::emath::GuiRounding;
+use eframe::egui::{
+    Align2, Color32, CornerRadius, Rect, Sense, TextureHandle, Ui, Vec2, WidgetInfo, WidgetType,
+    pos2, vec2,
+};
 
 use super::page::{caption, cell, column, findings, group, heading, separator, switch_row};
 use super::widgets::{
-    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, spinner,
+    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, spinner, text,
 };
 use crate::finding::{Finding, Remedy};
+use crate::logo::Logo;
 use crate::model::Session;
 use crate::theme;
+
+/// Of a logo to choose.
+pub const LOGO_SIZE: f32 = 60.0;
 
 pub enum Action {
     Check,
@@ -26,6 +34,7 @@ pub enum CheckView<'a> {
 pub struct View<'a> {
     pub autostart: bool,
     pub check: CheckView<'a>,
+    pub logos: &'a [(Logo, TextureHandle)],
 }
 
 pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
@@ -56,6 +65,10 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                     "마이크 소음 제거와 게임별 전환이 이어집니다. 완전히 끄려면 작업 표시줄 오른쪽의 아이콘을 우클릭하고 종료를 누르세요.",
                 );
             });
+            caption(ui, "로고");
+            group(ui, "logo", |ui| {
+                cell(ui, |ui| logos(ui, &mut session.logo, view.logos));
+            });
             ui.add_space(6.0);
             group(ui, "about", |ui| {
                 if link_row(ui, "오픈 소스 정보") {
@@ -65,6 +78,59 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         },
     );
     action
+}
+
+/// Side by side, as the pictures say more than their names.
+fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
+    const GAP: f32 = 8.0;
+    const HEIGHT: f32 = 112.0;
+    let count = logos.len() as f32;
+    let width = (ui.available_width() - GAP * (count - 1.0)) / count;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (logo, picture) in logos {
+            let is_chosen = logo == chosen;
+            let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+            let label = format!("{} 로고", logo.name());
+            response.widget_info(|| {
+                WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, &label)
+            });
+            let touch = Touch::of(ui, &response);
+            let shade = if is_chosen {
+                touch.fill()
+            } else {
+                theme::FILL.gamma_multiply(touch.hover.max(touch.press))
+            };
+            let round = CornerRadius::from(theme::RADIUS);
+            ui.painter().rect_filled(rect, round, shade);
+            let center = pos2(rect.center().x, rect.top() + 14.0 + LOGO_SIZE / 2.0);
+            let place = Rect::from_center_size(center, Vec2::splat(LOGO_SIZE));
+            // On whole pixels it stays as sharp as it was painted.
+            let place = place.round_to_pixels(ui.pixels_per_point());
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter()
+                .image(picture.id(), place, whole, Color32::WHITE);
+            let color = if is_chosen { theme::TEXT } else { theme::MUTED };
+            let at = pos2(rect.center().x, rect.bottom() - 18.0);
+            let font = theme::semibold(13.0);
+            let name = text(
+                ui.painter(),
+                at,
+                Align2::CENTER_CENTER,
+                logo.name(),
+                font,
+                color,
+            );
+            if is_chosen {
+                let at = name.left_center() - vec2(12.0, 0.0);
+                paint_sized_icon(ui.painter(), at, 12.0, Icon::Check, theme::ACCENT);
+            }
+            focus_ring(ui, &response, rect, theme::RADIUS);
+            if response.clicked() {
+                *chosen = *logo;
+            }
+        }
+    });
 }
 
 /// A row that leads somewhere else. Returns whether it was clicked.

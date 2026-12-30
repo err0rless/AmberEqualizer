@@ -16,3 +16,7 @@
 
 - '자동으로 시작'은 `--minimized` 인자로 실행합니다. eframe이 첫 프레임 뒤에 창을 보여 주므로 두 프레임이 지난 뒤 숨깁니다(`hide_in`).
 - 앱은 하나만 실행됩니다([platform.rs](../../crates/eq-gui/src/platform.rs)의 `SingleInstance`). `RUST_EQ_DATA`가 있으면 예외입니다.
+
+## 로고
+
+설정의 '로고'에서 고른 로고(`Session::logo`)는 제목 표시줄, 작업 표시줄, 트레이에 바로 적용됩니다(`Backend::set_logo`). 실행 파일의 아이콘은 빌드할 때 정해지므로 탐색기, 바로 가기, 앱이 꺼져 있을 때 작업 표시줄에 고정된 아이콘은 언제나 기본 로고입니다. eframe이 창 아이콘을 나중에 덮어쓰지 않도록 `ViewportBuilder`에는 빈 아이콘을 넘깁니다.

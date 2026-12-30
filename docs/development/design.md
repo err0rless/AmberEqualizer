@@ -27,7 +27,7 @@
 | [page.rs](../../crates/eq-gui/src/ui/page.rs) | 페이지의 단, 묶음, 행, 안내 |
 | [chrome.rs](../../crates/eq-gui/src/ui/chrome.rs) | 아래 막대 |
 | [menus.rs](../../crates/eq-gui/src/ui/menus.rs) | 메뉴, 여러 개 중에 고르는 버튼 |
-| [logo.rs](../../crates/eq-gui/src/logo.rs) | 앱 이름과 로고. 트레이와 실행 파일의 아이콘은 크기마다 따로 그림 |
+| [logo.rs](../../crates/eq-gui/src/logo.rs) | 앱 이름과 로고 네 개. `assets/logo`의 SVG를 [render-logos.sh](../../scripts/render-logos.sh)가 아이콘 크기마다 그려 둔 PNG를 씀. 64px까지는 단순한 그림(`-small`), 그 위는 유리 그림(`-large`) |
 | [icons.rs](../../crates/eq-gui/src/ui/icons.rs) | 아이콘. 16칸 격자에 직접 그림 |
 | [glass.rs](../../crates/eq-gui/src/ui/glass.rs) | 유리 |
 | [motion.rs](../../crates/eq-gui/src/ui/motion.rs) | 움직임 |

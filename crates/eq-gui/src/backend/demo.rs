@@ -31,6 +31,7 @@ pub struct Log {
     /// The user has turned animations off.
     pub still: bool,
     pub tray: TrayMenu,
+    pub logo: Logo,
     pub tray_explained: usize,
     /// To be picked from the menu.
     pub commands: Vec<TrayCommand>,
@@ -348,6 +349,10 @@ impl Backend for DemoBackend {
 
     fn reveal(&mut self) {
         self.log.borrow_mut().hidden = false;
+    }
+
+    fn set_logo(&mut self, logo: Logo) {
+        self.log.borrow_mut().logo = logo;
     }
 
     fn set_tray(&mut self, menu: TrayMenu) {

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::{env, fs};
 
+#[allow(dead_code)]
 #[path = "src/logo.rs"]
 mod logo;
 #[path = "build/resources.rs"]
@@ -17,6 +18,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build");
     println!("cargo::rerun-if-changed=src/logo.rs");
+    println!("cargo::rerun-if-changed=assets/logo");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo"));
     let library = match env::var("RUST_EQ_BRIDGE") {
         Ok(path) => {
@@ -32,7 +34,7 @@ fn main() {
         let part = |name| env::var(name).ok()?.parse().ok();
         let version = ["MAJOR", "MINOR", "PATCH"]
             .map(|name| part(format!("CARGO_PKG_VERSION_{name}")).expect("set by cargo"));
-        let icon = |size: u16| logo::paint(size.into());
+        let icon = |size: u16| logo::Logo::default().paint(size.into());
         let file = out.join("rust-eq.res");
         let data = resources::compile(logo::NAME, "rust-eq.exe", version, &ICON_SIZES, icon);
         fs::write(&file, data).expect("OUT_DIR is writable");

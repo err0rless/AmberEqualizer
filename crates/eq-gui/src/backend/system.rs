@@ -1,6 +1,7 @@
 //! The app on Windows.
 
 use super::*;
+use crate::logo::Logo;
 use crate::platform::{self, MainWindow, shell_open};
 use crate::tray::Tray;
 use crate::voice::Live;
@@ -20,6 +21,7 @@ pub struct SystemBackend {
     plugin: Option<PathBuf>,
     window: MainWindow,
     tray: Tray,
+    logo: Option<Logo>,
     menu: TrayMenu,
 }
 
@@ -40,6 +42,7 @@ impl SystemBackend {
             plugin: None,
             window,
             tray: Tray::start(window)?,
+            logo: None,
             menu: TrayMenu::default(),
         })
     }
@@ -235,6 +238,13 @@ impl Backend for SystemBackend {
 
     fn reveal(&mut self) {
         self.window.reveal();
+    }
+
+    fn set_logo(&mut self, logo: Logo) {
+        if self.logo.replace(logo) != Some(logo) {
+            self.window.set_logo(logo);
+            self.tray.set_logo(logo);
+        }
     }
 
     fn set_tray(&mut self, menu: TrayMenu) {

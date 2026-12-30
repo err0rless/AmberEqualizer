@@ -8,6 +8,7 @@ use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Prof
 use serde::{Deserialize, Serialize};
 
 use crate::games::{Games, Switch};
+use crate::logo::Logo;
 use crate::mixer::Mixer;
 use crate::outputs::Outputs;
 use crate::voice::Microphone;
@@ -55,6 +56,7 @@ pub struct Session {
     pub close_to_tray: bool,
     /// The user has been told where the app is then.
     pub tray_explained: bool,
+    pub logo: Logo,
 }
 
 impl Default for Session {
@@ -71,6 +73,7 @@ impl Default for Session {
             outputs: Outputs::default(),
             close_to_tray: true,
             tray_explained: false,
+            logo: Logo::default(),
         }
     }
 }

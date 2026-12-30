@@ -22,6 +22,7 @@ use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
 
 use crate::backend::{TrayCommand, TrayMenu};
 use crate::lock;
+use crate::logo::Logo;
 use crate::platform::{MainWindow, icon};
 
 /// From the icon, with the mouse message.
@@ -29,6 +30,8 @@ const WM_ICON: u32 = WM_APP;
 /// The tooltip has changed.
 const WM_UPDATE: u32 = WM_APP + 1;
 const WM_EXPLAIN: u32 = WM_APP + 2;
+/// With the position in `Logo::ALL`.
+const WM_LOGO: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
 /// Time between two updates of the app while its window is hidden.
 const PULSE_MS: u32 = 500;
@@ -91,9 +94,17 @@ impl Tray {
         self.post(WM_EXPLAIN);
     }
 
+    pub fn set_logo(&self, logo: Logo) {
+        self.post_with(WM_LOGO, logo as usize);
+    }
+
     fn post(&self, message: u32) {
+        self.post_with(message, 0);
+    }
+
+    fn post_with(&self, message: u32, value: usize) {
         // SAFETY: plain call, a window that is gone is an error.
-        let _ = unsafe { PostMessageW(Some(self.window.0), message, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(self.window.0), message, WPARAM(value), LPARAM(0)) };
     }
 }
 
@@ -110,7 +121,7 @@ struct State {
     app: MainWindow,
     menu: Arc<Mutex<TrayMenu>>,
     commands: Sender<TrayCommand>,
-    icon: HICON,
+    icon: Cell<HICON>,
     /// While Windows starts there may be no place for the icon yet.
     is_added: Cell<bool>,
     /// Sent to all windows when the taskbar has been restarted.
@@ -130,7 +141,7 @@ fn run(
             app,
             menu,
             commands,
-            icon: icon(GetSystemMetrics(SM_CXSMICON)).unwrap_or_default(),
+            icon: Cell::new(tray_icon(Logo::default())),
             is_added: Cell::new(false),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
@@ -148,8 +159,13 @@ fn run(
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
         }
-        let _ = DestroyIcon(state.icon);
+        let _ = DestroyIcon(state.icon.get());
     }
+}
+
+fn tray_icon(logo: Logo) -> HICON {
+    // SAFETY: plain call.
+    icon(logo, unsafe { GetSystemMetrics(SM_CXSMICON) }).unwrap_or_default()
 }
 
 /// # Safety
@@ -215,6 +231,15 @@ impl State {
             WM_UPDATE => {
                 self.notify(NIM_MODIFY, &self.data(window));
             }
+            WM_LOGO => {
+                let Some(logo) = Logo::ALL.get(wparam.0) else {
+                    return true;
+                };
+                let old = self.icon.replace(tray_icon(*logo));
+                self.notify(NIM_MODIFY, &self.data(window));
+                // SAFETY: made by `tray_icon`, and nobody shows it any more.
+                let _ = unsafe { DestroyIcon(old) };
+            }
             WM_EXPLAIN => {
                 let mut data = self.data(window);
                 data.uFlags |= NIF_INFO;
@@ -264,7 +289,7 @@ impl State {
             uID: ICON_ID,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
             uCallbackMessage: WM_ICON,
-            hIcon: self.icon,
+            hIcon: self.icon.get(),
             ..Default::default()
         };
         copy(&mut data.szTip, &lock(&self.menu).title);

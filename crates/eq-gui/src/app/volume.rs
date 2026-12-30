@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use eframe::egui::{TextureHandle, TextureOptions};
 use eq_audio::{Channel, Level, MixerStatus, Pace};
 
 use super::*;

@@ -15,6 +15,11 @@ eframe = { version = "0.33", default-features = false, features = ["accesskit", 
 eq-audio.workspace = true
 eq-core.workspace = true
 eq-voice.workspace = true
+png = "0.18"
+serde.workspace = true
+
+[build-dependencies]
+png = "0.18"
 serde.workspace = true
 
 [target.'cfg(windows)'.dependencies]
