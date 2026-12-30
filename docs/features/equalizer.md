@@ -28,6 +28,18 @@
 - 삭제는 실행 취소할 수 있고, 삭제해도 지금 들리는 소리는 바뀌지 않습니다.
 - 게임이 실행 중일 때 그 게임의 프리셋을 조절해 새로 저장하면 새 프리셋이 그 게임에 지정됩니다.
 
+### 기본 프리셋의 출처
+
+값을 직접 지어내지 않고 널리 쓰이는 것을 옮깁니다. 추가하거나 바꿀 때도 출처가 있는 값만 넣고, 설명 끝에 출처를 적습니다.
+
+| 출처 | 프리셋 | 옮긴 방법 |
+| --- | --- | --- |
+| SteelSeries Sonar(2026-12-30, [Arctis-Sound-Manager](https://github.com/loteran/Arctis-Sound-Manager)에 실린 사본) | 발소리 강조(FPS Footsteps), 오버워치(Overwatch 2), 배틀그라운드(PUBG), 레이싱(Assetto Corsa), 음성 채팅(Clarity), 베이스 부스트(Deep Bass), 보컬(Clear Vocals), 케이팝, 힙합, 재즈 | 필터 값 그대로. 게인이 0인 필터와 전체를 1.5dB 낮추기만 하는 필터는 뺌 |
+| Winamp([Webamp](https://github.com/captbaritone/webamp)의 `builtin.json`, MIT) | 팝, 록, 일렉트로닉(Techno), 댄스, 클래식, 라이브 | 원본은 필터가 아니라 ±12dB 곡선의 점 10개. 조절점 8개로 근사했고 차이는 대부분 1dB 이내, 댄스의 최고음만 약 2dB |
+| Ziyad Nazem의 Perfect EQ([EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets), MIT) | 퍼펙트 EQ | 값 그대로 |
+
+**Sonar의 값은 SteelSeries의 것이고 공개 라이선스가 없습니다.** 앱을 배포하기 전에 허락을 받거나 빼야 합니다.
+
 ## 가져오기와 내보내기
 
 [apo.rs](../../crates/eq-core/src/apo.rs)가 Equalizer APO와 AutoEq의 `ParametricEQ.txt` 형식을 읽고 씁니다.

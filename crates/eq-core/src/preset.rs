@@ -31,39 +31,40 @@ impl Preset {
 }
 
 /// Built-in presets. Their ids are stable because the app stores them.
+///
+/// None of the values are our own: see `docs/features/equalizer.md` for the sources.
 fn factory_presets() -> Vec<Preset> {
     use FilterKind::{HighPass, HighShelf, LowShelf, Peak};
 
-    let preset = |id: &str, name: &str, category, description: &str, profile| Preset {
+    let preset = |id: &str, name: &str, category, description: &str, bands| Preset {
         id: format!("factory.{id}"),
         name: name.into(),
         category,
         description: description.into(),
-        profile,
+        profile: Profile {
+            preamp_db: 0.0,
+            auto_preamp: true,
+            leveling: 0.0,
+            bands,
+        },
     };
-    let bands = |list: &[(FilterKind, f32, f32, f32)]| Profile {
-        preamp_db: 0.0,
-        auto_preamp: true,
-        leveling: 0.0,
-        bands: list
-            .iter()
-            .map(|&(kind, freq, gain, q)| Band::new(kind, freq, gain, q))
-            .collect(),
+    let bands = |list: &[(FilterKind, f32, f32, f32)]| -> Vec<Band> {
+        let band = |&(kind, freq, gain, q)| Band::new(kind, freq, gain, q);
+        list.iter().map(band).collect()
     };
-    let leveled = |leveling, profile| Profile {
-        leveling,
-        ..profile
-    };
-    // Lowers the first bands only while they are loud, as in an explosion. The
-    // threshold suits games at a usual volume.
-    let dynamic = |loud: &[_], always: &[_]| {
-        let mut profile = bands(loud);
-        for band in &mut profile.bands {
-            *band = band.with_threshold(-34.0);
-        }
-        profile.bands.extend(bands(always).bands);
-        profile.bands.sort_by(|a, b| a.freq.total_cmp(&b.freq));
-        profile
+    // Winamp gives points of a curve at 60 Hz to 16 kHz, not filters. These follow the
+    // curve within about 1 dB.
+    let winamp = |[low, a, b, c, d, e, f, high]: [f32; 8]| {
+        bands(&[
+            (LowShelf, 100.0, low, 0.71),
+            (Peak, 170.0, a, 1.0),
+            (Peak, 310.0, b, 1.2),
+            (Peak, 600.0, c, 1.2),
+            (Peak, 1000.0, d, 1.2),
+            (Peak, 3000.0, e, 0.8),
+            (Peak, 6000.0, f, 1.0),
+            (HighShelf, 9000.0, high, 0.71),
+        ])
     };
     let game = Category::Game;
     let music = Category::Music;
@@ -73,170 +74,138 @@ fn factory_presets() -> Vec<Preset> {
             "fps",
             "발소리 강조",
             game,
-            "폭발음이 클 때만 줄이고 작은 소리를 키웁니다",
-            leveled(
-                0.35,
-                dynamic(
-                    &[(LowShelf, 110.0, -8.0, 0.71)],
-                    &[
-                        (HighPass, 30.0, 0.0, 0.71),
-                        (Peak, 250.0, -2.0, 1.0),
-                        (Peak, 1800.0, 2.5, 1.2),
-                        (Peak, 3200.0, 4.5, 1.1),
-                        (Peak, 6500.0, 2.0, 1.8),
-                        (HighShelf, 12_000.0, -1.5, 0.71),
-                    ],
-                ),
-            ),
+            "발소리의 울림과 고음을 올립니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
-        // The studies behind these two are about hearing directions, not about the
-        // games: nobody has published measurements of their sounds. So they stay
-        // gentle and leave everything above 5 kHz alone, where the ear finds out
-        // what is in front, behind and above.
         preset(
             "overwatch",
             "오버워치",
             game,
-            "폭발음이 클 때만 줄이고 발소리와 대사를 살립니다",
-            leveled(
-                0.2,
-                dynamic(
-                    &[(LowShelf, 120.0, -7.0, 0.71), (Peak, 300.0, -3.0, 1.0)],
-                    &[
-                        (HighPass, 30.0, 0.0, 0.71),
-                        (Peak, 2200.0, 2.0, 0.9),
-                        (Peak, 3500.0, 1.5, 1.2),
-                    ],
-                ),
-            ),
+            "깊은 저음을 줄이고 고음을 올립니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "battlegrounds",
             "배틀그라운드",
             game,
-            "차량과 폭격이 클 때만 줄이고 발소리를 키웁니다",
-            leveled(
-                0.15,
-                dynamic(
-                    &[(LowShelf, 90.0, -8.0, 0.71)],
-                    &[
-                        (HighPass, 35.0, 0.0, 0.71),
-                        (Peak, 250.0, 1.0, 0.8),
-                        (Peak, 1200.0, 1.5, 0.8),
-                        (Peak, 2800.0, 2.5, 0.8),
-                    ],
-                ),
-            ),
-        ),
-        preset(
-            "immersive",
-            "몰입형 어드벤처",
-            game,
-            "저역의 무게감과 공간감을 더합니다",
-            bands(&[
-                (LowShelf, 80.0, 4.0, 0.71),
-                (Peak, 320.0, -2.0, 0.9),
-                (Peak, 2500.0, 1.5, 1.0),
-                (Peak, 5000.0, -1.0, 2.0),
-                (HighShelf, 10_000.0, 3.0, 0.71),
-            ]),
+            "저음을 자르고 중음과 고음을 올립니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "racing",
-            "레이싱·액션",
+            "레이싱",
             game,
-            "엔진음과 타격감을 강조합니다",
-            bands(&[
-                (LowShelf, 65.0, 5.0, 0.71),
-                (Peak, 130.0, 2.5, 1.0),
-                (Peak, 450.0, -2.5, 1.0),
-                (Peak, 3500.0, 2.0, 1.0),
-                (HighShelf, 9000.0, 1.0, 0.71),
-            ]),
+            "엔진음과 노면 소리를 키웁니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "voice_chat",
             "음성 채팅",
             game,
-            "팀원 목소리가 잘 들리도록 중역을 앞으로 냅니다",
-            bands(&[
-                (HighPass, 80.0, 0.0, 0.71),
-                (Peak, 200.0, -3.0, 0.9),
-                (Peak, 1500.0, 2.5, 0.8),
-                (Peak, 3000.0, 3.5, 1.0),
-                (HighShelf, 9000.0, -3.0, 0.71),
-            ]),
-        ),
-        preset(
-            "night",
-            "야간 게임",
-            game,
-            "저음을 줄이고 작은 소리는 잘 들리게 합니다",
-            leveled(
-                0.5,
-                bands(&[
-                    (HighPass, 45.0, 0.0, 0.71),
-                    (LowShelf, 150.0, -6.0, 0.71),
-                    (Peak, 2500.0, 1.5, 0.8),
-                    (Peak, 7000.0, -2.5, 1.2),
-                ]),
-            ),
+            "저음을 줄여 목소리를 또렷하게 합니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "flat",
             "원래 소리",
             music,
             "보정 없는 원음입니다",
-            Profile::flat(),
+            Profile::flat().bands,
+        ),
+        preset(
+            "perfect",
+            "퍼펙트 EQ",
+            music,
+            "저음과 고음을 고르게 올립니다 · Ziyad Nazem",
+            bands(&[
+                (Peak, 32.0, 4.0, 1.5),
+                (Peak, 64.0, 2.0, 1.5),
+                (Peak, 125.0, 1.0, 1.5),
+                (Peak, 250.0, 0.0, 1.5),
+                (Peak, 500.0, -1.0, 1.5),
+                (Peak, 1000.0, -2.0, 1.5),
+                (Peak, 2000.0, 0.0, 1.5),
+                (Peak, 4000.0, 2.0, 1.5),
+                (Peak, 8000.0, 3.0, 1.5),
+                (Peak, 16_000.0, 3.0, 1.5),
+            ]),
         ),
         preset(
             "bass",
             "베이스 부스트",
             music,
-            "중역을 흐리지 않고 저역만 올립니다",
-            Profile::octaves([6.0, 5.0, 3.0, -0.5, -1.0, 0.0, 0.0, 0.0, 0.5, 1.0]),
+            "저음을 크게 올립니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "vocal",
             "보컬",
             music,
-            "목소리의 존재감을 살립니다",
-            Profile::octaves([-2.0, -1.5, -1.0, -1.0, 0.5, 2.0, 3.0, 2.5, 0.5, 0.5]),
+            "목소리를 앞으로 냅니다 · SteelSeries Sonar",
+            bands(&[]),
+        ),
+        preset(
+            "pop",
+            "팝",
+            music,
+            "중음을 두텁게 합니다 · Winamp",
+            winamp([-1.5, 2.0, 2.5, 3.0, 2.0, -0.5, -1.5, -1.5]),
+        ),
+        preset(
+            "kpop",
+            "케이팝",
+            music,
+            "저음과 목소리를 살짝 올립니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "rock",
             "록",
             music,
-            "드럼과 기타의 양 끝을 강조합니다",
-            Profile::octaves([3.5, 3.0, 1.5, -0.5, -1.5, -0.5, 1.5, 2.5, 3.0, 2.5]),
+            "중음을 줄이고 양 끝을 강조합니다 · Winamp",
+            winamp([4.5, 3.5, -3.5, -4.0, -1.5, 1.0, 4.5, 6.5]),
         ),
         preset(
             "electronic",
             "일렉트로닉",
             music,
-            "서브 베이스와 고역의 선명도를 올립니다",
-            Profile::octaves([5.0, 4.5, 1.5, -1.0, -2.0, 0.0, 0.5, 1.5, 3.0, 4.0]),
+            "킥과 고음을 강조합니다 · Winamp의 Techno",
+            winamp([4.5, 3.5, -0.5, -2.5, -2.5, -1.0, 4.5, 5.5]),
+        ),
+        preset(
+            "dance",
+            "댄스",
+            music,
+            "저음을 올리고 고음을 줄입니다 · Winamp",
+            winamp([6.0, 3.5, 0.0, -0.5, 0.0, -3.0, -4.0, -2.0]),
         ),
         preset(
             "hiphop",
             "힙합",
             music,
-            "킥과 베이스에 무게를 싣습니다",
-            Profile::octaves([5.0, 5.0, 3.0, 1.0, -1.0, -0.5, 1.0, 0.5, 1.5, 2.0]),
+            "킥과 베이스에 무게를 싣습니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "acoustic",
-            "어쿠스틱·재즈",
+            "재즈",
             music,
-            "악기의 질감과 공기감을 살립니다",
-            Profile::octaves([1.5, 1.5, 2.0, 1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 1.5]),
+            "저음을 살짝 올려 따뜻하게 합니다 · SteelSeries Sonar",
+            bands(&[]),
         ),
         preset(
             "classical",
             "클래식",
             music,
-            "과장 없이 홀의 저역과 고역을 보탭니다",
-            Profile::octaves([2.0, 1.5, 0.5, 0.0, 0.0, 0.0, -0.5, -0.5, 1.0, 2.0]),
+            "고음을 부드럽게 줄입니다 · Winamp",
+            winamp([0.0, 0.0, 0.0, 0.0, 0.0, 0.5, -4.5, -5.0]),
+        ),
+        preset(
+            "live",
+            "라이브",
+            music,
+            "깊은 저음을 줄이고 중음을 올립니다 · Winamp",
+            winamp([-3.5, -0.5, 2.0, 1.5, 2.5, 3.0, 1.0, 1.5]),
         ),
     ]
 }
@@ -403,6 +372,33 @@ mod tests {
                     .iter()
                     .all(|o| o.id != p.id && o.name != p.name)
             );
+        }
+    }
+
+    #[test]
+    fn winamp_presets_follow_the_original_curve() {
+        const FREQS: [f32; 10] = [
+            60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12_000.0, 14_000.0, 16_000.0,
+        ];
+        // From 1 to 64 with 0 dB at 33, as in Winamp's files.
+        let originals = [
+            ("rock", [45, 40, 23, 19, 26, 39, 47, 50, 50, 50]),
+            ("pop", [29, 40, 44, 45, 41, 30, 28, 28, 29, 29]),
+            ("electronic", [45, 42, 33, 23, 24, 33, 45, 48, 48, 47]),
+            ("classical", [33, 33, 33, 33, 33, 33, 20, 20, 20, 16]),
+            ("live", [24, 33, 39, 41, 42, 42, 39, 37, 37, 36]),
+        ];
+        let library = PresetLibrary::default();
+        for (id, points) in originals {
+            let profile = &library.get(&format!("factory.{id}")).unwrap().profile;
+            for (freq, point) in FREQS.into_iter().zip(points) {
+                let wanted = (point as f32 - 33.0) / 31.0 * 12.0;
+                let curve = profile.response_db(freq, 48_000.0);
+                assert!(
+                    (curve - wanted).abs() < 1.7,
+                    "{id} {freq}: {curve} {wanted}"
+                );
+            }
         }
     }
 
