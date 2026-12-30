@@ -32,7 +32,6 @@ pub struct Setup<'a> {
 
 pub struct Apo {
     config_dir: PathBuf,
-    #[cfg_attr(not(windows), allow(dead_code))]
     install_dir: PathBuf,
     written: Option<String>,
 }
@@ -67,14 +66,18 @@ impl Apo {
         if self.written.as_ref() == Some(&body) {
             return Ok(());
         }
-        // Equalizer APO may be reading the previous version.
-        let own = self.config_dir.join(OWN_FILE);
-        patiently(|| fs::write(&own, format!("{HEADER}{body}")))?;
+        self.write_own(&body)?;
         if !body.is_empty() {
             self.ensure_included()?;
         }
         self.written = Some(body);
         Ok(())
+    }
+
+    fn write_own(&self, body: &str) -> io::Result<()> {
+        // Equalizer APO may be reading the previous version.
+        let own = self.config_dir.join(OWN_FILE);
+        patiently(|| fs::write(&own, format!("{HEADER}{body}")))
     }
 
     /// Bypasses the equalizer if this app ever set it up.
@@ -89,17 +92,37 @@ impl Apo {
     /// Repairs the setup if another program has changed it, and returns how many
     /// commands of others apply on top of it.
     pub fn verify(&mut self) -> io::Result<usize> {
-        if let Some(body) = &self.written
-            && !body.is_empty()
-        {
-            self.ensure_included()?;
+        if let Err(e) = self.repair() {
+            // The next `apply` has to try again.
+            self.written = None;
+            return Err(e);
         }
         let content = fs::read(self.config_dir.join(MAIN_FILE))?;
         Ok(foreign_commands(&String::from_utf8_lossy(&content)))
     }
 
+    fn repair(&self) -> io::Result<()> {
+        let Some(body) = self.written.as_ref().filter(|body| !body.is_empty()) else {
+            return Ok(());
+        };
+        // With the header it is from this app, maybe run by another user of the
+        // computer. Two of them must not take turns.
+        let own = patiently(|| fs::read(self.config_dir.join(OWN_FILE)));
+        let is_ours = match own {
+            Ok(content) => content.starts_with(HEADER.as_bytes()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        if !is_ours {
+            self.write_own(body)?;
+        }
+        self.ensure_included()
+    }
+
     fn ensure_included(&self) -> io::Result<()> {
         let main = self.config_dir.join(MAIN_FILE);
+        // Replacing a link would cut it off from the file that the user edits.
+        let main = fs::canonicalize(&main).unwrap_or(main);
         let content = match fs::read(&main) {
             Ok(content) => content,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -115,16 +138,12 @@ impl Apo {
         write_file(&main, &updated)
     }
 
-    /// Opens the tool that installs Equalizer APO on devices. Windows asks the
-    /// user for administrator rights.
-    #[cfg(windows)]
-    pub fn open_device_selector(&self) -> io::Result<()> {
-        let tool = ["DeviceSelector.exe", "Configurator.exe"]
+    /// The tool that installs Equalizer APO on devices.
+    pub fn device_selector(&self) -> Option<PathBuf> {
+        ["DeviceSelector.exe", "Configurator.exe"]
             .into_iter()
             .map(|name| self.install_dir.join(name))
             .find(|path| path.is_file())
-            .ok_or(io::ErrorKind::NotFound)?;
-        crate::wasapi::shell_open(&tool.to_string_lossy())
     }
 }
 
@@ -252,7 +271,7 @@ fn foreign_commands(config: &str) -> usize {
                 .trim_start_matches('\u{feff}')
                 .trim()
                 .to_ascii_lowercase();
-            let is_ours = name == "include" && INCLUDE.ends_with(value.trim());
+            let is_ours = name == "include" && value.trim().eq_ignore_ascii_case(OWN_FILE);
             !name.is_empty()
                 && !name.starts_with('#')
                 && !HARMLESS.contains(&name.as_str())
@@ -438,5 +457,57 @@ mod tests {
             foreign_commands("# Preamp: -9 dB\nInclude: rust-eq.txt\nIf: 1\n"),
             0
         );
+        // The end of our name is not our name.
+        assert_eq!(foreign_commands("Include: eq.txt\nInclude: txt\n"), 2);
+    }
+
+    #[test]
+    fn a_lost_or_foreign_file_of_ours_comes_back() {
+        let (mut apo, dir) = setup("own", b"");
+        let own = dir.join(OWN_FILE);
+        // Nothing to repair before there was a setup.
+        apo.verify().unwrap();
+        assert!(!own.exists());
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        let written = fs::read_to_string(&own).unwrap();
+        fs::remove_file(&own).unwrap();
+        apo.verify().unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), written);
+        fs::write(&own, "Preamp: -30 dB\n").unwrap();
+        apo.verify().unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), written);
+        // The app of another user is left alone.
+        let other = format!("{HEADER}Preamp: -3 dB\n");
+        fs::write(&own, &other).unwrap();
+        apo.verify().unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), other);
+    }
+
+    #[test]
+    fn a_failed_repair_is_tried_again() {
+        let (mut apo, dir) = setup("again", b"");
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        fs::write(dir.join(MAIN_FILE), b"\xff\xfeP\0").unwrap();
+        assert!(apo.verify().is_err());
+        assert!(apo.apply(&eq(&Profile::flat())).is_err());
+        fs::write(dir.join(MAIN_FILE), b"").unwrap();
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        assert!(
+            fs::read(dir.join(MAIN_FILE))
+                .unwrap()
+                .starts_with(INCLUDE.as_bytes())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_a_link() {
+        let (mut apo, dir) = setup("link", b"");
+        let (main, real) = (dir.join(MAIN_FILE), dir.join("real.txt"));
+        fs::rename(&main, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &main).unwrap();
+        apo.apply(&eq(&Profile::flat())).unwrap();
+        assert!(main.is_symlink());
+        assert!(fs::read(real).unwrap().starts_with(INCLUDE.as_bytes()));
     }
 }
