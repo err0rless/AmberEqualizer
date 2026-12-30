@@ -164,18 +164,25 @@ mod x86 {
     use super::*;
 
     /// The numbers are how many rows of one to four vectors fit into the registers.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has the features. The rest is the contract of the generic function.
     macro_rules! versions {
         ($features:literal, $vector:ty, [$($rows:literal),*], $run:ident, $row:ident, $unpack:ident) => {
             #[target_feature(enable = $features)]
             pub(super) unsafe fn $run(layer: &Linear, inputs: Range<usize>, x: &[f32], y: &mut [f32]) {
+                // SAFETY: the caller keeps the contract, the features are on.
                 unsafe { run::<$vector, $($rows),*>(layer, inputs, x, y) }
             }
             #[target_feature(enable = $features)]
             pub(super) unsafe fn $row(layer: &Linear, weights: &[f32], first: bool, x: &[f32], y: &mut [f32]) {
+                // SAFETY: as above.
                 unsafe { row::<$vector, f32>(layer, weights, 4 * <$vector>::LANES * x.len(), first, x, y) }
             }
             #[target_feature(enable = $features)]
             pub(super) unsafe fn $unpack(from: &[u16], to: *mut f32) {
+                // SAFETY: as above.
                 unsafe { unpack_with::<$vector>(from, to) }
             }
         };
@@ -198,15 +205,24 @@ mod x86 {
     );
 }
 
+/// # Safety
+///
+/// `to` is valid for as many numbers as `from` has. See also [`Vector`].
 #[inline(always)]
 unsafe fn unpack_with<V: Vector>(from: &[u16], to: *mut f32) {
     for (i, from) in from.chunks_exact(V::LANES).enumerate() {
+        // SAFETY: `from` is one whole vector, and there is room for it in `to`.
         unsafe { V::load_half(from.as_ptr()).store(to.add(i * V::LANES)) };
     }
 }
 
 /// Matrix product of some inputs with all their weights. `R1` to `R4` are the rows
 /// that are computed together if a panel has one to four vectors in use.
+///
+/// # Safety
+///
+/// The sizes are those that [`Linear::run_part`] checks, and the layer was made for
+/// panels of four of these vectors. See also [`Vector`].
 #[inline(always)]
 unsafe fn run<V: Vector, const R1: usize, const R2: usize, const R3: usize, const R4: usize>(
     layer: &Linear,
@@ -225,6 +241,8 @@ unsafe fn run<V: Vector, const R1: usize, const R2: usize, const R3: usize, cons
     let all = layer.weights.chunks_exact(panel * layer.inputs);
     if rows == 1 {
         let weights = &layer.weights[inputs.start * panel..];
+        // SAFETY: the contract is the same. From one panel to the next it is as far as in
+        // all weights, of which these leave out the first inputs.
         return unsafe { row::<V, u16>(layer, weights, panel * layer.inputs, first, x, y) };
     }
     #[repr(align(64))]
@@ -241,6 +259,8 @@ unsafe fn run<V: Vector, const R1: usize, const R2: usize, const R3: usize, cons
             width,
             bias: first.then(|| layer.bias[start..].as_ptr()),
         };
+        // SAFETY: `y` has `rows` rows and the panel starts within the first one. `space`
+        // is only used if all weights of the panel fit, and is written before it is read.
         unsafe {
             let y = y.as_mut_ptr().add(start);
             if rows >= MANY && weights.len() <= SPACE {
@@ -255,6 +275,13 @@ unsafe fn run<V: Vector, const R1: usize, const R2: usize, const R3: usize, cons
 }
 
 /// What is the same for all rows of one panel.
+///
+/// # Safety
+///
+/// For all functions `weights` is valid for `inputs` rows of `panel` numbers, `x` for
+/// `inputs` numbers for every row, and `y` for `width` numbers in every row, which are
+/// `outputs` apart. `bias` is valid for a panel. `width` is at most `panel`, and that is
+/// four vectors. See also [`Vector`].
 struct Job {
     inputs: usize,
     /// Distance between the rows of the output.
@@ -282,6 +309,7 @@ impl Job {
         y: *mut f32,
         rows: usize,
     ) {
+        // SAFETY: the contract is the same, and `width` fits into so many vectors.
         unsafe {
             match self.width.div_ceil(V::LANES) {
                 1 => self.rows::<V, W, 1, R1>(weights, x, y, rows),
@@ -303,6 +331,7 @@ impl Job {
         let mut row = 0;
         while row < rows {
             let left = rows - row;
+            // SAFETY: no block has more rows than there are left.
             unsafe {
                 let (x, y) = (x.add(row * self.inputs), y.add(row * self.outputs));
                 if left >= ROWS {
@@ -327,6 +356,8 @@ impl Job {
         x: *const f32,
         y: *mut f32,
     ) {
+        // SAFETY: `N` vectors are at most a panel, so every access stays in the ranges of
+        // the contract.
         unsafe {
             let mut sum: [[V; N]; ROWS] = std::array::from_fn(|r| match self.bias {
                 Some(bias) => std::array::from_fn(|v| V::load(bias.add(v * V::LANES))),
@@ -351,6 +382,13 @@ impl Job {
 
 /// A single row. `stride` is the distance from one panel of the weights to the next.
 /// More panels at once keep the processor busy while it waits for the sums.
+///
+/// # Safety
+///
+/// `weights` has a row of a panel for every number in `x`, for each panel of the layer,
+/// and these are `stride` apart.
+/// `y` has the outputs of the layer, which was made for panels of four of these vectors.
+/// See also [`Vector`].
 #[inline(always)]
 unsafe fn row<V: Vector, W: Weight>(
     layer: &Linear,
@@ -366,6 +404,7 @@ unsafe fn row<V: Vector, W: Weight>(
     while p < panels {
         let start = p * panel;
         let bias = first.then(|| layer.bias[start..].as_ptr());
+        // SAFETY: it computes no more panels than there are left.
         p += unsafe {
             let weights = weights.as_ptr().add(p * stride);
             let y = y.as_mut_ptr().add(start);
@@ -384,6 +423,11 @@ unsafe fn row<V: Vector, W: Weight>(
 const AHEAD: usize = 32;
 
 /// Returns the number of panels.
+///
+/// # Safety
+///
+/// As for [`row`], but the pointers start at the first of `P` panels, and `y` is valid
+/// for `width` numbers, which reach into the last of them.
 #[inline(always)]
 unsafe fn panels_of_row<V: Vector, W: Weight, const P: usize>(
     weights: *const W,
@@ -395,6 +439,8 @@ unsafe fn panels_of_row<V: Vector, W: Weight, const P: usize>(
 ) -> usize {
     let panel = 4 * V::LANES;
     let width = |p: usize| panel.min(width - p * panel);
+    // SAFETY: all panels are within the contract, and `width` cuts off what the last one
+    // has too much. Nothing is read from the addresses to prefetch.
     unsafe {
         let mut sum: [[V; 4]; P] = std::array::from_fn(|p| match bias {
             Some(bias) => std::array::from_fn(|v| V::load(bias.add(p * panel + v * V::LANES))),

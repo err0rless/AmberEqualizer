@@ -1,5 +1,9 @@
 //! The registers of every instruction set, and numbers with half precision.
 
+/// # Safety
+///
+/// All functions need a CPU with the instruction set of the vector. Pointers have to
+/// be valid for `LANES` numbers, but may have any alignment.
 pub(super) trait Vector: Copy {
     const LANES: usize;
     /// Reads half precision numbers.
@@ -15,6 +19,10 @@ pub(super) trait Vector: Copy {
 }
 
 /// A number as it is stored in the weights.
+///
+/// # Safety
+///
+/// `load` needs the same as that of [`Vector`].
 pub(super) trait Weight: Copy {
     /// The weights are more than the nearest cache can hold.
     const FAR: bool;
@@ -25,6 +33,7 @@ impl Weight for u16 {
     const FAR: bool = true;
     #[inline(always)]
     unsafe fn load<V: Vector>(from: *const Self) -> V {
+        // SAFETY: the caller keeps the contract of the trait.
         unsafe { V::load_half(from) }
     }
 }
@@ -33,6 +42,7 @@ impl Weight for f32 {
     const FAR: bool = false;
     #[inline(always)]
     unsafe fn load<V: Vector>(from: *const Self) -> V {
+        // SAFETY: the caller keeps the contract of the trait.
         unsafe { V::load(from) }
     }
 }
@@ -45,14 +55,17 @@ impl Vector for [f32; 4] {
     }
     #[inline(always)]
     unsafe fn load_half(from: *const u16) -> Self {
+        // SAFETY: the caller keeps the contract of the trait.
         std::array::from_fn(|i| half_to_single(unsafe { *from.add(i) }))
     }
     #[inline(always)]
     unsafe fn load(from: *const f32) -> Self {
+        // SAFETY: the caller keeps the contract of the trait.
         unsafe { from.cast::<Self>().read_unaligned() }
     }
     #[inline(always)]
     unsafe fn store(self, to: *mut f32) {
+        // SAFETY: the caller keeps the contract of the trait.
         unsafe { to.cast::<Self>().write_unaligned(self) }
     }
     #[inline(always)]
@@ -71,26 +84,32 @@ mod x86 {
         const LANES: usize = 16;
         #[inline(always)]
         unsafe fn splat(x: f32) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm512_set1_ps(x) }
         }
         #[inline(always)]
         unsafe fn prefetch(from: *const u8) {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm_prefetch::<_MM_HINT_T0>(from.cast()) }
         }
         #[inline(always)]
         unsafe fn load_half(from: *const u16) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm512_cvtph_ps(_mm256_loadu_si256(from.cast())) }
         }
         #[inline(always)]
         unsafe fn load(from: *const f32) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm512_loadu_ps(from) }
         }
         #[inline(always)]
         unsafe fn store(self, to: *mut f32) {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm512_storeu_ps(to, self) }
         }
         #[inline(always)]
         unsafe fn add_product(self, a: Self, b: Self) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm512_fmadd_ps(a, b, self) }
         }
     }
@@ -99,26 +118,32 @@ mod x86 {
         const LANES: usize = 8;
         #[inline(always)]
         unsafe fn splat(x: f32) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm256_set1_ps(x) }
         }
         #[inline(always)]
         unsafe fn prefetch(from: *const u8) {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm_prefetch::<_MM_HINT_T0>(from.cast()) }
         }
         #[inline(always)]
         unsafe fn load_half(from: *const u16) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm256_cvtph_ps(_mm_loadu_si128(from.cast())) }
         }
         #[inline(always)]
         unsafe fn load(from: *const f32) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm256_loadu_ps(from) }
         }
         #[inline(always)]
         unsafe fn store(self, to: *mut f32) {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm256_storeu_ps(to, self) }
         }
         #[inline(always)]
         unsafe fn add_product(self, a: Self, b: Self) -> Self {
+            // SAFETY: the caller keeps the contract of the trait.
             unsafe { _mm256_fmadd_ps(a, b, self) }
         }
     }
@@ -127,11 +152,19 @@ mod x86 {
 /// Longest panel.
 const WIDEST: usize = 64;
 
+/// Reads `width` numbers and fills up with zeros.
+///
+/// # Safety
+///
+/// `from` is valid for `width` numbers, and these are at most `N` vectors. See also
+/// [`Vector`].
 #[inline(always)]
 pub(super) unsafe fn load_part<V: Vector, const N: usize>(
     from: *const f32,
     width: usize,
 ) -> [V; N] {
+    // SAFETY: either all vectors are in the range, or they come from `all`, which has
+    // room for the longest panel.
     unsafe {
         if width == N * V::LANES {
             return std::array::from_fn(|v| V::load(from.add(v * V::LANES)));
@@ -142,8 +175,15 @@ pub(super) unsafe fn load_part<V: Vector, const N: usize>(
     }
 }
 
+/// Writes the first `width` numbers.
+///
+/// # Safety
+///
+/// `to` is valid for `width` numbers, and these are at most `N` vectors. See also
+/// [`Vector`].
 #[inline(always)]
 pub(super) unsafe fn store_part<V: Vector, const N: usize>(x: &[V; N], to: *mut f32, width: usize) {
+    // SAFETY: as in `load_part`.
     unsafe {
         if width == N * V::LANES {
             for (v, x) in x.iter().enumerate() {

@@ -1,3 +1,5 @@
+//! Boosting of quiet sounds.
+
 use crate::envelope::Envelope;
 use crate::gain_to_db;
 

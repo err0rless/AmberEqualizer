@@ -21,6 +21,7 @@ pub(super) fn isa() -> Isa {
     *ISA.get_or_init(|| {
         #[cfg(target_arch = "x86_64")]
         {
+            // Every CPU with AVX-512 has AVX2, FMA and F16C as well.
             if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512dq") {
                 return Isa::Avx512;
             }

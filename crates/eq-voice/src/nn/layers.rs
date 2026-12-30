@@ -1,3 +1,5 @@
+//! Layers built from matrix products and kernels.
+
 use super::{Aligned, Linear, Weights, kernels};
 
 /// Normalisation to zero mean and unit variance with a learned scale and bias

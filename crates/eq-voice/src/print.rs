@@ -1,3 +1,5 @@
+//! The voice print and how it is stored.
+
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

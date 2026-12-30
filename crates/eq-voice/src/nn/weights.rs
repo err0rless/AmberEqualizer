@@ -1,3 +1,5 @@
+//! Reads the files with the trained models.
+
 use std::collections::HashMap;
 
 use super::{Linear, vector::half_to_single};

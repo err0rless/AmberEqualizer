@@ -1,3 +1,5 @@
+//! What the user can set: bands, their ranges and what follows from them.
+
 use serde::{Deserialize, Serialize};
 
 use crate::Coeffs;

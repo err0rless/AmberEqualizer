@@ -1,3 +1,5 @@
+//! The spectrum that is drawn behind the curve.
+
 use std::sync::Arc;
 
 use realfft::num_complex::Complex;

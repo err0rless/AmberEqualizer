@@ -1,3 +1,5 @@
+//! The filters that every band consists of: their design, curve and state.
+
 use std::f64::consts::PI;
 
 use crate::{Band, FilterKind};

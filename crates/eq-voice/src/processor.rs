@@ -1,3 +1,5 @@
+//! The whole way of a microphone signal, live or for a recording.
+
 use realfft::num_complex::Complex32;
 
 use crate::{

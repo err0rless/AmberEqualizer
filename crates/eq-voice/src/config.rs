@@ -1,3 +1,5 @@
+//! The settings of the microphone.
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{VoicePrint, finisher::BACKGROUND_DB};

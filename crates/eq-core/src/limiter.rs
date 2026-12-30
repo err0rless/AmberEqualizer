@@ -1,3 +1,5 @@
+//! The last step of the output: nothing gets louder than full scale.
+
 use std::collections::VecDeque;
 
 /// Stereo linked look-ahead peak limiter.

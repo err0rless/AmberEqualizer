@@ -1,3 +1,5 @@
+//! Judges the signal of a microphone, to suggest settings that would help.
+
 use realfft::num_complex::Complex32;
 
 use crate::{

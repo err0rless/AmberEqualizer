@@ -1,3 +1,5 @@
+//! Collects speech of the user until it is enough for a voice print.
+
 use realfft::num_complex::Complex32;
 
 use crate::{

@@ -33,10 +33,11 @@ macro_rules! kernel {
                 generic::<true>($($arg),*)
             }
             match isa() {
-                // SAFETY: `isa` has checked that the CPU has these features.
                 #[cfg(target_arch = "x86_64")]
+                // SAFETY: `isa` has checked that the CPU has these features.
                 Isa::Avx512 => unsafe { avx512($($arg),*) },
                 #[cfg(target_arch = "x86_64")]
+                // SAFETY: as above.
                 Isa::Avx2 => unsafe { avx2($($arg),*) },
                 Isa::Base => generic::<false>($($arg),*),
             }
@@ -325,18 +326,29 @@ pub(crate) fn add_weighted(y: &mut [f32], width: usize, weights: &[f32], rows: &
     }
 }
 
+/// # Safety
+///
+/// The CPU has the features. The rest is the contract of [`add_weighted_with`].
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512dq,avx2,fma")]
 unsafe fn add_weighted_avx512(y: &mut [f32], width: usize, weights: &[f32], rows: &[f32]) {
+    // SAFETY: the caller keeps the contract, the features are on.
     unsafe { add_weighted_with::<std::arch::x86_64::__m512>(y, width, weights, rows) }
 }
 
+/// # Safety
+///
+/// As for [`add_weighted_avx512`].
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma,f16c")]
 unsafe fn add_weighted_avx2(y: &mut [f32], width: usize, weights: &[f32], rows: &[f32]) {
+    // SAFETY: the caller keeps the contract, the features are on.
     unsafe { add_weighted_with::<std::arch::x86_64::__m256>(y, width, weights, rows) }
 }
 
+/// # Safety
+///
+/// The sizes are those that [`add_weighted`] checks. See also [`Vector`].
 #[inline(always)]
 unsafe fn add_weighted_with<V: Vector>(y: &mut [f32], width: usize, weights: &[f32], rows: &[f32]) {
     let sums = y.len() / width;
@@ -348,6 +360,7 @@ unsafe fn add_weighted_with<V: Vector>(y: &mut [f32], width: usize, weights: &[f
         let rows = rows[sum * count * width..].as_ptr();
         // About eight vectors at once keep the processor busy while it waits for the
         // sums.
+        // SAFETY: no call has more sums than there are left.
         unsafe {
             if sums - sum >= 8 && width == V::LANES {
                 weighted_columns::<V, 8, 1>(y, width, count, weights, rows);
@@ -364,6 +377,12 @@ unsafe fn add_weighted_with<V: Vector>(y: &mut [f32], width: usize, weights: &[f
 }
 
 /// All columns of `S` sums, with up to `N` vectors at once.
+///
+/// # Safety
+///
+/// `y` is valid for `S` rows of `width`, `weights` for `S` times `count` numbers and
+/// `rows` for a row of `width` for each of them. `width` consists of whole vectors. See
+/// also [`Vector`].
 #[inline(always)]
 unsafe fn weighted_columns<V: Vector, const S: usize, const N: usize>(
     y: *mut f32,
@@ -374,6 +393,7 @@ unsafe fn weighted_columns<V: Vector, const S: usize, const N: usize>(
 ) {
     let mut at = 0;
     while at < width {
+        // SAFETY: no block has more vectors than there are left in a row.
         unsafe {
             let (y, rows) = (y.add(at), rows.add(at));
             let left = (width - at) / V::LANES;
@@ -394,6 +414,11 @@ unsafe fn weighted_columns<V: Vector, const S: usize, const N: usize>(
 }
 
 /// Returns the number of vectors.
+///
+/// # Safety
+///
+/// As for [`weighted_columns`], but the pointers start `N` vectors or more before the
+/// end of a row.
 #[inline(always)]
 unsafe fn weighted_block<V: Vector, const S: usize, const N: usize>(
     y: *mut f32,
@@ -402,6 +427,8 @@ unsafe fn weighted_block<V: Vector, const S: usize, const N: usize>(
     weights: *const f32,
     rows: *const f32,
 ) -> usize {
+    // SAFETY: every access is in one of the `S` rows of `y`, or the `S` times `count` rows
+    // of `rows`, and at most `N` vectors behind the start.
     unsafe {
         let mut sum: [[V; N]; S] = std::array::from_fn(|s| {
             std::array::from_fn(|v| V::load(y.add(s * width + v * V::LANES)))

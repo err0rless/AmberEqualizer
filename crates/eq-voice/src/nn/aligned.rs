@@ -1,3 +1,5 @@
+//! Memory for vector code.
+
 use std::ops::{Deref, DerefMut};
 
 /// Numbers that start at a cache line: reading a vector that lies across two lines

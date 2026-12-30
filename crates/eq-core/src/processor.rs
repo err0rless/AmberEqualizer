@@ -1,3 +1,6 @@
+//! Equalizing in real time: everything that a profile describes, or only its dynamic
+//! bands.
+
 use crate::biquad::Delay;
 use crate::detector::{Detector, level_db};
 use crate::{

@@ -1,3 +1,5 @@
+//! Connects two devices whose clocks do not run at the same speed.
+
 use std::f64::consts::PI;
 
 const TAPS: usize = 48;

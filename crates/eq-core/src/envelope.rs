@@ -1,3 +1,5 @@
+//! Measures how loud a sound is right now.
+
 /// Follows the mean power of a sound, quickly upwards and slowly downwards.
 #[derive(Clone, Copy)]
 pub(crate) struct Envelope {
