@@ -421,7 +421,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
 }
 
 /// Name, purpose, and author with the licence.
-const CREDITS: [[&str; 3]; 4] = [
+const CREDITS: [[&str; 3]; 6] = [
     ["DPDFNet", "소음 제거", "Ceva, Apache 2.0 (16비트로 변환)"],
     [
         "VoxLock Attunz A35",
@@ -433,14 +433,25 @@ const CREDITS: [[&str; 3]; 4] = [
         "목소리 구분",
         "WeSpeaker, CC BY 4.0 (8비트로 변환)",
     ],
+    [
+        "Webamp",
+        "Winamp 프리셋 값",
+        "Jordan Eldredge, MIT (github.com/captbaritone/webamp)",
+    ],
+    [
+        "EasyEffects-Presets",
+        "퍼펙트 EQ 값 (Ziyad Nazem)",
+        "Matteo Iervasi, MIT (github.com/JackHack96/EasyEffects-Presets)",
+    ],
     ["Pretendard", "글꼴", "Kil Hyung-jin, SIL OFL 1.1"],
 ];
 
 /// The licences ask to pass on these texts together with the program.
-const LICENSES: [&str; 4] = [
+const LICENSES: [&str; 5] = [
     include_str!("../../../eq-voice/models/README.md"),
     include_str!("../../../eq-voice/models/NOTICE-VOXLOCK-ATTUNZ"),
     include_str!("../../../eq-voice/models/LICENSE-APACHE-2.0"),
+    include_str!("../../assets/LICENSE-PRESETS.txt"),
     include_str!("../../assets/fonts/LICENSE.txt"),
 ];
 
