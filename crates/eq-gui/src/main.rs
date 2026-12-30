@@ -21,6 +21,7 @@ mod theme;
 #[cfg(windows)]
 mod tray;
 mod ui;
+mod updates;
 mod voice;
 
 use std::path::PathBuf;

@@ -23,6 +23,8 @@ pub mod file;
 #[cfg(windows)]
 mod installer;
 #[cfg(windows)]
+pub mod internet;
+#[cfg(windows)]
 mod keys;
 mod mic;
 #[cfg(windows)]

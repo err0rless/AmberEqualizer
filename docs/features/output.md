@@ -7,7 +7,7 @@
 
 ## Installing Equalizer APO
 
-If it is missing, the output and microphone dialogs offer 'Install' ([installer.rs](../../crates/eq-audio/src/installer.rs), [app/installation.rs](../../crates/eq-gui/src/app/installation.rs)). This is the only connection to the internet that the app makes, and only after this click.
+If it is missing, the output and microphone dialogs offer 'Install' ([installer.rs](../../crates/eq-audio/src/installer.rs), [app/installation.rs](../../crates/eq-gui/src/app/installation.rs)). The app downloads it only after this click. The only other connection to the internet is the one that [looks for a new version](background.md#new-versions).
 
 1. Downloads the official installer from SourceForge. The version, size and SHA-256 are fixed in `installer.rs`, so a changed file is refused. For a new version, update all of them and run the hardware test `the_official_installer`.
 2. Checks the file while nobody else can write to it, and runs it as administrator with `/S`, which skips its pages.

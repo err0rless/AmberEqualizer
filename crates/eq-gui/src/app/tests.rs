@@ -19,6 +19,7 @@ mod presets;
 mod screen;
 mod setup;
 mod sound;
+mod updates;
 mod volume;
 
 use std::cell::RefCell;

@@ -102,6 +102,8 @@ pub struct Session {
     /// The user has been told where the app is then.
     pub tray_explained: bool,
     pub logo: Logo,
+    /// Asks once a day whether there is a newer version.
+    pub looks_for_updates: bool,
     /// The one of Windows if the user has not chosen any.
     pub language: Option<Language>,
 }
@@ -122,6 +124,7 @@ impl Default for Session {
             close_to_tray: true,
             tray_explained: false,
             logo: Logo::default(),
+            looks_for_updates: true,
             language: None,
         }
     }

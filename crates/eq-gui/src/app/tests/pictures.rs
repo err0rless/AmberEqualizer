@@ -32,6 +32,7 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     devices.for_each(|d| d.has_apo = true);
                 }
                 "muted" => b.log.borrow_mut().key_status.is_muted = true,
+                "update" => b.log.borrow_mut().latest_version = Some(1000),
                 "missing" => b.apo_installed = false,
                 // These show once 'Install' was clicked.
                 "downloading" => {

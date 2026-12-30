@@ -3,6 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use eframe::egui::{ColorImage, Vec2};
 use eq_audio::apo::Setup;
@@ -99,6 +100,11 @@ pub trait Backend {
     fn facts(&self) -> Result<Facts, String>;
     fn open_apo_device_selector(&self) -> io::Result<()>;
     fn open_apo_website(&self) -> io::Result<()>;
+    /// Where a newer version of this app can be downloaded.
+    fn open_releases(&self) -> io::Result<()>;
+    /// Asks for the number of the latest version of this app. The answer has none if that
+    /// was not possible.
+    fn ask_for_version(&self) -> Receiver<Option<u32>>;
     fn open_sound_settings(&self) -> io::Result<()>;
     /// Makes the output or microphone with this endpoint id the default of Windows.
     fn set_default_device(&mut self, id: &str) -> io::Result<()>;

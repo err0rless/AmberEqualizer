@@ -35,7 +35,7 @@ Average of 188 noisy English recordings. Higher is better.
 - **One key to mute.** The Pause key mutes your microphone in all apps, even while you play, and a short sound confirms it. You can choose another key, and record your own sound.
 - **Light or best quality.** The light mode uses about a third of the CPU for noise removal and sounds nearly the same.
 - **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
-- **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file, except a sound you record for the mute key. It only goes online to download Equalizer APO, when you press **Install**. If you enroll your voice, a voice print is stored on your PC until you delete it.
+- **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file, except a sound you record for the mute key. It only goes online to download Equalizer APO when you press **Install**, and once a day to read the number of the latest version from GitHub, which you can turn off. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
 Processing adds about 40 ms on a 48 kHz microphone.
 

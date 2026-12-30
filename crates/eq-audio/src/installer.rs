@@ -7,18 +7,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
-use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use eq_core::tr;
 use windows::Win32::Foundation::{ERROR_CANCELLED, WAIT_TIMEOUT};
-use windows::Win32::Networking::WinHttp::{
-    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts,
-};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -32,11 +25,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Owned, PCWSTR, w};
 
-use crate::InstallStep;
 use crate::sync::{Task, lock};
+use crate::{InstallStep, internet};
 
-const SERVER: PCWSTR = w!("downloads.sourceforge.net");
-const PATH: PCWSTR = w!("/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe");
+const SERVER: &str = "downloads.sourceforge.net";
+const PATH: &str = "/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe";
 const SIZE: usize = 11_980_366;
 /// SHA-256 as SourceForge states it. A new version needs new values here.
 const HASH: [u8; 32] = [
@@ -222,86 +215,13 @@ fn run(path: &Path, quit: &AtomicBool) -> windows::core::Result<Option<u32>> {
     }
 }
 
-/// A handle of WinHTTP.
-struct Internet(*mut core::ffi::c_void);
-
-impl Internet {
-    fn new(handle: *mut core::ffi::c_void) -> io::Result<Self> {
-        if handle.is_null() {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(Self(handle))
-        }
-    }
-}
-
-impl Drop for Internet {
-    fn drop(&mut self) {
-        // SAFETY: we own the handle.
-        let _ = unsafe { WinHttpCloseHandle(self.0) };
-    }
-}
-
 /// Reports the finished part, from 0 to 1. Returns early on `quit`.
 fn download(quit: &AtomicBool, mut report: impl FnMut(f32)) -> io::Result<Vec<u8>> {
-    const TIMEOUT_MS: i32 = 20_000;
-    const OK: u32 = 200;
-    // SAFETY: the strings are constants, the handles are closed after their last use in the
-    // order that WinHTTP asks for, and the buffers are as long as stated.
-    unsafe {
-        let session = Internet::new(WinHttpOpen(
-            w!("AmberEQ"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ))?;
-        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)?;
-        let server = Internet::new(WinHttpConnect(
-            session.0,
-            SERVER,
-            INTERNET_DEFAULT_HTTPS_PORT,
-            0,
-        ))?;
-        // It follows redirections to mirrors, but never to an unencrypted one.
-        let request = Internet::new(WinHttpOpenRequest(
-            server.0,
-            w!("GET"),
-            PATH,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
-        WinHttpReceiveResponse(request.0, ptr::null_mut())?;
-        let mut status = 0u32;
-        WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
-            &mut (size_of::<u32>() as u32),
-            ptr::null_mut(),
-        )?;
-        if status != OK {
-            return Err(io::Error::other(format!("HTTP {status}")));
-        }
-        let mut content = Vec::with_capacity(SIZE);
-        let mut block = vec![0u8; 1 << 16];
-        // Anything longer is not the right file.
-        while !quit.load(Relaxed) && content.len() <= SIZE {
-            let mut read = 0;
-            let buffer = block.as_mut_ptr().cast();
-            WinHttpReadData(request.0, buffer, block.len() as u32, &mut read)?;
-            if read == 0 {
-                break;
-            }
-            content.extend_from_slice(&block[..read as usize]);
-            report(content.len() as f32 / SIZE as f32);
-        }
-        Ok(content)
-    }
+    // Anything longer is not the right file.
+    internet::get(SERVER, PATH, SIZE + 1, |length| {
+        report(length as f32 / SIZE as f32);
+        !quit.load(Relaxed)
+    })
 }
 
 #[cfg(test)]
@@ -331,6 +251,7 @@ mod tests {
         fs::remove_file(&path).unwrap();
 
         // Nobody waits for the rest after a cancellation.
-        assert!(download(&AtomicBool::new(true), |_| ()).unwrap().is_empty());
+        let start = download(&AtomicBool::new(true), |_| ()).unwrap();
+        assert!(start.len() < SIZE / 2);
     }
 }

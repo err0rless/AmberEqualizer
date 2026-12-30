@@ -7,6 +7,7 @@ use eq_audio::{Channel, State};
 use eq_core::tr;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 /// What the UI asked for, visible to tests.
 #[derive(Default)]
@@ -62,6 +63,9 @@ pub struct Log {
     pub install_error: Option<String>,
     /// Someone has installed Equalizer APO since the start.
     pub apo_appeared: bool,
+    /// Of this app, unless there is no internet.
+    pub latest_version: Option<u32>,
+    pub asked_for_version: usize,
 }
 
 pub struct DemoBackend {
@@ -283,6 +287,19 @@ impl Backend for DemoBackend {
     fn open_apo_website(&self) -> io::Result<()> {
         self.log.borrow_mut().opened.push("website");
         Ok(())
+    }
+
+    fn open_releases(&self) -> io::Result<()> {
+        self.log.borrow_mut().opened.push("releases");
+        Ok(())
+    }
+
+    fn ask_for_version(&self) -> Receiver<Option<u32>> {
+        let mut log = self.log.borrow_mut();
+        log.asked_for_version += 1;
+        let (sender, receiver) = mpsc::channel();
+        let _ = sender.send(log.latest_version);
+        receiver
     }
 
     fn open_sound_settings(&self) -> io::Result<()> {

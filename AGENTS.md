@@ -22,7 +22,7 @@ A Windows app that removes noise from the microphone and equalizes games and mus
 | [docs/features/output.md](docs/features/output.md) | The connection to Equalizer APO, relaying, a sound for each device, the plugin DLL, the check |
 | [docs/features/games.md](docs/features/games.md) | Switching by game, measuring a game |
 | [docs/features/volume.md](docs/features/volume.md) | Volume of each program, lowering during calls |
-| [docs/features/background.md](docs/features/background.md) | Tray, automatic start, quitting, shortcuts, language, logo |
+| [docs/features/background.md](docs/features/background.md) | Tray, automatic start, quitting, shortcuts, new versions, language, logo |
 
 [README.md](README.md) introduces the app to its users.
 

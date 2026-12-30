@@ -195,6 +195,19 @@ impl Backend for SystemBackend {
         shell_open("https://sourceforge.net/projects/equalizerapo/")
     }
 
+    fn open_releases(&self) -> io::Result<()> {
+        shell_open(crate::updates::PAGE)
+    }
+
+    fn ask_for_version(&self) -> Receiver<Option<u32>> {
+        let (sender, receiver) = mpsc::channel();
+        // Without a thread the sender is gone, which means no answer.
+        let _ = std::thread::Builder::new()
+            .name("eq-version".into())
+            .spawn(move || sender.send(crate::updates::latest_version()));
+        receiver
+    }
+
     fn open_sound_settings(&self) -> io::Result<()> {
         shell_open("ms-settings:sound")
     }

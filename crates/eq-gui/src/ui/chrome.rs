@@ -40,12 +40,14 @@ pub fn places(window: Rect, tabs: usize) -> [Rect; 3] {
     ]
 }
 
-/// One of them has the accent colour and lies on a drop that flows to it.
+/// One of them has the accent colour and lies on a drop that flows to it. There is
+/// something new in the marked one.
 pub fn tab_bar<T: Copy + PartialEq>(
     ui: &mut Ui,
     rect: Rect,
     current: &mut T,
     tabs: &[(T, Icon, &str)],
+    marked: Option<T>,
 ) {
     let id = Id::new("tab bar");
     glass::panel(ui.painter(), rect, Look::BAR.radius(HEIGHT / 2.0));
@@ -86,6 +88,10 @@ pub fn tab_bar<T: Copy + PartialEq>(
             let at = pos2(x, area.top() + 37.0);
             let font = theme::semibold(11.0);
             text(painter, at, Align2::CENTER_CENTER, name, font, color);
+            if marked == Some(value) {
+                let at = pos2(x + 13.0, area.top() + 10.0);
+                painter.circle_filled(at, 3.5, theme::ACCENT);
+            }
         });
         focus_ring(ui, &response, area.shrink(2.0), radius - 2.0);
         response.on_hover_cursor(CursorIcon::PointingHand);

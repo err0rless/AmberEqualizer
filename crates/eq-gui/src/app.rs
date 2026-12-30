@@ -14,6 +14,7 @@ mod presets;
 mod tests;
 mod toast;
 mod tray;
+mod updates;
 mod views;
 mod volume;
 
@@ -180,6 +181,7 @@ pub struct App {
     /// To choose from in the settings.
     logos: Vec<(Logo, TextureHandle)>,
     check: Check,
+    updates: updates::Updates,
 }
 
 impl App {
@@ -237,6 +239,7 @@ impl App {
             tray: None,
             logos: Vec::new(),
             check: Check::default(),
+            updates: updates::Updates::default(),
             model,
             backend,
         }
@@ -379,6 +382,7 @@ impl App {
         self.update_recordings(ctx);
         self.update_keys(ctx);
         self.update_check();
+        self.look_for_updates(ctx);
         self.update_measuring(ctx);
         if !self.visible {
             // Messages wait until someone can see them.

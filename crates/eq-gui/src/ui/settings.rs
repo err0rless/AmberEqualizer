@@ -21,6 +21,7 @@ use crate::finding::{Finding, Remedy};
 use crate::logo::Logo;
 use crate::model::Session;
 use crate::theme;
+use crate::updates::own_version;
 
 /// Of a logo to choose.
 pub const LOGO_SIZE: f32 = 60.0;
@@ -31,6 +32,8 @@ pub enum Action {
     Autostart(bool),
     Key(Shortcut, Option<HotKey>),
     Language(Language),
+    /// Opens the page with the new version.
+    Update,
     Credits,
 }
 
@@ -46,6 +49,8 @@ pub struct View<'a> {
     /// To switch between.
     pub devices: &'a [Device],
     pub check: CheckView<'a>,
+    /// The number of a newer version.
+    pub update: Option<u32>,
     pub logos: &'a [(Logo, TextureHandle)],
 }
 
@@ -56,6 +61,11 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         tr("설정", "Settings"),
         |_| {},
         |ui| {
+            if let Some(number) = view.update {
+                group(ui, "update", |ui| {
+                    cell(ui, |ui| update(ui, number, &mut action));
+                });
+            }
             group(ui, "check", |ui| check(ui, view, &mut action));
             caption(ui, tr("시작과 종료", "Starting and closing"));
             group(ui, "background", |ui| {
@@ -113,8 +123,18 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                     "The icon pinned to the taskbar changes after you restart your PC.",
                 ),
             );
-            ui.add_space(6.0);
+            caption(ui, &tr!("AmberEQ v{}", "AmberEQ v{}", own_version()));
             group(ui, "about", |ui| {
+                switch_row(
+                    ui,
+                    &mut session.looks_for_updates,
+                    tr("새 버전 확인", "Look for new versions"),
+                    tr(
+                        "하루에 한 번 GitHub에서 최신 버전 번호만 읽습니다. 사용자 정보는 보내지 않고, 자동으로 설치하지도 않습니다.",
+                        "Reads the number of the latest version from GitHub once a day. It sends nothing about you and installs nothing by itself.",
+                    ),
+                );
+                separator(ui, 0.0);
                 if link_row(ui, tr("오픈 소스 정보", "Open source notices")) {
                     action = Some(Action::Credits);
                 }
@@ -122,6 +142,23 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         },
     );
     action
+}
+
+fn update(ui: &mut Ui, number: u32, action: &mut Option<Action>) {
+    let title = tr!(
+        "새 버전이 나왔습니다 (v{number})",
+        "A new version is available (v{number})"
+    );
+    let text = tr(
+        "앱을 종료하고 지금 쓰는 파일을 새 파일로 바꾸세요. 설정은 그대로 남습니다.",
+        "Quit the app and replace its file with the new one. Your settings stay.",
+    );
+    heading(ui, &title, text, |ui| {
+        let label = tr("받으러 가기", "Get it");
+        if button(ui, label, Emphasis::Primary, true).clicked() {
+            *action = Some(Action::Update);
+        }
+    });
 }
 
 fn languages(ui: &mut Ui, action: &mut Option<Action>) {

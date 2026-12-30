@@ -18,6 +18,7 @@ eq-core.workspace = true
 eq-voice.workspace = true
 png = "0.18"
 serde.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 png = "0.18"
@@ -43,7 +44,6 @@ windows = { version = "0.62", features = [
 winreg = "0.55"
 
 [dev-dependencies]
-serde_json.workspace = true
 egui_kittest = "0.33"
 
 [lints]

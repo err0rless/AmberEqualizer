@@ -84,7 +84,8 @@ impl App {
     fn bar(&mut self, ui: &mut Ui, window: Rect) {
         let pages = pages();
         let [microphone, tabs, output] = chrome::places(window, pages.len());
-        chrome::tab_bar(ui, tabs, &mut self.page, &pages);
+        let marked = self.update().map(|_| Page::Settings);
+        chrome::tab_bar(ui, tabs, &mut self.page, &pages, marked);
         self.microphone_end(ui, microphone);
         self.output_end(ui, output);
     }
@@ -352,6 +353,7 @@ impl App {
             autostart: self.autostart,
             keys: &self.keys.status,
             devices: &self.devices,
+            update: self.update(),
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
                 Check::Running(..) => settings::CheckView::Running,
@@ -376,6 +378,14 @@ impl App {
                     .take_if(|m| matches!(m.view(), crate::measuring::View::Failed(_)));
             }
             Some(settings::Action::Key(shortcut, key)) => self.set_key(ui.ctx(), shortcut, key),
+            Some(settings::Action::Update) => {
+                let result = self.backend.open_releases();
+                self.report(
+                    ui.ctx(),
+                    tr("브라우저를 열지 못했습니다", "Couldn't open the browser"),
+                    result,
+                );
+            }
             Some(settings::Action::Credits) => self.open(Dialog::Credits),
         }
     }

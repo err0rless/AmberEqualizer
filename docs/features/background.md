@@ -1,4 +1,4 @@
-# Tray, starting and quitting, shortcuts, language, logo
+# Tray, starting and quitting, shortcuts, new versions, language, logo
 
 ## Tray
 
@@ -42,6 +42,15 @@ Four things have a key that works in all programs: muting, noise removal, the eq
 - `RegisterHotKey` only reacts to the exact combination, but players hold Shift to run. Keys that nobody combines are therefore also registered with Shift and Alt, and with Ctrl except for Pause: Ctrl+Pause is Break, which stops programs.
 - The thread hands all keys but the one for muting to the app and wakes it, so they work while the window is hidden (`App::use_shortcut`). A short sound confirms them.
 - The key for the output goes through the active devices in the order of Windows and skips those that are turned off below it (`Shortcuts::skipped`). When relaying, it changes the device that the user listens on instead of the Windows default.
+
+## New versions
+
+The app reads the number of the latest release from GitHub 10 seconds after the start and then once a day ([app/updates.rs](../../crates/eq-gui/src/app/updates.rs), [updates.rs](../../crates/eq-gui/src/updates.rs)). If it is higher than the own one, the Settings tab gets a dot and the page a button for the download page.
+
+- It never downloads or installs a version by itself. The user replaces the file.
+- The request has only the name of the app in it. Anything else about the user or the PC must stay out. The switch 'Look for new versions' turns it off.
+- A failure isn't shown. It tries again after an hour.
+- The number is the major version in `Cargo.toml`, and that of a release is its tag. See [releases.md](../development/releases.md).
 
 ## Language
 

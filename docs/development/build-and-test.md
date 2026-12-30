@@ -45,6 +45,7 @@ The Linux and Windows builds have separate target folders (`target`, `target/win
 | `only_the_sound_of` | Recording the sound of a single program |
 | `the_microphone_is_muted` | Muting the default microphone for a moment, also with the key |
 | `the_official_installer` | Downloading Equalizer APO and its checksum. Uses the internet, installs nothing |
+| `github_knows` (in `eq-gui`) | Reading the number of the latest release. Uses the internet |
 | `relay_applies_the_curve` | Relaying. Needs two output devices |
 
 ## Looking at the screen
