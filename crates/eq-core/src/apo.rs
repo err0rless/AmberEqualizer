@@ -16,6 +16,8 @@ pub struct Import {
 
 /// Starts a comment with what the format has no command for.
 const LEVELING: &str = "# Leveling:";
+/// Belongs to the filter in the line above.
+const THRESHOLD: &str = "# Threshold:";
 
 /// Renders a profile. Disabled bands are kept as `OFF` lines.
 pub fn export(profile: &Profile) -> String {
@@ -25,6 +27,9 @@ pub fn export(profile: &Profile) -> String {
     }
     for (i, band) in profile.bands.iter().enumerate() {
         out += &filter_line(i + 1, band);
+        if let Some(threshold) = band.threshold_db {
+            let _ = writeln!(out, "{THRESHOLD} {threshold:.1} dB");
+        }
     }
     out
 }
@@ -56,8 +61,19 @@ pub fn parse(text: &str) -> Option<Import> {
     let mut preamp = None;
     let mut leveling = 0.0;
     let (mut skipped, mut limited) = (0, 0);
+    let mut after_band = false;
 
     for line in text.lines().map(str::trim) {
+        if let Some(value) = strip_prefix_ignore_case(line, THRESHOLD) {
+            let threshold = value.split_whitespace().next();
+            if let Some(band) = bands.last_mut().filter(|_| after_band) {
+                let band: &mut Band = band;
+                band.threshold_db = threshold.and_then(|v| number(v, false));
+            }
+            after_band = false;
+            continue;
+        }
+        after_band = false;
         if let Some(value) = strip_prefix_ignore_case(line, "preamp:") {
             match value
                 .split_whitespace()
@@ -73,6 +89,7 @@ pub fn parse(text: &str) -> Option<Import> {
                 Parsed::Band(band, gain) if bands.len() < MAX_BANDS => {
                     limited += (band.kind.has_gain() && band.gain_db != gain) as usize;
                     bands.push(band);
+                    after_band = true;
                 }
                 Parsed::Empty => {}
                 _ => skipped += 1,
@@ -273,6 +290,7 @@ mod tests {
                 .collect(),
         };
         profile.bands[2].enabled = false;
+        profile.bands[1].threshold_db = Some(-27.5);
         let import = parse(&export(&profile)).unwrap();
         assert_eq!(import.skipped, 0);
         assert_eq!(import.profile, profile);

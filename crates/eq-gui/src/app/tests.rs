@@ -298,6 +298,37 @@ fn missing_apo_leads_to_the_download() {
 }
 
 #[test]
+fn a_band_can_depend_on_the_sound() {
+    let mut ui = Ui::new("dynamic");
+    let at = ui.center("250 Hz 주변만");
+    ui.drag(at, vec2(0.0, 25.0));
+    let gain = ui.gains()[3];
+    assert!(gain < -2.0);
+    ui.click("소리에 따라");
+    let sent = |ui: &Ui| ui.log.borrow().apo.clone().unwrap().unwrap().bands[3];
+    assert_eq!(sent(&ui).threshold_db, Some(-30.0));
+
+    // It works while the sound is louder than the threshold.
+    let share = |ui: &mut Ui| ui.app().follower.as_ref().unwrap().share(3);
+    let slider = ui.harness.get_by_label("기준 크기").rect();
+    ui.drag(slider.center(), vec2(slider.width(), 0.0));
+    assert_eq!(sent(&ui).threshold_db, Some(0.0));
+    ui.run();
+    assert_eq!(share(&mut ui), 0.0);
+    ui.drag(
+        slider.right_center() - vec2(4.0, 0.0),
+        vec2(-slider.width(), 0.0),
+    );
+    assert_eq!(sent(&ui).threshold_db, Some(-60.0));
+    ui.run();
+    assert!(share(&mut ui) > 0.9);
+
+    ui.click("항상");
+    assert_eq!(sent(&ui).threshold_db, None);
+    assert_eq!(ui.gains()[3], gain);
+}
+
+#[test]
 fn everything_is_restored_after_a_restart() {
     let mut ui = Ui::new("restart");
     let at = ui.center("250 Hz 주변만");
@@ -332,9 +363,12 @@ fn controls_have_names_and_fit_the_smallest_window() {
     ui.drag(at, vec2(0.0, -10.0));
     let (delete, add) = (ui.center("조절점 삭제 (Delete)"), ui.center("조절점 추가"));
     assert!(add.x - delete.x >= 32.0, "{delete:?} {add:?}");
+    ui.click("소리에 따라");
+    assert!(ui.harness.get_by_label("기준 크기").rect().width() > 120.0);
     for label in [
         "16k Hz 위 전체",
         "작은 소리 키우기",
+        "기준 크기",
         "조절점 추가",
         "이퀄라이저",
     ] {

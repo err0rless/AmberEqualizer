@@ -7,16 +7,19 @@ use eframe::egui::{
     Margin, Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType,
     pos2, vec2,
 };
-use eq_core::{Band, FilterKind, Profile, gain_to_db, ranges};
+use eq_core::{Band, FilterKind, Follower, Profile, gain_to_db, ranges};
 
-use super::graph::tidy_gain;
+use super::graph::{momentary, tidy_gain};
 use super::widgets::{
-    Emphasis, Icon, button, focus_ring, icon_button, short_freq, signed_db, switch, wheel_notches,
+    Emphasis, Icon, button, focus_ring, icon_button, short_freq, signed_db, switch, tabs,
+    threshold_slider, wheel_notches,
 };
 use crate::model::Model;
 use crate::theme;
 
 pub const STRIP_HEIGHT: f32 = 184.0;
+/// Always two rows, so that nothing moves when a band is selected.
+pub const EDITOR_HEIGHT: f32 = 2.0 * theme::CONTROL_HEIGHT + 8.0 + 20.0;
 /// Lets ten bands fit into the smallest window.
 const MIN_COLUMN: f32 = 40.0;
 const MAX_COLUMN: f32 = 92.0;
@@ -47,7 +50,7 @@ fn kind_hint(kind: FilterKind) -> &'static str {
 }
 
 /// Controls for the selected band.
-pub fn editor(ui: &mut Ui, model: &mut Model) {
+pub fn editor(ui: &mut Ui, model: &mut Model, live: Option<&Follower>) {
     Frame::new()
         .fill(theme::SURFACE)
         .corner_radius(theme::CARD_RADIUS)
@@ -59,12 +62,7 @@ pub fn editor(ui: &mut Ui, model: &mut Model) {
                     Some(index) if index < model.session.profile.bands.len() => {
                         band_controls(ui, model, index);
                     }
-                    _ => {
-                        ui.label(
-                            RichText::new("점을 위로 끌면 그 소리가 커지고, 아래로 끌면 작아집니다. 휠로 범위를 넓히거나 좁힙니다.")
-                                .color(theme::MUTED),
-                        );
-                    }
+                    _ => hint(ui, "점을 위로 끌면 그 소리가 커지고, 아래로 끌면 작아집니다. 휠로 범위를 넓히거나 좁힙니다."),
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let can_add = model.can_add_band();
@@ -80,7 +78,80 @@ pub fn editor(ui: &mut Ui, model: &mut Model) {
                     }
                 });
             });
+            ui.horizontal(|ui| {
+                ui.set_min_height(theme::CONTROL_HEIGHT);
+                let selected = model.selected_band;
+                match selected.and_then(|i| model.session.profile.bands.get_mut(i)) {
+                    Some(band) => {
+                        let level = selected
+                            .and_then(|i| live.map(|live| live.level_db(i)))
+                            .filter(|_| band.is_dynamic());
+                        when(ui, band, level);
+                    }
+                    None => hint(ui, "점을 고르면 큰 소리가 날 때만 줄이거나, 조용할 때만 키우게 할 수 있습니다."),
+                }
+            });
         });
+}
+
+fn hint(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::MUTED));
+}
+
+/// Whether the gain depends on the sound, and on which level.
+fn when(ui: &mut Ui, band: &mut Band, level_db: Option<f32>) {
+    if !band.kind.has_gain() {
+        return hint(ui, "이 종류는 소리 크기와 상관없이 항상 적용됩니다.");
+    }
+    let was_dynamic = band.threshold_db.is_some();
+    let mut is_dynamic = was_dynamic;
+    Frame::new()
+        .fill(theme::BG)
+        .corner_radius(theme::RADIUS)
+        .show(ui, |ui| {
+            let options = [(false, "항상"), (true, "소리에 따라")];
+            tabs(ui, &mut is_dynamic, &options);
+        });
+    if is_dynamic != was_dynamic {
+        band.threshold_db = is_dynamic.then_some(Band::DEFAULT_THRESHOLD);
+    }
+    ui.add_space(8.0);
+    let raises = band.gain_db > 0.0;
+    let Some(threshold) = &mut band.threshold_db else {
+        return hint(ui, "소리 크기와 상관없이 항상 적용합니다.");
+    };
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let text = if raises {
+            "이보다 작을 때만 키웁니다"
+        } else {
+            "이보다 클 때만 줄입니다"
+        };
+        // Both texts take the same room.
+        ui.allocate_ui_with_layout(
+            vec2(148.0, theme::CONTROL_HEIGHT),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(148.0);
+                hint(ui, text);
+            },
+        );
+        let value = DragValue::new(threshold)
+            .range(ranges::THRESHOLD)
+            .speed(0.2)
+            .fixed_decimals(0)
+            .suffix(" dB");
+        ui.add_sized([72.0, theme::CONTROL_HEIGHT], value);
+        ui.add_space(4.0);
+        threshold_slider(
+            ui,
+            threshold,
+            &ranges::THRESHOLD,
+            level_db,
+            raises,
+            "기준 크기",
+        )
+        .on_hover_text("막대는 지금 이 소리의 크기입니다. 손잡이를 끌어 기준을 정합니다");
+    });
 }
 
 fn band_controls(ui: &mut Ui, model: &mut Model, index: usize) {
@@ -154,8 +225,17 @@ pub fn band_menu(ui: &mut Ui, model: &mut Model, index: usize) {
     if ui.button(toggle).clicked() {
         band.enabled = !band.enabled;
     }
-    if band.kind.has_gain() && ui.button("크기 0으로").clicked() {
-        band.gain_db = 0.0;
+    if band.kind.has_gain() {
+        if ui.button("크기 0으로").clicked() {
+            band.gain_db = 0.0;
+        }
+        let (text, threshold) = match band.threshold_db {
+            Some(_) => ("항상 적용", None),
+            None => ("소리에 따라 적용", Some(Band::DEFAULT_THRESHOLD)),
+        };
+        if ui.button(text).clicked() {
+            band.threshold_db = threshold;
+        }
     }
     let current = band.kind;
     ui.menu_button("적용 범위", |ui| {
@@ -211,7 +291,7 @@ impl LevelMeter {
 }
 
 /// All band sliders and the preamp.
-pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
+pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter, live: Option<&Follower>) {
     const GAP: f32 = 12.0;
     let size = vec2(ui.available_width(), STRIP_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -223,7 +303,7 @@ pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
             .rect_filled(card, theme::CARD_RADIUS, theme::SURFACE);
     }
     ui.scope_builder(UiBuilder::new().max_rect(left.shrink(8.0)), |ui| {
-        band_sliders(ui, model);
+        band_sliders(ui, model, live);
     });
     let inner = right.shrink2(vec2(14.0, 10.0));
     ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
@@ -231,7 +311,7 @@ pub fn strip(ui: &mut Ui, model: &mut Model, meter: &LevelMeter) {
     });
 }
 
-fn band_sliders(ui: &mut Ui, model: &mut Model) {
+fn band_sliders(ui: &mut Ui, model: &mut Model, live: Option<&Follower>) {
     let count = model.session.profile.bands.len();
     if count == 0 {
         ui.centered_and_justified(|ui| {
@@ -255,14 +335,20 @@ fn band_sliders(ui: &mut Ui, model: &mut Model) {
                 for index in 0..count {
                     // The menu of a column can delete its band.
                     if index < model.session.profile.bands.len() {
-                        band_column(ui, model, index, vec2(width, height));
+                        band_column(ui, model, index, live, vec2(width, height));
                     }
                 }
             });
         });
 }
 
-fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
+fn band_column(
+    ui: &mut Ui,
+    model: &mut Model,
+    index: usize,
+    live: Option<&Follower>,
+    size: egui::Vec2,
+) {
     let band = model.session.profile.bands[index];
     let selected = model.selected_band == Some(index);
     let on = model.session.enabled && band.enabled;
@@ -315,6 +401,19 @@ fn band_column(ui: &mut Ui, model: &mut Model, index: usize, size: egui::Vec2) {
     );
     let handle = band.kind.has_gain().then(|| position(gain, ranges::GAIN));
     paint_slider(ui, track, handle, 0.5, slider_color(on));
+    if band.is_dynamic() {
+        // The part of the gain that applies at the moment stays bright.
+        let now = momentary(&model.session.profile.bands[index], index, live).gain_db;
+        let y = |gain: f32| egui::lerp(track.bottom()..=track.top(), position(gain, ranges::GAIN));
+        let edge = y(gain) + if gain > 0.0 { 5.0 } else { -5.0 };
+        let idle = Rect::from_two_pos(
+            pos2(track.center().x - 2.0, y(now)),
+            pos2(track.center().x + 2.0, edge),
+        );
+        if (y(now) - edge) * gain > 0.0 {
+            ui.painter().rect_filled(idle, 0.0, theme::FAINT);
+        }
+    }
     focus_ring(ui, &response, rect.shrink(2.0));
 
     if response.secondary_clicked() {

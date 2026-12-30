@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use eq_audio::apo::Setup;
 use eq_audio::{Device, Facts, MicStatus, Mode, Status};
+#[cfg(windows)]
+use eq_core::Band;
 use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
@@ -207,7 +209,10 @@ mod system {
             if setup.profile.is_none() && !for_plugin {
                 return apo.release();
             }
-            let needs_plugin = for_plugin || setup.profile.is_some_and(|p| p.leveling > 0.0);
+            let needs_plugin = for_plugin
+                || setup
+                    .profile
+                    .is_some_and(|p| p.leveling > 0.0 || p.bands.iter().any(Band::is_dynamic));
             let mut result = Ok(());
             if needs_plugin && self.plugin.is_none() {
                 let installed = if PLUGIN.is_empty() {

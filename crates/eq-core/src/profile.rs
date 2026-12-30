@@ -13,6 +13,7 @@ pub mod ranges {
     pub const Q: RangeInclusive<f32> = 0.1..=12.0;
     pub const PREAMP: RangeInclusive<f32> = -30.0..=12.0;
     pub const LEVELING: RangeInclusive<f32> = 0.0..=1.0;
+    pub const THRESHOLD: RangeInclusive<f32> = -60.0..=0.0;
 
     /// `value` within `range`, or `neutral` if it is not a number.
     pub(super) fn limit(value: f32, range: RangeInclusive<f32>, neutral: f32) -> f32 {
@@ -57,11 +58,18 @@ pub struct Band {
     pub freq: f32,
     pub gain_db: f32,
     pub q: f32,
+    /// Makes the gain depend on the sound around the band: it is lowered only while
+    /// it is louder than this, or raised only while it is quieter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_db: Option<f32>,
 }
 
 impl Band {
     pub const DEFAULT_Q: f32 = 1.41;
     pub const SHELF_Q: f32 = 0.71;
+    pub const DEFAULT_THRESHOLD: f32 = -30.0;
+    /// The full gain is reached this far above the threshold.
+    pub const DYNAMIC_RANGE: f32 = 12.0;
 
     pub fn new(kind: FilterKind, freq: f32, gain_db: f32, q: f32) -> Self {
         Self {
@@ -70,6 +78,7 @@ impl Band {
             freq,
             gain_db,
             q,
+            threshold_db: None,
         }
         .sanitized()
     }
@@ -83,6 +92,29 @@ impl Band {
         self.enabled && (!self.kind.has_gain() || self.gain_db != 0.0)
     }
 
+    pub fn with_threshold(self, threshold_db: f32) -> Self {
+        Self {
+            threshold_db: Some(threshold_db),
+            ..self
+        }
+        .sanitized()
+    }
+
+    /// Whether the gain depends on the sound.
+    pub fn is_dynamic(&self) -> bool {
+        self.is_active() && self.kind.has_gain() && self.threshold_db.is_some()
+    }
+
+    /// How much of the gain applies at a level, from zero to one.
+    pub fn share(&self, level_db: f32) -> f32 {
+        let Some(threshold) = self.threshold_db.filter(|_| self.kind.has_gain()) else {
+            return 1.0;
+        };
+        let loud = ((level_db - threshold) / Self::DYNAMIC_RANGE).clamp(0.0, 1.0);
+        if self.gain_db < 0.0 { loud } else { 1.0 - loud }
+    }
+
+    /// The response with the full gain.
     pub fn response_db(&self, freq: f32, sample_rate: f32) -> f32 {
         if self.is_active() {
             Coeffs::new(self, sample_rate).response_db(freq, sample_rate)
@@ -91,11 +123,24 @@ impl Band {
         }
     }
 
+    /// Whether full scale has to be avoided because of the band. A dynamic one does
+    /// not help either: until it works, the sound is as loud as without it.
+    fn needs_headroom(&self) -> bool {
+        match self.threshold_db {
+            Some(threshold) if self.is_dynamic() => {
+                self.gain_db > 0.0 && threshold + Self::DYNAMIC_RANGE + self.gain_db > 0.0
+            }
+            _ => true,
+        }
+    }
+
     /// Clamps every parameter into its range; non finite values become neutral.
     pub fn sanitized(mut self) -> Self {
         self.freq = ranges::limit(self.freq, ranges::FREQ, 1000.0);
         self.gain_db = ranges::limit(self.gain_db, ranges::GAIN, 0.0);
         self.q = ranges::limit(self.q, ranges::Q, Self::DEFAULT_Q);
+        let threshold = |db| ranges::limit(db, ranges::THRESHOLD, Self::DEFAULT_THRESHOLD);
+        self.threshold_db = self.threshold_db.map(threshold);
         self
     }
 }
@@ -158,12 +203,12 @@ impl Profile {
             .sum()
     }
 
-    /// Highest point of the curve, never below 0 dB.
+    /// Highest point the curve can have while the sound is loud, never below 0 dB.
     fn peak_gain_db(&self, sample_rate: f32) -> f32 {
         let active: Vec<Coeffs> = self
             .bands
             .iter()
-            .filter(|b| b.is_active())
+            .filter(|b| b.is_active() && b.needs_headroom())
             .map(|b| Coeffs::new(b, sample_rate))
             .collect();
         if active.is_empty() {
@@ -238,7 +283,8 @@ mod tests {
                     kind: FilterKind::Peak,
                     freq: f32::INFINITY,
                     gain_db: 900.0,
-                    q: -1.0
+                    q: -1.0,
+                    threshold_db: Some(f32::NAN),
                 };
                 50
             ],
@@ -249,5 +295,55 @@ mod tests {
         assert_eq!(p.bands[0].freq, 1000.0);
         assert_eq!(p.bands[0].gain_db, 15.0);
         assert_eq!(p.bands[0].q, 0.1);
+        assert_eq!(p.bands[0].threshold_db, Some(Band::DEFAULT_THRESHOLD));
+    }
+
+    #[test]
+    fn dynamic_bands_depend_on_the_level() {
+        let cut = Band::peak(100.0, -6.0, 1.0).with_threshold(-30.0);
+        assert_eq!(
+            [-50.0, -30.0, -24.0, -10.0].map(|l| cut.share(l)),
+            [0.0, 0.0, 0.5, 1.0]
+        );
+        let boost = Band::peak(100.0, 6.0, 1.0).with_threshold(-30.0);
+        assert_eq!(
+            [-50.0, -24.0, -10.0].map(|l| boost.share(l)),
+            [1.0, 0.5, 0.0]
+        );
+        assert_eq!(Band::peak(100.0, 6.0, 1.0).share(-50.0), 1.0);
+    }
+
+    #[test]
+    fn only_loud_sounds_need_headroom() {
+        let preamp = |band: Band| {
+            Profile {
+                bands: vec![Band::peak(1000.0, 4.0, 1.0), band],
+                ..Profile::flat()
+            }
+            .effective_preamp_db()
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+        assert!(near(preamp(Band::peak(1000.0, 5.0, 1.0)), -9.0));
+        assert!(near(
+            preamp(Band::peak(1000.0, 5.0, 1.0).with_threshold(-30.0)),
+            -4.0
+        ));
+        assert!(near(
+            preamp(Band::peak(1000.0, 5.0, 1.0).with_threshold(-5.0)),
+            -9.0
+        ));
+        assert!(near(preamp(Band::peak(1000.0, -4.0, 1.0)), 0.0));
+        assert!(near(
+            preamp(Band::peak(1000.0, -4.0, 1.0).with_threshold(-30.0)),
+            -4.0
+        ));
+    }
+
+    #[test]
+    fn older_files_have_no_threshold() {
+        let old = r#"{"enabled":true,"kind":"peak","freq":100.0,"gain_db":1.0,"q":1.0}"#;
+        let band: Band = serde_json::from_str(old).unwrap();
+        assert_eq!(band, Band::peak(100.0, 1.0, 1.0));
+        assert!(!serde_json::to_string(&band).unwrap().contains("threshold"));
     }
 }

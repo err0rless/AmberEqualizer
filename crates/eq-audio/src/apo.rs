@@ -130,18 +130,22 @@ impl Apo {
 
 impl Setup<'_> {
     fn render(&self) -> String {
-        let plugin = |parameter: &str, value: f32| match self.plugin {
-            Some(path) => format!(
-                "VSTPlugin: Library \"{}\" {parameter} {value:.3}\n",
-                path.display()
-            ),
+        let load = |parameters: &str| match self.plugin {
+            Some(path) => format!("VSTPlugin: Library \"{}\" {parameters}\n", path.display()),
             None => String::new(),
         };
+        let plugin = |parameter: &str, value: f32| load(&format!("{parameter} {value:.3}"));
         let mut text = String::new();
         if let Some(profile) = self.profile {
             // Without the condition, microphones would be equalized, too.
             text += "If: stage != \"capture\"\n";
-            text += &render_filters(profile);
+            // The thresholds are meant for the sound before all other filters.
+            let dynamic = eq_bridge::dynamics::parameters(&profile.bands);
+            let has_plugin = self.plugin.is_some();
+            if has_plugin && !dynamic.is_empty() {
+                text += &load(&dynamic);
+            }
+            text += &render_filters(profile, !has_plugin);
             if profile.leveling > 0.0 {
                 text += &plugin(eq_bridge::LEVELING, profile.leveling);
             }
@@ -163,11 +167,13 @@ impl Setup<'_> {
 /// Like the export, but filters are left out on devices with a sample rate that is
 /// too low for them. Equalizer APO does not check that, and they would become
 /// unstable: headsets run at 8 or 16 kHz while their microphone is in use.
-fn render_filters(profile: &Profile) -> String {
+///
+/// Dynamic bands are the task of the plugin. Without it they can only be constant.
+fn render_filters(profile: &Profile, with_dynamic: bool) -> String {
     /// Every device supports filters up to here.
     const ALWAYS: f32 = 3900.0;
     let mut text = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
-    let active = |band: &&Band| band.is_active();
+    let active = |band: &&Band| band.is_active() && (with_dynamic || !band.is_dynamic());
     for (i, band) in profile.bands.iter().filter(active).enumerate() {
         let line = eq_core::apo::filter_line(i + 1, band);
         if band.freq < ALWAYS {
@@ -307,6 +313,31 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_bands_go_to_the_plugin() {
+        let profile = Profile {
+            bands: vec![
+                Band::peak(500.0, -3.0, 1.0),
+                Band::peak(100.0, -6.0, 1.0).with_threshold(-30.0),
+            ],
+            ..Profile::flat()
+        };
+        let mut setup = Setup {
+            plugin: Some(Path::new("x.dll")),
+            ..eq(&profile)
+        };
+        assert_eq!(
+            setup.render(),
+            "If: stage != \"capture\"\n\
+             VSTPlugin: Library \"x.dll\" S0 0.000 F0 100.000 G0 -6.000 Q0 1.000 T0 -30.000\n\
+             Preamp: 0.00 dB\n\
+             Filter 1: ON PK Fc 500.00 Hz Gain -3.00 dB Q 1.000\n\
+             EndIf:\n"
+        );
+        setup.plugin = None;
+        assert!(setup.render().contains("Fc 100.00 Hz Gain -6.00 dB"));
+    }
+
+    #[test]
     fn include_is_added_once_and_the_rest_is_preserved() {
         // Not valid UTF-8 on purpose.
         let original = b"\xef\xbb\xbfChannel: L\r\n# \xb0\xa1\r\nPreamp: -3 dB";
@@ -338,7 +369,7 @@ mod tests {
             Band::peak(9000.0, 0.0, 1.0),
         ];
         assert_eq!(
-            render_filters(&profile),
+            render_filters(&profile, false),
             "Preamp: 0.00 dB\n\
              Filter 1: ON PK Fc 1000.00 Hz Gain 3.00 dB Q 1.000\n\
              If: sampleRate > 16400\n\

@@ -125,6 +125,13 @@ impl App {
             let analyzer = self.analyzer.insert(analyzer);
             analyzer.push(&self.samples);
             analyzer.update(dt);
+            let follower = self.follower.take();
+            if let Some(applied) = self.applied.as_ref().filter(|a| a.enabled) {
+                let follower = follower.filter(|f| f.sample_rate() == sample_rate);
+                self.follower
+                    .insert(follower.unwrap_or_else(|| Follower::new(sample_rate)))
+                    .update(&applied.profile, &self.samples);
+            }
         }
 
         // The icon in the notification area keeps the app going then.

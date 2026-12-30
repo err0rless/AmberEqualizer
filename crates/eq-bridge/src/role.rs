@@ -4,7 +4,7 @@ use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use eq_core::{Leveler, Limiter};
+use eq_core::{Band, Dynamics, Leveler, Limiter, MAX_BANDS};
 
 use crate::shared::{Memory, now};
 use crate::stream::{Registry, Tap};
@@ -43,6 +43,7 @@ pub enum Role {
     Idle,
     Microphone(Microphone),
     Leveling(Leveling),
+    Dynamic(Dynamic),
     /// Shows the app that the sound of an output gets here.
     Check(Option<Arc<Memory>>),
 }
@@ -59,6 +60,9 @@ impl Role {
             Role::Leveling(leveling) => {
                 leveling.processors(sample_rate);
             }
+            Role::Dynamic(dynamic) => {
+                dynamic.processor(sample_rate);
+            }
         }
     }
 
@@ -73,6 +77,7 @@ impl Role {
             }
             Role::Microphone(microphone) => microphone.process(sample_rate, audio),
             Role::Leveling(leveling) => leveling.process(sample_rate, member, audio),
+            Role::Dynamic(dynamic) => dynamic.process(sample_rate, member, audio),
         }
     }
 }
@@ -159,6 +164,30 @@ impl Leveling {
     }
 }
 
+/// Applies bands whose gain depends on the sound.
+#[derive(Default)]
+pub struct Dynamic {
+    pub bands: Vec<Band>,
+    /// Present once the sample rate is known.
+    processor: Option<Dynamics>,
+}
+
+impl Dynamic {
+    fn processor(&mut self, sample_rate: u32) -> &mut Dynamics {
+        self.processor
+            .get_or_insert_with(|| Dynamics::new(sample_rate as f32, &self.bands))
+    }
+
+    fn process(&mut self, sample_rate: u32, member: &Member, audio: &mut [f32]) {
+        let processor = self.processor(sample_rate);
+        // All channels get the same gain, or sounds would move.
+        processor.process(audio, |band| member.others_around(band));
+        for (band, power) in processor.powers().enumerate() {
+            member.publish_around(band, power);
+        }
+    }
+}
+
 /// The instances that handle one surround stream, two channels each.
 ///
 /// Equalizer APO creates all of them before it prepares the first one.
@@ -167,6 +196,8 @@ pub struct Group {
     members: AtomicUsize,
     /// Level of each member as the bits of a float.
     power: [AtomicU32; 8],
+    /// The same around each dynamic band.
+    around: [[AtomicU32; MAX_BANDS]; 8],
 }
 
 thread_local! {
@@ -201,6 +232,23 @@ impl Member {
             .filter(|(i, _)| *i != self.index)
             .map(|(_, power)| f32::from_bits(power.load(Relaxed)))
             .fold(0.0, f32::max)
+    }
+
+    /// Highest level of the other members around a dynamic band.
+    fn others_around(&self, band: usize) -> f32 {
+        let levels = self.group.around.iter().enumerate();
+        levels
+            .filter(|(i, _)| *i != self.index)
+            .filter_map(|(_, powers)| powers.get(band))
+            .map(|power| f32::from_bits(power.load(Relaxed)))
+            .fold(0.0, f32::max)
+    }
+
+    fn publish_around(&self, band: usize, power: f32) {
+        let own = self.group.around.get(self.index);
+        if let Some(own) = own.and_then(|powers| powers.get(band)) {
+            own.store(power.to_bits(), Relaxed);
+        }
     }
 
     fn publish(&self, power: f32) {

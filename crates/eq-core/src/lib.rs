@@ -8,6 +8,7 @@
 
 pub mod apo;
 mod biquad;
+mod detector;
 mod leveler;
 mod limiter;
 pub mod measurement;
@@ -19,10 +20,11 @@ mod spectrum;
 pub mod storage;
 
 pub use biquad::{Coeffs, Delay};
+pub use detector::Follower;
 pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{Category, Preset, PresetLibrary};
-pub use processor::Processor;
+pub use processor::{Dynamics, Processor};
 pub use profile::{Band, FilterKind, MAX_BANDS, Profile, ranges};
 pub use resampler::{DriftController, Resampler};
 pub use spectrum::Analyzer;

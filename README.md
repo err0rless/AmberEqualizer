@@ -6,7 +6,7 @@ Windows용 게임·음악 이퀄라이저입니다. 게임을 켜면 그 게임�
 
 | 크레이트 | 역할 |
 | --- | --- |
-| `eq-core` | 필터, 리미터, 작은 소리 키우기, 프리셋, Equalizer APO 텍스트 형식 |
+| `eq-core` | 필터, 소리에 따라 바뀌는 필터, 리미터, 작은 소리 키우기, 프리셋, Equalizer APO 텍스트 형식 |
 | `eq-audio` | WASAPI 입출력, Equalizer APO 설정 파일, 마이크 처리 스레드 |
 | `eq-bridge` | Equalizer APO가 오디오 엔진 안에서 불러오는 플러그인 DLL |
 | `eq-voice` | 소음 제거, 화자 구분, 음색·음량 보정, 마이크 상태 판정 |

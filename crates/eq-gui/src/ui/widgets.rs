@@ -1,5 +1,7 @@
 //! Small flat building blocks shared by all views.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui::{
     self, Align2, Button, Color32, CornerRadius, Event, Mesh, MouseWheelUnit, Pos2, Rect, Response,
     RichText, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
@@ -284,6 +286,66 @@ pub fn slider(ui: &mut Ui, value: &mut f32, label: &str, on: bool) -> Response {
     painter.rect_filled(bar(x), CornerRadius::same(2), color);
     let handle = Rect::from_center_size(pos2(x, y), vec2(HANDLE, 20.0));
     painter.rect_filled(handle, CornerRadius::same(5), color);
+    focus_ring(ui, &response, rect);
+    response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+}
+
+/// A level meter with a handle for a threshold. What is `below` or above the handle
+/// has the accent colour.
+pub fn threshold_slider(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: &RangeInclusive<f32>,
+    level: Option<f32>,
+    below: bool,
+    label: &str,
+) -> Response {
+    const HANDLE: f32 = 6.0;
+    let size = vec2(ui.available_width(), 24.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width() - HANDLE, 8.0));
+    let before = *value;
+    if let Some(pointer) = response.interact_pointer_pos() {
+        *value = egui::remap(pointer.x, track.x_range(), range.clone());
+    }
+    if response.has_focus() {
+        let filter = egui::EventFilter {
+            horizontal_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+        ui.input(|i| {
+            *value += i.num_presses(egui::Key::ArrowRight) as f32;
+            *value -= i.num_presses(egui::Key::ArrowLeft) as f32;
+        });
+    }
+    if *value != before {
+        *value = value.round().clamp(*range.start(), *range.end());
+        response.mark_changed();
+    }
+    response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *value as f64, label));
+
+    let painter = ui.painter();
+    let round = CornerRadius::same(4);
+    let x = |db: f32| egui::remap_clamp(db, range.clone(), track.x_range());
+    let at = x(*value);
+    painter.rect_filled(track, round, theme::TRACK);
+    let end = level.map_or(track.left(), x);
+    let part = |from: f32, to: f32, active: bool| {
+        let clip = Rect::from_x_y_ranges(from..=to.max(from), track.y_range());
+        let bar = Rect::from_x_y_ranges(track.left()..=end, track.y_range());
+        let color = if active { theme::ACCENT } else { theme::FAINT };
+        painter
+            .with_clip_rect(clip.intersect(painter.clip_rect()))
+            .rect_filled(bar, round, color);
+    };
+    if end > track.left() + 1.0 {
+        part(track.left(), at, below);
+        part(at, track.right(), !below);
+    }
+    let handle = Rect::from_center_size(pos2(at, rect.center().y), vec2(HANDLE, 20.0));
+    painter.rect_filled(handle.expand(2.0), CornerRadius::same(5), theme::SURFACE);
+    painter.rect_filled(handle, CornerRadius::same(3), theme::TEXT);
     focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
 }

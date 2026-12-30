@@ -198,13 +198,13 @@ impl App {
         ui.spacing_mut().item_spacing.y = 12.0;
         self.banner(ui);
         ui.allocate_ui(vec2(ui.available_width(), 36.0), |ui| self.title_row(ui));
-        let editor_height = theme::CONTROL_HEIGHT + 20.0;
-        let below = editor_height + bands::STRIP_HEIGHT + 2.0 * ui.spacing().item_spacing.y;
+        let below = bands::EDITOR_HEIGHT + bands::STRIP_HEIGHT + 2.0 * ui.spacing().item_spacing.y;
         let height = (ui.available_height() - below).max(160.0);
+        let live = self.follower.as_ref();
         self.graph
-            .show(ui, &mut self.model, self.analyzer.as_ref(), height);
-        bands::editor(ui, &mut self.model);
-        bands::strip(ui, &mut self.model, &self.meter);
+            .show(ui, &mut self.model, self.analyzer.as_ref(), live, height);
+        bands::editor(ui, &mut self.model, live);
+        bands::strip(ui, &mut self.model, &self.meter, live);
     }
 
     pub(super) fn microphone_view(&mut self, ui: &mut Ui) {

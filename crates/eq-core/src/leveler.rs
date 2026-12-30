@@ -50,6 +50,21 @@ impl Leveler {
         amount * Self::MAX_SLOPE * boost * audible.clamp(0.0, 1.0)
     }
 
+    /// How much a sound was raised that has this level afterwards.
+    pub(crate) fn raised_db(amount: f32, output_db: f32) -> f32 {
+        // The output rises with the input, so halving finds it.
+        let (mut low, mut high) = (output_db - 30.0, output_db);
+        for _ in 0..12 {
+            let middle = (low + high) / 2.0;
+            if middle + Self::gain_db(amount, middle) < output_db {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        output_db - high
+    }
+
     /// Processes interleaved stereo in place.
     pub fn process(&mut self, samples: &mut [f32]) {
         self.process_linked(samples, 0.0);
@@ -133,6 +148,11 @@ mod tests {
         for i in -900..0 {
             let level = i as f32 / 10.0;
             assert!(output(level + 0.1) >= output(level) - 1e-4, "{level}");
+            let raised = Leveler::raised_db(1.0, output(level));
+            assert!(
+                (raised - Leveler::gain_db(1.0, level)).abs() < 0.1,
+                "{level}"
+            );
         }
     }
 

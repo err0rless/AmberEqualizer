@@ -2,7 +2,8 @@
 
 use realfft::RealFftPlanner;
 
-use crate::Profile;
+use crate::detector::{Detector, level_db};
+use crate::{Band, Profile};
 
 /// Rate of the recordings in Hz.
 pub const RATE: u32 = 48_000;
@@ -66,7 +67,8 @@ impl Measurement {
     }
 
     /// A gentle curve that raises what is special about the steps and lowers what
-    /// only the shots have. The rest is taken from `base`.
+    /// only the shots have, as long as it is heard: shots are lowered while someone
+    /// shoots, steps raised while nobody does. The rest is taken from `base`.
     pub fn suggest(&self, base: &Profile) -> Profile {
         /// Below this distance to its loudest octave a sound is not heard there.
         const RANGE_DB: f32 = 20.0;
@@ -102,24 +104,44 @@ impl Measurement {
             // Adding zero turns -0 into 0.
             (gain.clamp(MOST_CUT, MOST_BOOST) * 2.0).round() / 2.0 + 0.0
         });
-        Profile {
+        let mut profile = Profile {
             leveling: base.leveling,
             ..Profile::octaves(gains)
+        };
+        for band in profile.bands.iter_mut().filter(|b| b.is_active()) {
+            // Below what shots reach, but steps alone must not reach it.
+            let shots = measured(band, &self.shots) - Band::DYNAMIC_RANGE - 2.0;
+            let steps = measured(band, &self.steps) + 3.0;
+            *band = band.with_threshold(shots.max(steps).round());
         }
+        profile
     }
 
     /// By how many decibels the steps get louder compared to the shots.
     pub fn gain_db(&self, profile: &Profile) -> f32 {
-        let response: [f32; BANDS] = std::array::from_fn(|i| {
-            let db = profile.response_db(third(i), RATE as f32);
-            10f32.powf(db / 10.0)
-        });
         let change = |levels: &Levels| {
-            let changed = std::array::from_fn(|i| levels[i] * response[i]);
+            let share = |band: &Band| band.share(measured(band, levels));
+            let bands: Vec<_> = profile.bands.iter().map(|b| (b, share(b))).collect();
+            let changed = std::array::from_fn(|i| {
+                let response =
+                    |(band, share): &(&Band, f32)| share * band.response_db(third(i), RATE as f32);
+                let db: f32 = bands.iter().map(response).sum();
+                levels[i] * 10f32.powf(db / 10.0)
+            });
             loudness(&changed) - loudness(levels)
         };
         change(&self.steps) - change(&self.shots)
     }
+}
+
+/// Level that a dynamic band notices.
+fn measured(band: &Band, levels: &Levels) -> f32 {
+    let parts = levels.iter().enumerate();
+    level_db(
+        parts
+            .map(|(i, power)| power * Detector::weight(band, third(i), RATE as f32))
+            .sum(),
+    )
 }
 
 /// Centre of a third octave in Hz.
@@ -286,6 +308,11 @@ mod tests {
                     .gain_db
             };
             assert!(near(steps) > near(shots) + 3.0, "{suggested:?}");
+            // While nobody shoots, steps are not lowered.
+            let alone = found.steps.map(|power| power * 0.5);
+            for band in suggested.bands.iter().filter(|b| b.gain_db < 0.0) {
+                assert_eq!(band.share(measured(band, &alone)), 0.0);
+            }
             for band in &suggested.bands {
                 assert!((-6.0..=5.0).contains(&band.gain_db));
                 assert!(band.freq < HIGHEST || band.gain_db == 0.0);

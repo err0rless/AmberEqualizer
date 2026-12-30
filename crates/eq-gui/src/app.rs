@@ -16,7 +16,7 @@ use eframe::egui::{
     Modifiers, SidePanel, Stroke, TopBottomPanel, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
-use eq_core::{Analyzer, Profile};
+use eq_core::{Analyzer, Follower, Profile};
 use eq_voice::VoiceConfig;
 
 use crate::backend::{Backend, Job, OpenProgram};
@@ -119,6 +119,8 @@ pub struct App {
 
     graph: Graph,
     analyzer: Option<Analyzer>,
+    /// What the dynamic bands are doing.
+    follower: Option<Follower>,
     samples: Vec<f32>,
     meter: LevelMeter,
     mic_input: LevelMeter,
@@ -175,6 +177,7 @@ impl App {
             save_at: 0.0,
             graph: Graph::default(),
             analyzer: None,
+            follower: None,
             samples: Vec::new(),
             meter: LevelMeter::default(),
             mic_input: LevelMeter::default(),

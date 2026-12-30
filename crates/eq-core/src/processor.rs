@@ -1,18 +1,20 @@
 use crate::biquad::Delay;
+use crate::detector::{Detector, level_db};
 use crate::{Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, Profile, db_to_gain};
 
 /// Parameters are updated once per block of this many frames.
 const BLOCK: usize = 32;
 const SMOOTHING_SECONDS: f32 = 0.012;
 const FADE_SECONDS: f32 = 0.010;
+/// Keeps a dynamic band from clicking when a shot starts.
+const DYNAMIC_SECONDS: f32 = 0.0025;
 
 /// Real-time stereo equalizer. All parameter changes are click free and
 /// `process` never allocates.
 pub struct Processor {
-    sample_rate: f32,
-    smoothing: f64,
-    fade_step: f64,
-    bands: Vec<Section>,
+    smoothing: f32,
+    fade_step: f32,
+    filters: Filters,
     preamp: f32,
     preamp_target: f32,
     wet: f32,
@@ -26,10 +28,9 @@ impl Processor {
     pub fn new(sample_rate: f32, profile: &Profile, enabled: bool) -> Self {
         let block = BLOCK as f32 / sample_rate;
         let mut this = Self {
-            sample_rate,
-            smoothing: 1.0 - (-block as f64 / SMOOTHING_SECONDS as f64).exp(),
-            fade_step: (block / FADE_SECONDS) as f64,
-            bands: vec![Section::idle(); MAX_BANDS],
+            smoothing: 1.0 - (-block / SMOOTHING_SECONDS).exp(),
+            fade_step: block / FADE_SECONDS,
+            filters: Filters::new(sample_rate),
             preamp: 1.0,
             preamp_target: 1.0,
             wet: 0.0,
@@ -54,12 +55,7 @@ impl Processor {
         self.preamp_target = db_to_gain(profile.effective_preamp_db());
         self.leveling = profile.leveling;
         self.update_leveler();
-        for (i, section) in self.bands.iter_mut().enumerate() {
-            match profile.bands.get(i) {
-                Some(band) => section.target = band.sanitized(),
-                None => section.target.enabled = false,
-            }
-        }
+        self.filters.set_bands(&profile.bands);
     }
 
     /// Fades between the equalized and the untouched signal.
@@ -91,13 +87,10 @@ impl Processor {
         let dry = &mut dry[..block.len()];
         dry.copy_from_slice(block);
 
-        for section in &mut self.bands {
-            section.advance(self.sample_rate as f64, self.smoothing, self.fade_step);
-            section.process(block);
-        }
+        self.filters.process_block(block, dry, |_| 0.0);
 
-        let preamp_end = approach(self.preamp, self.preamp_target, self.smoothing as f32, 1e-5);
-        let step = self.fade_step as f32;
+        let preamp_end = approach(self.preamp, self.preamp_target, self.smoothing, 1e-5);
+        let step = self.fade_step;
         let wet_end = self.wet + (self.wet_target - self.wet).clamp(-step, step);
         let preamp_step = (preamp_end - self.preamp) / frames;
         let wet_step = (wet_end - self.wet) / frames;
@@ -122,6 +115,105 @@ fn approach(current: f32, target: f32, amount: f32, epsilon: f32) -> f32 {
     }
 }
 
+/// The bands of a profile without the rest of it.
+struct Filters {
+    sample_rate: f32,
+    smoothing: f64,
+    dynamic_smoothing: f64,
+    fade_step: f64,
+    sections: Vec<Section>,
+}
+
+impl Filters {
+    fn new(sample_rate: f32) -> Self {
+        let block = BLOCK as f64 / sample_rate as f64;
+        let weight = |seconds: f32| 1.0 - (-block / seconds as f64).exp();
+        Self {
+            sample_rate,
+            smoothing: weight(SMOOTHING_SECONDS),
+            dynamic_smoothing: weight(DYNAMIC_SECONDS),
+            fade_step: block / FADE_SECONDS as f64,
+            sections: vec![Section::idle(sample_rate); MAX_BANDS],
+        }
+    }
+
+    fn set_bands(&mut self, bands: &[Band]) {
+        for (i, section) in self.sections.iter_mut().enumerate() {
+            match bands.get(i) {
+                Some(band) => section.target = band.sanitized(),
+                None => section.target.enabled = false,
+            }
+        }
+    }
+
+    /// `original` is what the levels are taken from. `others` tells the power of
+    /// other channels for a band.
+    fn process_block(
+        &mut self,
+        block: &mut [f32],
+        original: &[f32],
+        others: impl Fn(usize) -> f32,
+    ) {
+        for (i, section) in self.sections.iter_mut().enumerate() {
+            section.follow(
+                original,
+                others(i),
+                self.sample_rate,
+                self.dynamic_smoothing,
+            );
+            section.advance(self.sample_rate as f64, self.smoothing, self.fade_step);
+            section.process(block);
+        }
+    }
+}
+
+/// Only the dynamic bands of a profile, for where something else does the rest.
+pub struct Dynamics {
+    filters: Filters,
+    count: usize,
+}
+
+impl Dynamics {
+    pub fn new(sample_rate: f32, bands: &[Band]) -> Self {
+        let mut filters = Filters::new(sample_rate);
+        // Headsets run at low rates while their microphone is in use.
+        let bands: Vec<Band> = bands
+            .iter()
+            .filter(|b| b.is_dynamic() && b.freq * 2.05 < sample_rate)
+            .copied()
+            .collect();
+        filters.set_bands(&bands);
+        Self {
+            count: bands.len().min(MAX_BANDS),
+            filters,
+        }
+    }
+
+    /// Processes interleaved stereo in place. `others` is the highest
+    /// [power](Self::powers) of the other channels for a band, so that all of
+    /// them change together.
+    pub fn process(&mut self, samples: &mut [f32], others: impl Fn(usize) -> f32) {
+        if self.count == 0 {
+            return;
+        }
+        let mut original = [0f32; BLOCK * 2];
+        for block in samples.chunks_mut(BLOCK * 2) {
+            for x in block.iter_mut().filter(|x| !x.is_finite()) {
+                *x = 0.0;
+            }
+            let original = &mut original[..block.len()];
+            original.copy_from_slice(block);
+            self.filters.process_block(block, original, &others);
+        }
+    }
+
+    /// How loud it is around each band.
+    pub fn powers(&self) -> impl Iterator<Item = f32> {
+        let sections = self.filters.sections[..self.count].iter();
+        sections.map(|s| s.detector.power())
+    }
+}
+
 /// One band with smoothed parameters. Kind changes and toggles are cross
 /// faded because there is no meaningful interpolation between filter types.
 #[derive(Clone, Copy)]
@@ -136,10 +228,13 @@ struct Section {
     mix_step: f64,
     coeffs: Coeffs,
     delay: [Delay; 2],
+    detector: Detector,
+    /// How much of the gain applies.
+    share: f64,
 }
 
 impl Section {
-    fn idle() -> Self {
+    fn idle(sample_rate: f32) -> Self {
         let mut target = Band::peak(1000.0, 0.0, 1.0);
         target.enabled = false;
         Self {
@@ -153,6 +248,27 @@ impl Section {
             mix_step: 0.0,
             coeffs: Coeffs::IDENTITY,
             delay: [Delay::default(); 2],
+            detector: Detector::new(sample_rate),
+            share: 1.0,
+        }
+    }
+
+    /// Makes the gain fit to the sound.
+    fn follow(&mut self, original: &[f32], others: f32, rate: f32, smoothing: f64) {
+        let goal = if self.target.is_dynamic() {
+            self.detector.aim(&self.target, rate);
+            self.detector.listen(original);
+            let level = level_db(self.detector.power().max(others));
+            self.target.share(level) as f64
+        } else {
+            1.0
+        };
+        if self.share != goal {
+            self.share += (goal - self.share) * smoothing;
+            if (self.share - goal).abs() < 1e-3 {
+                self.share = goal;
+            }
+            self.settled = false;
         }
     }
 
@@ -188,7 +304,7 @@ impl Section {
             self.coeffs = Coeffs::design(
                 self.kind,
                 self.log_freq.exp(),
-                self.gain_db,
+                self.gain_db * self.share,
                 self.log_q.exp(),
                 rate,
             );
@@ -277,6 +393,57 @@ mod tests {
                 "{freq} Hz: {measured} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    fn dynamic_bands_wait_for_the_right_level() {
+        let cut = Band::new(FilterKind::LowShelf, 150.0, -8.0, 0.71).with_threshold(-32.0);
+        let boost = Band::peak(3000.0, 5.0, 1.2).with_threshold(-40.0);
+        let profile = manual(vec![cut, boost]);
+        for (freq, level, expected) in [
+            (60.0, -40.0, 0.0),
+            (60.0, -12.0, cut.response_db(60.0, RATE)),
+            (3000.0, -50.0, 5.0),
+            (3000.0, -20.0, 0.0),
+        ] {
+            let original = sine(freq, db_to_gain(level), 48_000);
+            let mut whole = original.clone();
+            Processor::new(RATE, &profile, true).process(&mut whole);
+            let mut alone = original.clone();
+            Dynamics::new(RATE, &profile.bands).process(&mut alone, |_| 0.0);
+            for audio in [whole, alone] {
+                let change = rms_db(&audio[48_000..]) - level;
+                assert!((change - expected).abs() < 0.3, "{freq} {level}: {change}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shot_does_not_lower_the_steps_afterwards() {
+        let band = Band::peak(1000.0, -10.0, 1.0).with_threshold(-30.0);
+        let mut audio = sine(1000.0, db_to_gain(-45.0), 48_000);
+        for x in &mut audio[24_000..33_600] {
+            *x *= 100.0;
+        }
+        let original = audio.clone();
+        Dynamics::new(RATE, &[band]).process(&mut audio, |_| 0.0);
+        let change =
+            |from: usize, to: usize| rms_db(&audio[from..to]) - rms_db(&original[from..to]);
+        assert!(change(12_000, 24_000).abs() < 0.1);
+        // It works 10 ms after the start and is over half a second after the end.
+        assert!(change(24_960, 33_600) < -9.0);
+        assert!(change(81_600, 96_000).abs() < 0.1);
+    }
+
+    #[test]
+    fn channels_change_together() {
+        let band = Band::peak(1000.0, -10.0, 1.0).with_threshold(-30.0);
+        let mut quiet = sine(1000.0, 0.001, 24_000);
+        let before = rms_db(&quiet[24_000..]);
+        Dynamics::new(RATE, &[band]).process(&mut quiet, |_| 0.1);
+        assert!((rms_db(&quiet[24_000..]) - before + 10.0).abs() < 0.1);
+        // Too high for the sample rate.
+        assert_eq!(Dynamics::new(1900.0, &[band]).powers().count(), 0);
     }
 
     #[test]

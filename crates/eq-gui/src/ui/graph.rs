@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, CursorIcon, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, WidgetInfo,
     WidgetType, pos2, vec2,
 };
-use eq_core::{Analyzer, Band, Coeffs, Profile, ranges};
+use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges};
 
 use super::bands::band_menu;
 use super::widgets::{area, short_freq, signed_db, wheel_notches};
@@ -96,6 +96,7 @@ impl Graph {
         ui: &mut Ui,
         model: &mut Model,
         spectrum: Option<&Analyzer>,
+        live: Option<&Follower>,
         height: f32,
     ) {
         let size = vec2(ui.available_width(), height);
@@ -117,7 +118,8 @@ impl Graph {
         }
         let profile = &model.session.profile;
         let enabled = model.session.enabled;
-        paint_curve(&plot, scale, profile, model.selected_band, enabled);
+        paint_curve(&plot, scale, profile, live, model.selected_band, enabled);
+        paint_travel(&plot, scale, profile, live, enabled);
         paint_nodes(
             &painter,
             scale,
@@ -311,25 +313,43 @@ fn paint_spectrum(painter: &egui::Painter, scale: Scale, spectrum: &Analyzer) {
     painter.add(area(&points, bottom, theme::RAISED));
 }
 
+/// A band with the gain it has at the moment.
+pub fn momentary(band: &Band, index: usize, live: Option<&Follower>) -> Band {
+    let mut band = *band;
+    if band.is_dynamic() {
+        band.gain_db *= live.map_or(0.0, |live| live.share(index));
+    }
+    band
+}
+
+/// The curve at the moment. A dashed one shows how far dynamic bands can take it.
 fn paint_curve(
     painter: &egui::Painter,
     scale: Scale,
     profile: &Profile,
+    live: Option<&Follower>,
     selected: Option<usize>,
     enabled: bool,
 ) {
     let zero = scale.y(0.0);
     let color = if enabled { theme::ACCENT } else { theme::FAINT };
 
-    let sections: Vec<Coeffs> = profile
-        .bands
-        .iter()
-        .filter(|b| b.is_active())
-        .map(|b| Coeffs::new(b, SAMPLE_RATE))
-        .collect();
-    let total = scale.curve(|f| sections.iter().map(|c| c.response_db(f, SAMPLE_RATE)).sum());
+    let sum = |bands: &mut dyn Iterator<Item = Band>| {
+        let sections: Vec<Coeffs> = bands
+            .filter(Band::is_active)
+            .map(|b| Coeffs::new(&b, SAMPLE_RATE))
+            .collect();
+        scale.curve(|f| sections.iter().map(|c| c.response_db(f, SAMPLE_RATE)).sum())
+    };
+    let bands = profile.bands.iter().enumerate();
+    let total = sum(&mut bands.map(|(i, b)| momentary(b, i, live)));
 
     painter.add(area(&total, zero, color.gamma_multiply(0.10)));
+    if profile.bands.iter().any(Band::is_dynamic) {
+        let full = sum(&mut profile.bands.iter().copied());
+        let stroke = Stroke::new(1.0, color.gamma_multiply(0.55));
+        painter.extend(Shape::dashed_line(&full, stroke, 4.0, 4.0));
+    }
     if let Some(band) = selected.and_then(|i| profile.bands.get(i))
         && band.is_active()
     {
@@ -340,6 +360,25 @@ fn paint_curve(
         ));
     }
     painter.add(Shape::line(total, Stroke::new(2.0, color)));
+}
+
+/// Shows on dynamic bands where the gain is between zero and the node.
+fn paint_travel(
+    painter: &egui::Painter,
+    scale: Scale,
+    profile: &Profile,
+    live: Option<&Follower>,
+    enabled: bool,
+) {
+    let color = if enabled { theme::ACCENT } else { theme::FAINT };
+    let bands = profile.bands.iter().enumerate();
+    for (i, band) in bands.filter(|(_, b)| b.is_dynamic()) {
+        let node = scale.node(band);
+        let now = scale.node(&momentary(band, i, live));
+        let zero = pos2(node.x, scale.y(0.0));
+        painter.line_segment([zero, node], Stroke::new(3.0, theme::TRACK));
+        painter.line_segment([zero, now], Stroke::new(3.0, color));
+    }
 }
 
 fn paint_nodes(
@@ -370,6 +409,9 @@ fn paint_nodes(
         } else {
             let radius = if Some(index) == hovered { 7.0 } else { 5.5 };
             painter.circle(center, radius, theme::SURFACE, Stroke::new(2.0, color));
+            if band.is_dynamic() {
+                painter.circle_filled(center, radius - 3.0, color);
+            }
         }
     }
 }

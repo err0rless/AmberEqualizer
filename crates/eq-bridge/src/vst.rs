@@ -6,7 +6,8 @@ use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use crate::role::{CHANNELS, Group, Leveling, Member, Microphone, Role};
+use crate::dynamics;
+use crate::role::{CHANNELS, Dynamic, Group, Leveling, Member, Microphone, Role};
 
 type Dispatcher = unsafe extern "C" fn(*mut Effect, i32, i32, isize, *mut c_void, f32) -> isize;
 type Process = unsafe extern "C" fn(*mut Effect, *const *mut f32, *const *mut f32, i32);
@@ -53,7 +54,8 @@ mod opcode {
     pub const EFFECT_NAME: i32 = 45;
 }
 
-/// Parameters select what an instance does, see [`crate::MICROPHONE`].
+/// Parameters select what an instance does, see [`crate::MICROPHONE`]. Those of
+/// [`dynamics`] follow.
 const PARAMETERS: [&str; 3] = [crate::MICROPHONE, crate::LEVELING, crate::CHECK];
 
 /// The host only knows the pointer to `effect`, hence the fixed layout.
@@ -79,7 +81,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
             set_parameter,
             get_parameter,
             programs: 0,
-            parameters: PARAMETERS.len() as i32,
+            parameters: (PARAMETERS.len() + dynamics::COUNT) as i32,
             inputs: CHANNELS as i32,
             outputs: CHANNELS as i32,
             flags: CAN_REPLACE,
@@ -138,10 +140,12 @@ unsafe extern "C" fn dispatcher(
                 plugin.role.prepare(plugin.sample_rate);
             }
             opcode::PARAMETER_NAME | opcode::EFFECT_NAME if !data.is_null() => {
-                let name = match PARAMETERS.get(index as usize) {
-                    Some(name) if code == opcode::PARAMETER_NAME => name,
-                    _ => "rust-eq",
+                let name = match index as usize {
+                    _ if code != opcode::PARAMETER_NAME => None,
+                    index if index < PARAMETERS.len() => Some(PARAMETERS[index].to_string()),
+                    index => dynamics::name(index - PARAMETERS.len()),
                 };
+                let name = name.unwrap_or_else(|| "rust-eq".into());
                 // SAFETY: the host provides room for at least 8 characters and
                 // no name is longer than 7.
                 unsafe {
@@ -199,7 +203,17 @@ unsafe extern "C" fn set_parameter(effect: *mut Effect, index: i32, value: f32) 
         Some(&crate::MICROPHONE) if value > 0.0 => Role::Microphone(Microphone::new(plugin.id)),
         Some(&crate::CHECK) if value > 0.0 => Role::Check(None),
         Some(&crate::LEVELING) if value > 0.0 => Role::Leveling(Leveling::new(value)),
-        _ => return,
+        Some(_) => return,
+        None => {
+            if !matches!(plugin.role, Role::Dynamic(_)) {
+                plugin.role = Role::Dynamic(Dynamic::default());
+            }
+            if let Role::Dynamic(dynamic) = &mut plugin.role {
+                let index = (index as usize).wrapping_sub(PARAMETERS.len());
+                dynamics::set(&mut dynamic.bands, index, value);
+            }
+            return;
+        }
     };
 }
 
@@ -210,6 +224,7 @@ unsafe extern "C" fn get_parameter(_: *mut Effect, _: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_core::Band;
     use std::mem::offset_of;
     use std::sync::Arc;
 
@@ -255,6 +270,42 @@ mod tests {
         let after = quiet[40_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
         assert!(after > before * 4.0, "{before} -> {after}");
         assert_eq!(quiet, other);
+    }
+
+    #[test]
+    fn dynamic_bands_lower_loud_audio_only() {
+        let band = Band::peak(1000.0, -9.0, 1.0).with_threshold(-30.0);
+        let text = dynamics::parameters(&[band]);
+        let words: Vec<&str> = text.split(' ').collect();
+        let change = |level: f32| {
+            let effect = VSTPluginMain(ptr::null());
+            let mut left: Vec<f32> = (0..48_000)
+                .map(|i| (i as f32 * std::f32::consts::TAU / 48.0).sin() * level)
+                .collect();
+            let mut right = left.clone();
+            // SAFETY: mimics the host with valid buffers.
+            unsafe {
+                for index in 0..(*effect).parameters {
+                    let mut name = [0u8; 256];
+                    let data = name.as_mut_ptr().cast();
+                    ((*effect).dispatcher)(effect, opcode::PARAMETER_NAME, index, 0, data, 0.0);
+                    let name = std::ffi::CStr::from_bytes_until_nul(&name).unwrap();
+                    let value = words.chunks(2).find(|w| w[0] == name.to_str().unwrap());
+                    if let Some(value) = value {
+                        ((*effect).set_parameter)(effect, index, value[1].parse().unwrap());
+                    }
+                }
+                ((*effect).dispatcher)(effect, opcode::SWITCH, 0, 1, ptr::null_mut(), 0.0);
+                let channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+                ((*effect).process_replacing)(effect, channels.as_ptr(), channels.as_ptr(), 48_000);
+                ((*effect).dispatcher)(effect, opcode::CLOSE, 0, 0, ptr::null_mut(), 0.0);
+            }
+            assert_eq!(left, right);
+            let peak = left[40_000..].iter().fold(0f32, |p, x| p.max(x.abs()));
+            20.0 * (peak / level).log10()
+        };
+        assert!(change(0.01).abs() < 0.1);
+        assert!((change(0.5) + 9.0).abs() < 0.1);
     }
 
     #[test]

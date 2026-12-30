@@ -54,6 +54,17 @@ fn factory_presets() -> Vec<Preset> {
         leveling,
         ..profile
     };
+    // Lowers the first bands only while they are loud, as in an explosion. The
+    // threshold suits games at a usual volume.
+    let dynamic = |loud: &[_], always: &[_]| {
+        let mut profile = bands(loud);
+        for band in &mut profile.bands {
+            *band = band.with_threshold(-34.0);
+        }
+        profile.bands.extend(bands(always).bands);
+        profile.bands.sort_by(|a, b| a.freq.total_cmp(&b.freq));
+        profile
+    };
     let game = Category::Game;
     let music = Category::Music;
 
@@ -62,18 +73,20 @@ fn factory_presets() -> Vec<Preset> {
             "fps",
             "발소리 강조",
             game,
-            "폭발음을 줄이고 발소리 같은 작은 소리를 키웁니다",
+            "폭발음이 날 때만 저음을 줄이고 작은 소리를 키웁니다",
             leveled(
                 0.35,
-                bands(&[
-                    (HighPass, 30.0, 0.0, 0.71),
-                    (LowShelf, 110.0, -5.0, 0.71),
-                    (Peak, 250.0, -2.0, 1.0),
-                    (Peak, 1800.0, 2.5, 1.2),
-                    (Peak, 3200.0, 4.5, 1.1),
-                    (Peak, 6500.0, 2.0, 1.8),
-                    (HighShelf, 12_000.0, -1.5, 0.71),
-                ]),
+                dynamic(
+                    &[(LowShelf, 110.0, -8.0, 0.71)],
+                    &[
+                        (HighPass, 30.0, 0.0, 0.71),
+                        (Peak, 250.0, -2.0, 1.0),
+                        (Peak, 1800.0, 2.5, 1.2),
+                        (Peak, 3200.0, 4.5, 1.1),
+                        (Peak, 6500.0, 2.0, 1.8),
+                        (HighShelf, 12_000.0, -1.5, 0.71),
+                    ],
+                ),
             ),
         ),
         // The studies behind these two are about hearing directions, not about the
@@ -84,32 +97,35 @@ fn factory_presets() -> Vec<Preset> {
             "overwatch",
             "오버워치",
             game,
-            "폭발음을 줄이고 발소리와 궁극기 대사를 또렷하게 합니다",
+            "폭발음이 날 때만 저음을 줄이고 발소리와 대사를 또렷하게 합니다",
             leveled(
                 0.2,
-                bands(&[
-                    (HighPass, 30.0, 0.0, 0.71),
-                    (LowShelf, 120.0, -4.0, 0.71),
-                    (Peak, 300.0, -1.5, 1.0),
-                    (Peak, 2200.0, 2.0, 0.9),
-                    (Peak, 3500.0, 1.5, 1.2),
-                ]),
+                dynamic(
+                    &[(LowShelf, 120.0, -7.0, 0.71), (Peak, 300.0, -3.0, 1.0)],
+                    &[
+                        (HighPass, 30.0, 0.0, 0.71),
+                        (Peak, 2200.0, 2.0, 0.9),
+                        (Peak, 3500.0, 1.5, 1.2),
+                    ],
+                ),
             ),
         ),
         preset(
             "battlegrounds",
             "배틀그라운드",
             game,
-            "차량과 폭격 소리를 줄이고 발소리를 키웁니다",
+            "차량과 폭격이 시끄러울 때만 저음을 줄이고 발소리를 키웁니다",
             leveled(
                 0.15,
-                bands(&[
-                    (HighPass, 35.0, 0.0, 0.71),
-                    (LowShelf, 90.0, -5.0, 0.71),
-                    (Peak, 250.0, 1.0, 0.8),
-                    (Peak, 1200.0, 1.5, 0.8),
-                    (Peak, 2800.0, 2.5, 0.8),
-                ]),
+                dynamic(
+                    &[(LowShelf, 90.0, -8.0, 0.71)],
+                    &[
+                        (HighPass, 35.0, 0.0, 0.71),
+                        (Peak, 250.0, 1.0, 0.8),
+                        (Peak, 1200.0, 1.5, 0.8),
+                        (Peak, 2800.0, 2.5, 0.8),
+                    ],
+                ),
             ),
         ),
         preset(

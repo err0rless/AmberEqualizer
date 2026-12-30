@@ -262,7 +262,7 @@ fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<
     chart(ui, &suggested);
     note(
         ui,
-        "내 발소리로 잰 값이라 멀리 있는 적의 발소리는 다르게 들릴 수 있습니다. 5 kHz 위는 방향을 구분하는 데 쓰여 바꾸지 않습니다.",
+        "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다. 내 발소리로 잰 값이라 멀리 있는 적의 발소리는 다를 수 있습니다.",
     );
 }
 
