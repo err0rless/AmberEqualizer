@@ -60,7 +60,10 @@ impl Analyzer {
     /// Feeds interleaved stereo.
     pub fn push(&mut self, samples: &[f32]) {
         for frame in samples.chunks_exact(2) {
-            self.ring[self.pos] = (frame[0] + frame[1]) * 0.5;
+            // The levels are smoothed, they would never recover from an infinite one.
+            let mut mono = [(frame[0] + frame[1]) * 0.5];
+            crate::remove_invalid(&mut mono);
+            [self.ring[self.pos]] = mono;
             self.pos = (self.pos + 1) % Self::SIZE;
         }
     }
@@ -139,5 +142,19 @@ mod tests {
         a.push(&vec![0.0; 8192 * 2]);
         a.update(10.0);
         assert!(a.is_silent());
+    }
+
+    #[test]
+    fn invalid_samples_do_not_stay() {
+        for invalid in [f32::INFINITY, f32::NAN, f32::MAX] {
+            let mut a = Analyzer::new(48_000.0, 200);
+            a.push(&[invalid; 2]);
+            for _ in 0..200 {
+                a.push(&[0.0; 1600]);
+                a.update(0.016);
+                assert!(a.levels().iter().all(|l| l.is_finite()), "{invalid}");
+            }
+            assert!(a.is_silent(), "{invalid}");
+        }
     }
 }
