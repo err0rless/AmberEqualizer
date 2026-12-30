@@ -210,8 +210,9 @@ pub fn note(ui: &mut Ui, text: &str) {
 /// A list of findings. Returns the remedy that was chosen.
 pub fn findings(ui: &mut Ui, findings: &[Finding]) -> Option<Remedy> {
     let mut used = None;
-    for finding in findings {
-        separator(ui, 32.0);
+    for (i, finding) in findings.iter().enumerate() {
+        // Past the marks, but the first one is below a heading.
+        separator(ui, if i == 0 { 0.0 } else { 32.0 });
         cell(ui, |ui| used = show_finding(ui, finding).or(used));
     }
     used
