@@ -16,26 +16,27 @@ pub struct Import {
 pub fn export(profile: &Profile) -> String {
     let mut out = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
     for (i, band) in profile.bands.iter().enumerate() {
-        let state = if band.enabled { "ON" } else { "OFF" };
-        let kind = match band.kind {
-            FilterKind::Peak => "PK",
-            FilterKind::LowShelf => "LSC",
-            FilterKind::HighShelf => "HSC",
-            FilterKind::LowPass => "LPQ",
-            FilterKind::HighPass => "HPQ",
-            FilterKind::Notch => "NO",
-        };
-        let _ = write!(
-            out,
-            "Filter {}: {state} {kind} Fc {:.2} Hz",
-            i + 1,
-            band.freq
-        );
-        if band.kind.has_gain() {
-            let _ = write!(out, " Gain {:.2} dB", band.gain_db);
-        }
-        let _ = writeln!(out, " Q {:.3}", band.q);
+        out += &filter_line(i + 1, band);
     }
+    out
+}
+
+/// The line for one band, with the line break.
+pub fn filter_line(number: usize, band: &Band) -> String {
+    let state = if band.enabled { "ON" } else { "OFF" };
+    let kind = match band.kind {
+        FilterKind::Peak => "PK",
+        FilterKind::LowShelf => "LSC",
+        FilterKind::HighShelf => "HSC",
+        FilterKind::LowPass => "LPQ",
+        FilterKind::HighPass => "HPQ",
+        FilterKind::Notch => "NO",
+    };
+    let mut out = format!("Filter {number}: {state} {kind} Fc {:.2} Hz", band.freq);
+    if band.kind.has_gain() {
+        let _ = write!(out, " Gain {:.2} dB", band.gain_db);
+    }
+    let _ = writeln!(out, " Q {:.3}", band.q);
     out
 }
 
@@ -52,7 +53,8 @@ pub fn parse(text: &str) -> Option<Import> {
             match value
                 .split_whitespace()
                 .next()
-                .and_then(|v| number(v, comma_decimals))
+                // Never large enough for thousands.
+                .and_then(|v| number(v, v.contains(',')))
             {
                 Some(db) => preamp = Some(preamp.unwrap_or(0.0) + db),
                 None => skipped += 1,
@@ -166,6 +168,11 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
         return Parsed::Unsupported;
     };
     let gain = value("Gain").unwrap_or(0.0);
+    // "BW Oct 0.5"
+    let bandwidth = rest
+        .windows(3)
+        .find(|t| t[0].eq_ignore_ascii_case("BW") && t[1].eq_ignore_ascii_case("Oct"))
+        .and_then(|t| number(t[2], comma_decimals));
     let name = kind.to_ascii_uppercase();
     let (kind, default_q) = match name.as_str() {
         "PK" | "PEQ" | "MODAL" => (FilterKind::Peak, Band::DEFAULT_Q),
@@ -176,25 +183,56 @@ fn parse_filter(body: &str, comma_decimals: bool) -> Parsed {
         "NO" => (FilterKind::Notch, 30.0),
         _ => return Parsed::Unsupported,
     };
-    // "LS 6dB" and "LS 12dB" are fixed slope variants we cannot express exactly.
-    if rest
-        .first()
-        .is_some_and(|t| t.to_ascii_lowercase().ends_with("db"))
-    {
+    let mut q = value("Q");
+    if let (Some(octaves), false) = (bandwidth, is_shelf(kind)) {
+        q = Some(0.5 / (std::f32::consts::LN_2 / 2.0 * octaves).sinh());
+    }
+    if is_shelf(kind) {
+        let slope = slope(rest, comma_decimals);
+        // How far the slope is from the steepest one without a bump.
+        let a = 10f32.powf(gain / 40.0);
+        let spread = a + 1.0 / a;
+        let given = slope.is_some() || q.is_some();
+        if slope.is_some() || q.is_none() {
+            // Without any information Equalizer APO takes nine tenths.
+            let slope = slope.map_or(0.9, |db| db / 12.0);
+            q = Some((spread * (1.0 / slope - 1.0) + 2.0).sqrt().recip());
+        }
+        if let (Some(q), true, "LS" | "HS") = (q, given, name.as_str()) {
+            // These specify the corner instead of the centre.
+            let flatness = (1.0 / (q * q) - 2.0) / spread + 1.0;
+            let shift = 10f32.powf(gain.abs() / 80.0 * flatness);
+            freq = if name == "LS" {
+                freq * shift
+            } else {
+                freq / shift
+            };
+        }
+    }
+    let q = q.unwrap_or(default_q);
+    if !(q.is_finite() && q > 0.0 && freq.is_finite()) {
         return Parsed::Unsupported;
     }
-    if matches!(name.as_str(), "LS" | "HS") {
-        // These specify the corner instead of the centre, with slope 0.9.
-        let shift = 10f32.powf(gain.abs() / 80.0 / 0.9);
-        freq = if name == "LS" {
-            freq * shift
-        } else {
-            freq / shift
-        };
-    }
-    let mut band = Band::new(kind, freq, gain, value("Q").unwrap_or(default_q));
+    let mut band = Band::new(kind, freq, gain, q);
     band.enabled = state.eq_ignore_ascii_case("on");
     Parsed::Band(band)
+}
+
+fn is_shelf(kind: FilterKind) -> bool {
+    matches!(kind, FilterKind::LowShelf | FilterKind::HighShelf)
+}
+
+/// The slope in dB per octave that may follow the filter type: "6dB" or "6 dB".
+fn slope(tokens: &[&str], comma_decimals: bool) -> Option<f32> {
+    let unit = |t: &str| t.eq_ignore_ascii_case("db");
+    let first = tokens.first()?;
+    let digits = match tokens.get(1) {
+        Some(second) if unit(second) => first,
+        _ => first
+            .split_at_checked(first.len().checked_sub(2)?)
+            .and_then(|(digits, rest)| unit(rest).then_some(digits))?,
+    };
+    number(digits, comma_decimals)
 }
 
 #[cfg(test)]
@@ -251,9 +289,42 @@ mod tests {
         .unwrap();
         assert_eq!(import.profile.bands[0], Band::peak(50.0, -10.0, 2.5));
         assert_eq!(import.profile.bands[1].freq, 8000.0);
-        assert_eq!(import.profile.bands.len(), 2);
-        assert_eq!(import.skipped, 1);
+        assert_eq!(import.profile.bands.len(), 3);
+        assert_eq!(import.skipped, 0);
         assert!(import.profile.auto_preamp);
+    }
+
+    /// The expected values follow from the source code of Equalizer APO.
+    #[test]
+    fn bandwidths_and_slopes_become_the_same_filter() {
+        let first = |filter: &str| {
+            let import = parse(&format!("Filter 1: ON {filter}")).unwrap();
+            assert_eq!(import.skipped, 0, "{filter}");
+            import.profile.bands[0]
+        };
+        for (filter, freq, q) in [
+            ("PK Fc 1000 Hz Gain -9 dB BW Oct 0.167", 1000.0, 8.634),
+            ("PK Fc 1000 Hz Gain -9 dB BW Oct 1", 1000.0, 1.4142),
+            ("LSC 12 dB Fc 100 Hz Gain 5 dB", 100.0, 0.7071),
+            ("LSC 6 dB Fc 100 Hz Gain 0 dB", 100.0, 0.5),
+            ("LSC 6dB Fc 100 Hz Gain 0 dB", 100.0, 0.5),
+            // The corner is where half of the gain is left.
+            ("LS 12dB Fc 100 Hz Gain 8 dB", 125.89, 0.7071),
+            ("HS 12dB Fc 1000 Hz Gain -8 dB", 794.33, 0.7071),
+            ("LS Fc 100 Hz Gain 8 dB Q 0.7071", 125.89, 0.7071),
+            // Without a slope the frequency is the centre.
+            ("LS Fc 100 Hz Gain 0 dB", 100.0, 0.6708),
+        ] {
+            let band = first(filter);
+            assert!((band.freq / freq - 1.0).abs() < 1e-3, "{filter}: {band:?}");
+            assert!((band.q / q - 1.0).abs() < 1e-3, "{filter}: {band:?}");
+        }
+    }
+
+    #[test]
+    fn the_preamp_has_its_own_decimal_separator() {
+        let text = "Preamp: -6,1 dB\nFilter 1: ON PK Fc 100 Hz Gain 6 dB Q 1";
+        assert_eq!(parse(text).unwrap().profile.preamp_db, -6.1);
     }
 
     #[test]

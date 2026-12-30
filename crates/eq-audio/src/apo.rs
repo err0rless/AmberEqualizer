@@ -7,7 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use eq_core::Profile;
+use eq_core::storage::{patiently, write_file};
+use eq_core::{Band, Profile};
 
 const OWN_FILE: &str = "rust-eq.txt";
 const MAIN_FILE: &str = "config.txt";
@@ -63,7 +64,9 @@ impl Apo {
         if self.written.as_ref() == Some(&body) {
             return Ok(());
         }
-        fs::write(self.config_dir.join(OWN_FILE), format!("{HEADER}{body}"))?;
+        // Equalizer APO may be reading the previous version.
+        let own = self.config_dir.join(OWN_FILE);
+        patiently(|| fs::write(&own, format!("{HEADER}{body}")))?;
         if !body.is_empty() {
             self.ensure_included()?;
         }
@@ -94,7 +97,7 @@ impl Apo {
         if !content.is_empty() && !backup.exists() {
             fs::write(backup, &content)?;
         }
-        replace(&main, &updated)
+        write_file(&main, &updated)
     }
 
     /// Opens the tool that installs Equalizer APO on devices. Windows asks the
@@ -123,7 +126,7 @@ impl Setup<'_> {
         if let Some(profile) = self.profile {
             // Without the condition, microphones would be equalized, too.
             text += "If: stage != \"capture\"\n";
-            text += &eq_core::apo::export(profile);
+            text += &render_filters(profile);
             if profile.leveling > 0.0 {
                 text += &plugin(eq_bridge::LEVELING, profile.leveling);
             }
@@ -138,10 +141,24 @@ impl Setup<'_> {
     }
 }
 
-fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    let temporary = path.with_extension("rust-eq.tmp");
-    fs::write(&temporary, content)?;
-    fs::rename(temporary, path)
+/// Like the export, but filters are left out on devices with a sample rate that is
+/// too low for them. Equalizer APO does not check that, and they would become
+/// unstable: headsets run at 8 or 16 kHz while their microphone is in use.
+fn render_filters(profile: &Profile) -> String {
+    /// Every device supports filters up to here.
+    const ALWAYS: f32 = 3900.0;
+    let mut text = format!("Preamp: {:.2} dB\n", profile.effective_preamp_db());
+    let active = |band: &&Band| band.is_active();
+    for (i, band) in profile.bands.iter().filter(active).enumerate() {
+        let line = eq_core::apo::filter_line(i + 1, band);
+        if band.freq < ALWAYS {
+            text += &line;
+        } else {
+            let rate = (band.freq * 2.05).ceil();
+            text += &format!("If: sampleRate > {rate}\n{line}EndIf:\n");
+        }
+    }
+    text
 }
 
 /// Writes the plugin library to `dir` and returns its path.
@@ -158,7 +175,7 @@ pub fn install_plugin(dir: &Path, library: &[u8]) -> io::Result<PathBuf> {
     let path = dir.join(&name);
     fs::create_dir_all(dir)?;
     if fs::read(&path).ok().as_deref() != Some(library) {
-        replace(&path, library)?;
+        write_file(&path, library)?;
     }
     for entry in fs::read_dir(dir)?.flatten() {
         let other = entry.file_name();
@@ -182,19 +199,13 @@ fn with_include(content: &[u8]) -> io::Result<Option<Vec<u8>>> {
             "UTF-16으로 저장된 config.txt는 지원하지 않습니다",
         ));
     }
-    let included = String::from_utf8_lossy(content).lines().any(|line| {
-        let line = line.trim_start_matches('\u{feff}').trim();
-        line.eq_ignore_ascii_case(INCLUDE)
-    });
-    if included {
+    // Equalizer APO reads a byte order mark as a part of the first command, which
+    // it then does not know. So the line has to be in front of the mark.
+    let text = String::from_utf8_lossy(content);
+    if text.lines().any(|line| line.trim() == INCLUDE) {
         return Ok(None);
     }
-    const BOM: &[u8] = "\u{feff}".as_bytes();
-    let (bom, rest) = match content.strip_prefix(BOM) {
-        Some(rest) => (BOM, rest),
-        None => (&[][..], content),
-    };
-    Ok(Some([bom, INCLUDE.as_bytes(), b"\r\n", rest].concat()))
+    Ok(Some([INCLUDE.as_bytes(), b"\r\n", content].concat()))
 }
 
 /// Whether Equalizer APO processes this device.
@@ -270,9 +281,36 @@ mod tests {
         apo.apply(&eq(&Profile::octaves([1.0; 10]))).unwrap();
 
         let content = fs::read(dir.join(MAIN_FILE)).unwrap();
-        let expected = [&b"\xef\xbb\xbfInclude: rust-eq.txt\r\n"[..], &original[3..]].concat();
+        let expected = [&b"Include: rust-eq.txt\r\n"[..], original].concat();
         assert_eq!(content, expected);
         assert_eq!(fs::read(dir.join(BACKUP_FILE)).unwrap(), original);
+    }
+
+    #[test]
+    fn an_include_behind_a_byte_order_mark_does_not_count() {
+        let broken = b"\xef\xbb\xbfInclude: rust-eq.txt\r\n";
+        let repaired = with_include(broken).unwrap().unwrap();
+        assert!(repaired.starts_with(b"Include: rust-eq.txt\r\n\xef"));
+        assert!(with_include(&repaired).unwrap().is_none());
+    }
+
+    #[test]
+    fn high_filters_need_a_high_sample_rate() {
+        let mut profile = Profile::flat();
+        profile.auto_preamp = false;
+        profile.bands = vec![
+            Band::peak(1000.0, 3.0, 1.0),
+            Band::peak(8000.0, 3.0, 1.0),
+            Band::peak(9000.0, 0.0, 1.0),
+        ];
+        assert_eq!(
+            render_filters(&profile),
+            "Preamp: 0.00 dB\n\
+             Filter 1: ON PK Fc 1000.00 Hz Gain 3.00 dB Q 1.000\n\
+             If: sampleRate > 16400\n\
+             Filter 2: ON PK Fc 8000.00 Hz Gain 3.00 dB Q 1.000\n\
+             EndIf:\n"
+        );
     }
 
     #[test]

@@ -36,17 +36,13 @@ impl Processor {
             wet_target: 0.0,
             leveler: Leveler::new(sample_rate, 0.0),
             leveling: 0.0,
-            limiter: Limiter::new(sample_rate, -0.3),
+            limiter: Limiter::new(sample_rate, Limiter::CEILING_DB),
         };
         this.set_profile(profile);
         this.set_enabled(enabled);
         this.preamp = this.preamp_target;
         this.wet = this.wet_target;
         this
-    }
-
-    pub fn sample_rate(&self) -> f32 {
-        self.sample_rate
     }
 
     /// Delay in frames added by the processor.
@@ -86,6 +82,10 @@ impl Processor {
     }
 
     fn process_block(&mut self, block: &mut [f32]) {
+        // One invalid sample would stay in the filters for good.
+        for x in block.iter_mut().filter(|x| !x.is_finite()) {
+            *x = 0.0;
+        }
         let frames = (block.len() / 2) as f32;
         let mut dry = [0f32; BLOCK * 2];
         let dry = &mut dry[..block.len()];
@@ -225,6 +225,16 @@ impl Section {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovers_from_invalid_samples() {
+        let mut processor = Processor::new(48_000.0, &Profile::octaves([3.0; 10]), true);
+        processor.process(&mut [f32::NAN, f32::INFINITY, 0.5, 0.5]);
+        let mut audio = vec![0.1; 9600];
+        processor.process(&mut audio);
+        assert!(audio.iter().all(|x| x.is_finite()));
+        assert!(audio[9000..].iter().any(|x| *x != 0.0));
+    }
     use std::f32::consts::TAU;
 
     const RATE: f32 = 48_000.0;

@@ -1,10 +1,9 @@
-use std::fmt;
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::storage::{LoadError, read_json, write_json};
 use crate::{Band, FilterKind, Profile};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +31,7 @@ impl Preset {
 }
 
 /// Built-in presets. Their ids are stable because the app stores them.
-pub fn factory_presets() -> Vec<Preset> {
+fn factory_presets() -> Vec<Preset> {
     use FilterKind::{HighPass, HighShelf, LowShelf, Peak};
 
     let preset = |id: &str, name: &str, category, description: &str, profile| Preset {
@@ -190,34 +189,6 @@ pub fn factory_presets() -> Vec<Preset> {
     ]
 }
 
-#[derive(Debug)]
-pub enum LibraryError {
-    Io(io::Error),
-    /// The file was unreadable and has been moved aside.
-    Corrupt {
-        backup: PathBuf,
-    },
-}
-
-impl fmt::Display for LibraryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(e) => write!(f, "{e}"),
-            Self::Corrupt { backup } => {
-                write!(f, "파일이 손상되어 {}(으)로 옮겼습니다", backup.display())
-            }
-        }
-    }
-}
-
-impl std::error::Error for LibraryError {}
-
-impl From<io::Error> for LibraryError {
-    fn from(e: io::Error) -> Self {
-        Self::Io(e)
-    }
-}
-
 /// Factory presets plus the presets created by the user.
 pub struct PresetLibrary {
     presets: Vec<Preset>,
@@ -318,7 +289,7 @@ impl PresetLibrary {
     }
 
     /// Reads user presets. On error the library still has factory presets.
-    pub fn load(path: &Path) -> (Self, Option<LibraryError>) {
+    pub fn load(path: &Path) -> (Self, Option<LoadError>) {
         let mut library = Self::default();
         let error = match read_json::<Vec<Preset>>(path) {
             Ok(user) => {
@@ -351,44 +322,11 @@ fn number(id: &str) -> Option<u64> {
     id.strip_prefix("user.")?.parse().ok()
 }
 
-/// Renames a file so that it is not overwritten and returns its new path.
-pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
-    let backup = (1..)
-        .map(|n| path.with_extension(format!("backup{n}.json")))
-        .find(|backup| !backup.exists())
-        .expect("the range is endless");
-    fs::rename(path, &backup)?;
-    Ok(backup)
-}
-
-/// Reads a JSON file. A missing file is `None`, a broken one is moved aside so
-/// that the next save does not destroy it.
-pub fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<Option<T>, LibraryError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(value) => Ok(Some(value)),
-        Err(_) => Err(LibraryError::Corrupt {
-            backup: set_aside(path)?,
-        }),
-    }
-}
-
-/// Writes JSON through a temporary file so a crash cannot truncate it.
-pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
-    fs::rename(&temporary, path)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
 
     fn temp_file(name: &str) -> PathBuf {
@@ -451,7 +389,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "{ nope").unwrap();
         let (library, error) = PresetLibrary::load(&path);
-        assert!(matches!(error, Some(LibraryError::Corrupt { .. })));
+        assert!(matches!(error, Some(LoadError::Corrupt { .. })));
         assert_eq!(library.in_category(Category::User).count(), 0);
         assert!(!path.exists());
         assert!(path.with_extension("backup1.json").exists());

@@ -3,6 +3,7 @@
 //! * [`Profile`] describes *what* the equalizer should do.
 //! * [`Processor`] applies a profile to interleaved stereo audio.
 //! * [`PresetLibrary`] stores named profiles.
+//! * [`storage`] keeps files safe while they are written.
 //! * [`apo`] converts profiles from and to the Equalizer APO text format.
 
 pub mod apo;
@@ -14,14 +15,12 @@ mod processor;
 mod profile;
 mod resampler;
 mod spectrum;
+pub mod storage;
 
 pub use biquad::Coeffs;
 pub use leveler::Leveler;
 pub use limiter::Limiter;
-pub use preset::{
-    Category, LibraryError, Preset, PresetLibrary, factory_presets, read_json, set_aside,
-    write_json,
-};
+pub use preset::{Category, Preset, PresetLibrary};
 pub use processor::Processor;
 pub use profile::{Band, FilterKind, MAX_BANDS, Profile, ranges};
 pub use resampler::{DriftController, Resampler};

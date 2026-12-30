@@ -2,10 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use eq_core::{
-    Band, Category, FilterKind, LibraryError, MAX_BANDS, Preset, PresetLibrary, Profile, read_json,
-    set_aside, write_json,
-};
+use eq_core::storage::{LoadError, read_json, set_aside, write_json};
+use eq_core::{Band, Category, FilterKind, MAX_BANDS, Preset, PresetLibrary, Profile};
 use serde::{Deserialize, Serialize};
 
 use crate::voice::Microphone;
@@ -87,7 +85,7 @@ impl Model {
         let mut unread = Vec::new();
         let (library, error) = PresetLibrary::load(&dir.join(PRESETS));
         if let Some(e) = error {
-            if matches!(e, LibraryError::Io(_)) {
+            if matches!(e, LoadError::Io(_)) {
                 unread.push(PRESETS);
             }
             problems.push(format!("프리셋을 불러오지 못했습니다: {e}"));
@@ -95,7 +93,7 @@ impl Model {
         let mut session = match read_json::<Session>(&dir.join(SESSION)) {
             Ok(session) => session.unwrap_or_default(),
             Err(e) => {
-                if matches!(e, LibraryError::Io(_)) {
+                if matches!(e, LoadError::Io(_)) {
                     unread.push(SESSION);
                 }
                 problems.push(format!("이전 설정을 불러오지 못했습니다: {e}"));

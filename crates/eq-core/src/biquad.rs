@@ -4,7 +4,8 @@ use crate::{Band, FilterKind};
 
 /// Normalised second order section (`a0 == 1`), RBJ cookbook design.
 ///
-/// Equalizer APO uses the same formulas, so curves match in both backends.
+/// Equalizer APO uses the same formulas, so curves match in both backends as long
+/// as the frequency is below half the sample rate. Only here it is limited to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Coeffs {
     pub b0: f64,

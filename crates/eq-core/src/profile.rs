@@ -12,6 +12,16 @@ pub mod ranges {
     pub const GAIN: RangeInclusive<f32> = -15.0..=15.0;
     pub const Q: RangeInclusive<f32> = 0.1..=12.0;
     pub const PREAMP: RangeInclusive<f32> = -30.0..=12.0;
+    pub const LEVELING: RangeInclusive<f32> = 0.0..=1.0;
+
+    /// `value` within `range`, or `neutral` if it is not a number.
+    pub(super) fn limit(value: f32, range: RangeInclusive<f32>, neutral: f32) -> f32 {
+        if value.is_finite() {
+            value.clamp(*range.start(), *range.end())
+        } else {
+            neutral
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,16 +93,9 @@ impl Band {
 
     /// Clamps every parameter into its range; non finite values become neutral.
     pub fn sanitized(mut self) -> Self {
-        let fix = |v: f32, range: std::ops::RangeInclusive<f32>, neutral: f32| {
-            if v.is_finite() {
-                v.clamp(*range.start(), *range.end())
-            } else {
-                neutral
-            }
-        };
-        self.freq = fix(self.freq, ranges::FREQ, 1000.0);
-        self.gain_db = fix(self.gain_db, ranges::GAIN, 0.0);
-        self.q = fix(self.q, ranges::Q, Self::DEFAULT_Q);
+        self.freq = ranges::limit(self.freq, ranges::FREQ, 1000.0);
+        self.gain_db = ranges::limit(self.gain_db, ranges::GAIN, 0.0);
+        self.q = ranges::limit(self.q, ranges::Q, Self::DEFAULT_Q);
         self
     }
 }
@@ -194,17 +197,8 @@ impl Profile {
         for band in &mut self.bands {
             *band = band.sanitized();
         }
-        self.preamp_db = if self.preamp_db.is_finite() {
-            self.preamp_db
-                .clamp(*ranges::PREAMP.start(), *ranges::PREAMP.end())
-        } else {
-            0.0
-        };
-        self.leveling = if self.leveling.is_finite() {
-            self.leveling.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        self.preamp_db = ranges::limit(self.preamp_db, ranges::PREAMP, 0.0);
+        self.leveling = ranges::limit(self.leveling, ranges::LEVELING, 0.0);
         self
     }
 }
