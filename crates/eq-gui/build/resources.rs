@@ -8,28 +8,32 @@ const VERSION: u16 = 16;
 const LANGUAGE: u16 = 0x0412;
 const CODE_PAGE: u16 = 1200;
 
-/// The resources of a program. `icon` paints the icon in a size as rows of RGBA pixels.
+/// The resources of a program. `icons` paint an icon in a size as rows of RGBA pixels.
+/// The first one is the icon of the file.
 pub fn compile(
     name: &str,
     file: &str,
     version: [u16; 3],
     sizes: &[u16],
-    icon: impl Fn(u16) -> Vec<u8>,
+    icons: &[impl Fn(u16) -> Vec<u8>],
 ) -> Vec<u8> {
     // An empty entry tells the format from its predecessor.
     let mut all = Vec::new();
     add(&mut all, 0, 0, &[]);
-    let mut group = words(&[0, 1, sizes.len() as u16]);
-    for (id, &size) in (1_u16..).zip(sizes) {
-        let image = bitmap(size, &icon(size));
-        // 256 is written as 0.
-        group.extend([size as u8, size as u8, 0, 0]);
-        group.extend(words(&[1, 32]));
-        group.extend((image.len() as u32).to_le_bytes());
-        group.extend(id.to_le_bytes());
-        add(&mut all, ICON, id, &image);
+    let mut ids = 1_u16..;
+    for (group_id, icon) in (1_u16..).zip(icons) {
+        let mut group = words(&[0, 1, sizes.len() as u16]);
+        for (&size, id) in sizes.iter().zip(&mut ids) {
+            let image = bitmap(size, &icon(size));
+            // 256 is written as 0.
+            group.extend([size as u8, size as u8, 0, 0]);
+            group.extend(words(&[1, 32]));
+            group.extend((image.len() as u32).to_le_bytes());
+            group.extend(id.to_le_bytes());
+            add(&mut all, ICON, id, &image);
+        }
+        add(&mut all, ICON_GROUP, group_id, &group);
     }
-    add(&mut all, ICON_GROUP, 1, &group);
     add(&mut all, VERSION, 1, &about(name, file, version));
     all
 }

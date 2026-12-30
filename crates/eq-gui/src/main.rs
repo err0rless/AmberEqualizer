@@ -12,6 +12,8 @@ mod model;
 mod outputs;
 #[cfg(windows)]
 mod platform;
+#[cfg(windows)]
+mod shortcut;
 mod theme;
 #[cfg(windows)]
 mod tray;

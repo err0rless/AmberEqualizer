@@ -8,7 +8,8 @@ pub const NAME: &str = "AmberEQ";
 /// The pictures in a sheet, one below the other. `scripts/render-logos.sh` makes them.
 const SIZES: [usize; 10] = [16, 20, 24, 28, 32, 40, 48, 64, 96, 256];
 
-/// The user can choose between these. The program file always has the first one.
+/// The user can choose between these. The program file contains them in this order and
+/// shows the first one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Logo {

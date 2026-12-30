@@ -3,6 +3,7 @@
 use super::*;
 use crate::logo::Logo;
 use crate::platform::{self, MainWindow, shell_open};
+use crate::shortcut;
 use crate::tray::Tray;
 use crate::voice::Live;
 use eq_audio::{Engine, MicEngine, Mixer, Task, apo::Apo};
@@ -244,6 +245,7 @@ impl Backend for SystemBackend {
         if self.logo.replace(logo) != Some(logo) {
             self.window.set_logo(logo);
             self.tray.set_logo(logo);
+            shortcut::show(logo);
         }
     }
 
