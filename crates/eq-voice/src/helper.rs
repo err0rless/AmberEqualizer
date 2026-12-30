@@ -86,9 +86,10 @@ fn work(inbox: Receiver<Job>, outbox: Sender<Outcome>) {
     for job in inbox {
         let outcome = match job {
             Job::Prepare(print) => {
-                let user = user.insert(User::new(&print, &speaker));
+                let weights = Weights::new(models::EXTRACTOR);
+                let user = user.insert(User::new(&print, &speaker, &weights));
                 let voice = user.voice();
-                let mut extractor = Extractor::new(&Weights::new(models::EXTRACTOR));
+                let mut extractor = Extractor::new(&weights);
                 extractor.warm_up(&voice);
                 let follower = Follower::new(extractor, voice);
                 Some(Outcome::Ready(Box::new(Lock::new(
@@ -140,12 +141,13 @@ struct Lesson {
 }
 
 impl User {
-    fn new(print: &VoicePrint, speaker: &SpeakerNet) -> Self {
+    /// `weights` are those of the extractor.
+    fn new(print: &VoicePrint, speaker: &SpeakerNet, weights: &Weights) -> Self {
         let mut speech = print.speech();
         let fingerprint = speaker.run(&speech);
         // The extractor hears the microphone through the same filter.
         HighPass::new().run(&mut speech);
-        let encoder = Encoder::new(&Weights::new(models::EXTRACTOR));
+        let encoder = Encoder::new(weights);
         Self {
             fingerprint,
             enrolled: speech
@@ -214,7 +216,11 @@ mod tests {
         let speaker = SpeakerNet::new(&Weights::new(models::SPEAKER));
         let mut own = speech(MAN, 3.0, 16_000.0);
         let foreign = speech(CHILD, 3.0, 16_000.0);
-        let mut user = User::new(&VoicePrint::new(&own), &speaker);
+        let mut user = User::new(
+            &VoicePrint::new(&own),
+            &speaker,
+            &Weights::new(models::EXTRACTOR),
+        );
         assert!(!user.learn(&mut foreign.clone(), &speaker));
         assert!(user.learn(&mut own, &speaker));
 
