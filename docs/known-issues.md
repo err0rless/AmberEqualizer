@@ -12,6 +12,7 @@ These were only covered by automatic tests and the separate instance.
 - Installing Equalizer APO from the app. The download and its checksum were tested on Windows, but not running the installer with `/S` from the app, nor what follows on a PC without Equalizer APO.
 - Dynamic points inside the real Equalizer APO
 - A sound for each device inside the real Equalizer APO. The conditions were evaluated with the same math library (muparserx).
+- The headphone correction inside the real Equalizer APO, and by ear. The values and the resulting filters were compared with the files of AutoEq.
 - Shutting down a real PC. Only the messages of a shutdown were sent.
 - Glass and motion in a real Windows window, the CPU and GPU load meanwhile, and reading the animation setting of Windows. They were drawn and tested on Linux without a window.
 

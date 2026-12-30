@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "eq-audio"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "eq-bridge",
  "eq-core",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "eq-bridge"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "eq-core",
  "windows 0.62.2",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "eq-core"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "realfft",
  "serde",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "eq-gui"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "eq-voice"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "eq-core",
  "hound",
