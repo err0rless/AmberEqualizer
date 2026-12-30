@@ -1,6 +1,6 @@
 //! The shaders, on systems that can draw without a window.
 
-use eframe::egui::{CentralPanel, Color32, Frame, Rgba};
+use eframe::egui::{CentralPanel, Color32, Frame, Painter, Rect, Rgba, Stroke, vec2};
 use eframe::glow::{self, HasContext};
 
 use super::pictures::{PAGES, launch};
@@ -10,8 +10,12 @@ use crate::ui::glass::{self, Glass, Look};
 
 const SIDE: f32 = 240.0;
 
-/// The colour in the middle of a panel, and close to its upper edge.
-fn panel_on(color: Color32, look: Look, has_shaders: bool) -> Option<[Color32; 2]> {
+/// Paints on that colour. Returns the pixels in rows.
+fn painted_on(
+    color: Color32,
+    has_shaders: bool,
+    paint: impl Fn(&Painter, Rect) + 'static,
+) -> Option<Vec<Color32>> {
     let screen = Screen::new([SIDE as u32; 2])?;
     let mut harness = Harness::builder()
         .with_size([SIDE; 2])
@@ -19,9 +23,7 @@ fn panel_on(color: Color32, look: Look, has_shaders: bool) -> Option<[Color32; 2
         .build(move |ctx| {
             let frame = Frame::NONE.fill(color);
             CentralPanel::default().frame(frame).show(ctx, |ui| {
-                glass::capture(ui.painter());
-                let rect = ui.max_rect().shrink(40.0);
-                glass::panel(ui.painter(), rect, look);
+                paint(ui.painter(), ui.max_rect());
             });
         });
     let glass = Glass::install(&harness.ctx, &screen.gl()).expect("shaders that work");
@@ -30,11 +32,22 @@ fn panel_on(color: Color32, look: Look, has_shaders: bool) -> Option<[Color32; 2
     }
     harness.run_steps(2);
     let pixels = screen.draw(&harness.ctx, harness.output());
-    let at = |y: usize| {
-        let i = (y * SIDE as usize + SIDE as usize / 2) * 4;
-        Color32::from_rgb(pixels[i], pixels[i + 1], pixels[i + 2])
-    };
-    Some([at(120), at(50)])
+    let pixels = pixels.chunks_exact(4);
+    Some(
+        pixels
+            .map(|p| Color32::from_rgb(p[0], p[1], p[2]))
+            .collect(),
+    )
+}
+
+/// The colour in the middle of a panel, and close to its upper edge.
+fn panel_on(color: Color32, look: Look, has_shaders: bool) -> Option<[Color32; 2]> {
+    let pixels = painted_on(color, has_shaders, move |painter, window| {
+        glass::capture(painter);
+        glass::panel(painter, window.shrink(40.0), look);
+    })?;
+    let side = SIDE as usize;
+    Some([120, 50].map(|y| pixels[y * side + side / 2]))
 }
 
 /// As defined by the guidelines for accessible pages.
@@ -72,6 +85,30 @@ fn glass_shows_what_is_behind_it() {
         return eprintln!("skipped, there is no EGL");
     };
     assert!(bright.r() > dark.r() + 12 && bright.r() > bright.b() + 12);
+}
+
+#[test]
+fn a_lens_shows_everything_only_once() {
+    for strength in [0.02, 0.2, 0.4, 0.6, 0.8, 1.0] {
+        let pixels = painted_on(theme::CANVAS, true, move |painter, window| {
+            let middle = window.center();
+            let line = Stroke::new(1.0, Color32::WHITE);
+            painter.vline(middle.x + 20.5, window.y_range(), line);
+            let place = Rect::from_center_size(middle, vec2(100.0, 80.0));
+            glass::lens(painter, place, 40.0, strength);
+        });
+        let Some(pixels) = pixels else {
+            return eprintln!("skipped, there is no EGL");
+        };
+        // From the middle to where the edge of the lens begins to shine.
+        let side = SIDE as usize;
+        let row = &pixels[side * side / 2 + side / 2..][..46];
+        let is_bright: Vec<bool> = row.iter().map(|color| color.g() > 70).collect();
+        let lines = is_bright.windows(2).filter(|pair| !pair[0] && pair[1]);
+        assert_eq!(lines.count(), 1, "with a strength of {strength}: {row:?}");
+        let place = is_bright.iter().position(|is_bright| *is_bright).unwrap();
+        assert_eq!(place > 20, strength > 0.3, "it moves with the strength");
+    }
 }
 
 #[test]

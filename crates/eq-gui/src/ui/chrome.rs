@@ -102,13 +102,8 @@ pub fn tab_bar<T: Copy + PartialEq>(
     // On its way, or under the pointer, it rises and bends what it passes.
     let way = (drop.center().x - target.center().x).abs();
     let risen = (way / 14.0).min(1.0).max(pressed);
-    if risen > 0.01 {
-        let mut painter = ui.painter().clone();
-        painter.multiply_opacity(risen);
-        let drop = drop.expand2(vec2(3.0, 5.0) * risen);
-        let look = Look::LENS.radius(drop.height() / 2.0);
-        glass::lens(&painter, drop, look);
-    }
+    let drop = drop.expand2(vec2(3.0, 5.0) * risen);
+    glass::lens(ui.painter(), drop, drop.height() / 2.0, risen);
 }
 
 /// One end of the sound: a device and whether something is done with its sound.

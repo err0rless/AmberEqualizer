@@ -8,7 +8,7 @@ use eq_core::{Analyzer, Band, Coeffs, Follower, Profile, ranges};
 
 use super::bands::{band_menu, kind_name, nudge};
 use super::clicks::double_clicked;
-use super::glass::{self, Look};
+use super::glass;
 use super::menus::{context_menu, item};
 use super::motion::{self, Bob, Spring};
 use super::widgets::{area, short_freq, signed_db, text, wheel_notches};
@@ -189,7 +189,18 @@ impl Graph {
             band_slider(ui, id.with(index), scale, model, index);
         }
 
-        let held = self.drag.as_ref().map(|drag| drag.index);
+        // A knob answers to the press, although it only moves with the pointer later.
+        let pressed_at = ui.input(|i| {
+            let origin = i.pointer.press_origin();
+            origin.filter(|_| i.pointer.primary_down() && !response.dragged())
+        });
+        let pressed = pressed_at
+            .filter(|_| response.is_pointer_button_down_on())
+            .and_then(|at| Self::grip(scale, model, at));
+        let held = match &self.drag {
+            Some(drag) => Some(drag.index),
+            None => pressed.map(|(index, _)| index),
+        };
         let is_held = ui.input(|i| i.pointer.any_down() && !i.pointer.any_pressed());
         let profile = &model.session.profile;
         let state = State {
@@ -800,11 +811,10 @@ impl Painting<'_> {
             let radius = (7.0 + 1.5 * near + 1.5 * selected) * growth;
             // It turns into glass while it is held, so the curve below it can be seen.
             if held > 0.01 {
-                let mut painter = painter.clone();
-                painter.multiply_opacity(held);
                 let place = Rect::from_center_size(center, Vec2::splat(36.0));
-                glass::lens(&painter, place, Look::LENS.radius(18.0));
-                painter.circle_filled(center, 3.5, theme::KNOB);
+                glass::lens(&painter, place, 18.0, held);
+                let dot = theme::KNOB.gamma_multiply(held);
+                painter.circle_filled(center, 3.5, dot);
             }
             let mut painter = painter.clone();
             painter.multiply_opacity(clear * (1.0 - held));

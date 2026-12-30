@@ -333,6 +333,31 @@ fn a_message_can_be_answered_at_once() {
 }
 
 #[test]
+fn a_node_turns_into_glass_as_soon_as_it_is_pressed() {
+    let mut ui = quiet("press", |_| {});
+    let at = ui.node_of(3);
+    let is_glass = |ui: &Ui| {
+        let mut shapes = ui.harness.output().shapes.iter();
+        shapes.any(|clipped| match &clipped.shape {
+            Shape::Rect(lens) => {
+                lens.rect.size() == vec2(36.0, 36.0) && lens.rect.center().distance(at) < 0.1
+            }
+            _ => false,
+        })
+    };
+    ui.event(Event::PointerMoved(at));
+    settle(&mut ui, "the pointer is there");
+    assert!(!is_glass(&ui));
+    // It has not moved yet, and does not have to.
+    ui.button(at, true);
+    ui.harness.run_steps(3);
+    assert!(is_glass(&ui));
+    ui.button(at, false);
+    settle(&mut ui, "it was let go");
+    assert!(!is_glass(&ui));
+}
+
+#[test]
 fn the_list_shows_what_was_chosen_but_not_after_a_click() {
     let mut ui = Ui::new("list");
     ui.harness.set_size(vec2(980.0, 640.0));

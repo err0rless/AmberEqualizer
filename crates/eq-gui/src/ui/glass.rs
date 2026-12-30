@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, Id, LayerId, PaintCallback, PaintCallbackInfo, Painter, Rect,
-    Shadow, Shape, Stroke, StrokeKind, layers::ShapeIdx,
+    Shadow, Shape, Stroke, StrokeKind, layers::ShapeIdx, lerp,
 };
 use eframe::egui_glow::{self, CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext};
@@ -30,6 +30,8 @@ pub struct Look {
     bend: f32,
     /// Magnifies it.
     zoom: f32,
+    /// Its colours glow through more than they would by themselves.
+    glow: f32,
     /// Strength of the light on the edges.
     rim: f32,
     shadow: Cast,
@@ -52,6 +54,7 @@ impl Look {
         clear: 0.0,
         bend: 14.0,
         zoom: 1.0,
+        glow: 1.5,
         rim: 1.0,
         shadow: Cast {
             blur: 26.0,
@@ -88,7 +91,7 @@ impl Look {
         ..Self::SHEET
     };
     /// A knob under the finger. It only bends what it covers.
-    pub const LENS: Self = Self {
+    const LENS: Self = Self {
         radius: 0.0,
         tint: Color32::WHITE,
         cover: 0.07,
@@ -96,6 +99,7 @@ impl Look {
         clear: 1.0,
         bend: 7.0,
         zoom: 0.86,
+        glow: 1.5,
         rim: 1.5,
         shadow: Cast {
             blur: 9.0,
@@ -117,6 +121,24 @@ impl Look {
         };
         Self {
             bend: 9.0,
+            shadow,
+            ..self
+        }
+    }
+
+    /// A weak one is flat and leaves what lies below it as it is.
+    fn strength(self, strength: f32) -> Self {
+        let shadow = Cast {
+            alpha: self.shadow.alpha * strength,
+            ..self.shadow
+        };
+        Self {
+            cover: self.cover * strength,
+            limit: self.limit / strength,
+            bend: self.bend * strength,
+            zoom: lerp(1.0..=self.zoom, strength),
+            glow: lerp(1.0..=self.glow, strength),
+            rim: self.rim * strength,
             shadow,
             ..self
         }
@@ -163,14 +185,21 @@ pub fn fill(painter: &Painter, slot: ShapeIdx, rect: Rect, look: Look) {
     note(painter, slot, rect, look);
 }
 
-/// Bends what has been painted right below it.
-pub fn lens(painter: &Painter, rect: Rect, look: Look) {
+/// Bends what has been painted right below it. `strength` goes from 0 to 1. It is not an
+/// opacity, as then everything below would be seen twice while the lens rises.
+pub fn lens(painter: &Painter, rect: Rect, radius: f32, strength: f32) {
+    if strength <= 0.01 {
+        return;
+    }
     match find(painter.ctx()) {
         Some(glass) => {
+            let look = Look::LENS.radius(radius).strength(strength);
             painter.add(glass.shape(rect, look, painter.opacity(), true));
         }
         None => {
-            let round = CornerRadius::from(look.radius);
+            let mut painter = painter.clone();
+            painter.multiply_opacity(strength);
+            let round = CornerRadius::from(radius);
             let edge = Stroke::new(1.0, theme::RIM);
             painter.rect(rect, round, theme::FILL_PRESSED, edge, StrokeKind::Inside);
         }
@@ -545,7 +574,12 @@ impl Parts {
             ],
             &[r, g, b, look.cover],
             &[radius * scale, look.limit, look.clear, look.rim],
-            &[look.bend * scale, look.zoom, look.margin() * scale, 0.0],
+            &[
+                look.bend * scale,
+                look.zoom,
+                look.margin() * scale,
+                look.glow,
+            ],
             &[
                 look.shadow.blur * scale,
                 look.shadow.offset * scale,
@@ -721,7 +755,7 @@ uniform vec4 u_rect;    // left, bottom, right, top
 uniform vec4 u_source;  // origin and size of the pictures
 uniform vec4 u_tint;    // colour and share
 uniform vec4 u_shape;   // radius, limit, clearness, rim
-uniform vec4 u_optics;  // bend, zoom, margin
+uniform vec4 u_optics;  // bend, zoom, margin, glow
 uniform vec4 u_shadow;  // blur, offset, alpha
 uniform sampler2D u_blurred;
 uniform sampler2D u_sharp;
@@ -772,9 +806,8 @@ void main() {
         texture(u_sharp, at).rgb,
         max(u_shape.z, 0.35 * slope)
     );
-    // Colours glow through more than they would by themselves.
     float light = dot(behind, vec3(0.2126, 0.7152, 0.0722));
-    behind = max(mix(vec3(light), behind, 1.5), 0.0);
+    behind = max(mix(vec3(light), behind, u_optics.w), 0.0);
     float most = max(behind.r, max(behind.g, behind.b));
     behind *= u_shape.y / (u_shape.y + most);
     vec3 glass = mix(behind, u_tint.rgb, u_tint.a);

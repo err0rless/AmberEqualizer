@@ -330,11 +330,7 @@ fn knob(ui: &Ui, rect: Rect, touch: Touch, color: Color32) {
         painter.add(shadow.as_shape(rect, CornerRadius::from(radius)));
         painter.rect_filled(rect, CornerRadius::from(radius), color);
     }
-    if held > 0.0 {
-        let mut painter = painter.clone();
-        painter.multiply_opacity(held);
-        glass::lens(&painter, rect, Look::LENS.radius(radius));
-    }
+    glass::lens(painter, rect, radius, held);
 }
 
 /// An on/off switch.
