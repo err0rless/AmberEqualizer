@@ -35,7 +35,7 @@ Average of 188 noisy English recordings. Higher is better.
 - **One key to mute.** The Pause key mutes your microphone in all apps, even while you play, and a short sound confirms it. You can choose another key, and record your own sound.
 - **Light or best quality.** The light mode uses about a third of the CPU for noise removal and sounds nearly the same.
 - **Lets you hear the result.** A 5-second test checks volume and noise, then plays what others hear.
-- **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file. It only goes online to download Equalizer APO, when you press **Install**. If you enroll your voice, a voice print is stored on your PC until you delete it.
+- **Stays on your PC.** The app sends no data about you or your sound, and recordings are never written to a file, except a sound you record for the mute key. It only goes online to download Equalizer APO, when you press **Install**. If you enroll your voice, a voice print is stored on your PC until you delete it.
 
 Processing adds about 40 ms on a 48 kHz microphone.
 
@@ -57,6 +57,7 @@ The networks are [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, run by a
 - **Automatic switching:** Start a game and your sound switches to its preset. Close it and your sound is back. Overwatch and PUBG are listed from the start, and you can add others.
 - **Measuring a game:** Records the game while you run and shoot, and suggests a preset that brings out footsteps.
 - **Volume for each app:** Remembers volumes for each game, and lowers the apps you choose during calls.
+- **Headphone correction:** Pick your model from 6,032 headphones and earphones measured by the community, and its uneven sound is corrected under every preset.
 - **A sound for each device:** Headphones and speakers can have different settings.
 - **Import and export:** Reads and writes the text format of Equalizer APO, including `ParametricEQ.txt` from AutoEq.
 
@@ -151,6 +152,7 @@ AmberEQ is released under the [MIT License](LICENSE). It includes work by others
 | Separating your voice | [VoxLock Attunz](https://huggingface.co/KTrox/VoxLock-Attunz) | Apache 2.0 |
 | Telling voices apart | [ECAPA-TDNN](https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM) by WeSpeaker | CC BY 4.0 |
 | Music presets | [Webamp](https://github.com/captbaritone/webamp), [EasyEffects-Presets](https://github.com/JackHack96/EasyEffects-Presets) | MIT |
+| Headphone correction | [AutoEq](https://github.com/jaakkopasanen/AutoEq) | MIT |
 | Game presets | [Fone FPS](https://github.com/unkdevv/fone-fps), [Sound Deck](https://github.com/Pnipper/sound-deck) | MIT |
 | Font | [Pretendard](https://github.com/orioncactus/pretendard) | SIL OFL 1.1 |
 

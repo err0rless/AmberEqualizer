@@ -495,10 +495,16 @@ fn bar(
 }
 
 /// Leveling, preamp and the output meter.
-pub fn loudness(ui: &mut Ui, rect: Rect, model: &mut Model, meter: &LevelMeter) {
+pub fn loudness(
+    ui: &mut Ui,
+    rect: Rect,
+    model: &mut Model,
+    correction: &[Band],
+    meter: &LevelMeter,
+) {
     let rows = rows(ui, rect, "loudness");
     leveling(ui, rows[0], model);
-    preamp(ui, rows[1], model);
+    preamp(ui, rows[1], model, correction);
     output_meter(ui, rows[2], meter);
 }
 
@@ -527,17 +533,20 @@ fn slider_color(on: bool) -> Color32 {
     if on { theme::ACCENT } else { theme::FAINT }
 }
 
-fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model) {
+/// Shows what applies together with the correction for the headphones.
+fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model, correction: &[Band]) {
     const TOGGLE: f32 = 54.0;
     let enabled = model.session.enabled;
     let profile = &mut model.session.profile;
-    let effective = profile.effective_preamp_db();
+    let effective = profile.corrected(correction).effective_preamp_db();
+    // The user has not set this part.
+    let room = Profile::room_for(correction);
     let shown = |gain: f32| format!("{} dB", signed_db(gain));
     let (left, right) = rect.split_left_right_at_x(rect.right() - TOGGLE - 6.0);
     let place = right.with_min_x(right.left() + 6.0);
     if automatic(ui, place, &mut profile.auto_preamp) {
         // Continue from the automatic value instead of jumping.
-        profile.preamp_db = (effective * 10.0).floor() / 10.0;
+        profile.preamp_db = ((effective - room) * 10.0).floor() / 10.0;
     }
     if profile.auto_preamp {
         let text = left.with_min_x(left.left() + 6.0);
@@ -564,7 +573,7 @@ fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model) {
     }
     let safe = Profile {
         auto_preamp: true,
-        ..profile.clone()
+        ..profile.corrected(correction)
     };
     let too_loud = effective > safe.effective_preamp_db() + 0.05;
     let color = match (enabled, too_loud) {
@@ -582,7 +591,9 @@ fn preamp(ui: &mut Ui, rect: Rect, model: &mut Model) {
         shown,
         color,
     );
-    profile.preamp_db = gain;
+    if gain != effective {
+        profile.preamp_db = (gain - room).clamp(*ranges::PREAMP.start(), *ranges::PREAMP.end());
+    }
     if too_loud {
         response.on_hover_text(tr(
             "큰 소리가 깨질 수 있습니다. 값을 낮추거나 자동으로 두세요.",

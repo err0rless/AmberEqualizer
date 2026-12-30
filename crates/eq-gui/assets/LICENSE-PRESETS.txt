@@ -1,4 +1,4 @@
-Some of the built-in presets come from these projects.
+Some of the built-in presets and the headphone correction come from these projects.
 
 Webamp: the curves of the presets of Winamp
 https://github.com/captbaritone/webamp
@@ -15,6 +15,10 @@ Copyright (c) 2026 unkdevv
 Sound Deck: the values of Battle Royale
 https://github.com/Pnipper/sound-deck
 Copyright (c) 2026 Pnipper
+
+AutoEq: the values of the headphone correction
+https://github.com/jaakkopasanen/AutoEq
+Copyright (c) 2018-2022 Jaakko Pasanen
 
 The MIT License (MIT)
 

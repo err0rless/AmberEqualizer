@@ -93,6 +93,7 @@ impl App {
                 self.report(ctx, tr("복제하지 못했습니다", "Couldn't duplicate"), result);
             }
             Action::Export(id) => self.export(ctx, &id),
+            Action::Headphones => self.choose_headphones(),
             Action::Delete(id) => {
                 let name = self.model.library().get(&id).map(|p| p.name.clone());
                 let name = name.unwrap_or_default();

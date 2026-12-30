@@ -29,7 +29,7 @@ pub use leveler::Leveler;
 pub use limiter::Limiter;
 pub use preset::{Category, Preset, PresetLibrary};
 pub use processor::{Dynamics, Processor};
-pub use profile::{Band, FilterKind, MAX_BANDS, Profile, ranges};
+pub use profile::{Band, FilterKind, MAX_BANDS, MAX_CORRECTION, Profile, ranges};
 pub use resampler::{DriftController, Resampler};
 pub use spectrum::Analyzer;
 

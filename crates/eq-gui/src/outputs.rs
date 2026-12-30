@@ -1,10 +1,14 @@
 //! Outputs with a sound of their own.
 
 use eq_audio::Device;
-use eq_core::Profile;
+use eq_core::{Band, Profile};
 use serde::{Deserialize, Serialize};
 
+use crate::headphones::Correction;
 use crate::model::Snapshot;
+
+/// Models that are offered again.
+const RECENT: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Output {
@@ -16,8 +20,12 @@ struct Output {
     /// Guids of others with the same name that were present at the same time.
     #[serde(default)]
     twins: Vec<String>,
-    /// Out of date while it is the active one.
-    sound: Snapshot,
+    /// Out of date while it is the active one. Missing if it never had its own.
+    #[serde(default)]
+    sound: Option<Snapshot>,
+    /// For what is connected to it.
+    #[serde(default)]
+    headphones: Option<Correction>,
 }
 
 /// The output whose own sound is in the session at the moment.
@@ -34,6 +42,8 @@ struct Active {
 pub struct Outputs {
     list: Vec<Output>,
     active: Option<Active>,
+    /// Names of the models that were chosen last, the latest one first.
+    recent: Vec<String>,
 }
 
 /// Which sound belongs to which output.
@@ -43,6 +53,14 @@ pub struct Sounds {
     pub shared: Profile,
     /// By guid.
     pub own: Vec<(String, Profile)>,
+}
+
+impl Sounds {
+    /// Gives an output another sound for now.
+    pub fn replace(&mut self, device: &Device, profile: Profile) {
+        self.own.retain(|(guid, _)| guid != device.guid());
+        self.own.push((device.guid().into(), profile));
+    }
 }
 
 impl Outputs {
@@ -64,6 +82,51 @@ impl Outputs {
     pub fn is_other(&self, device: &Device) -> bool {
         let wanted = self.is_own(device).then(|| device.guid());
         wanted != self.owner()
+    }
+
+    pub fn headphones(&self, device: &Device) -> Option<&Correction> {
+        self.find(device)?.headphones.as_ref()
+    }
+
+    pub fn headphones_mut(&mut self, device: &Device) -> Option<&mut Correction> {
+        let output = self.list.iter_mut().find(|o| o.guid == device.guid());
+        output?.headphones.as_mut()
+    }
+
+    /// The bands that have to be added for this output.
+    pub fn correction(&self, device: &Device) -> &[Band] {
+        self.headphones(device).map_or(&[], Correction::bands)
+    }
+
+    pub fn recent(&self) -> &[String] {
+        &self.recent
+    }
+
+    pub fn set_headphones(&mut self, device: &Device, headphones: Option<Correction>) {
+        if let Some(new) = &headphones {
+            self.recent.retain(|name| *name != new.name);
+            self.recent.insert(0, new.name.clone());
+            self.recent.truncate(RECENT);
+        }
+        if headphones.is_some() || self.find(device).is_some() {
+            self.entry(device).headphones = headphones;
+        }
+    }
+
+    fn entry(&mut self, device: &Device) -> &mut Output {
+        let known = self.list.iter().position(|o| o.guid == device.guid());
+        let index = known.unwrap_or_else(|| {
+            self.list.push(Output {
+                guid: device.guid().into(),
+                name: device.name.clone(),
+                is_own: false,
+                twins: Vec::new(),
+                sound: None,
+                headphones: None,
+            });
+            self.list.len() - 1
+        });
+        &mut self.list[index]
     }
 
     /// Windows gives a device a new id at another USB port. Then the one with its
@@ -103,16 +166,12 @@ impl Outputs {
     /// Gives an output its own sound or takes it away. It starts with `sound`, or
     /// with the one from the last time.
     pub fn set_own(&mut self, device: &Device, on: bool, sound: &Snapshot) {
-        match self.list.iter_mut().find(|o| o.guid == device.guid()) {
-            Some(output) => output.is_own = on,
-            None if on => self.list.push(Output {
-                guid: device.guid().into(),
-                name: device.name.clone(),
-                is_own: true,
-                twins: Vec::new(),
-                sound: sound.clone(),
-            }),
-            None => {}
+        if on || self.find(device).is_some() {
+            let output = self.entry(device);
+            output.is_own = on;
+            if on {
+                output.sound.get_or_insert_with(|| sound.clone());
+            }
         }
     }
 
@@ -123,15 +182,15 @@ impl Outputs {
             Some(active) => {
                 let mut list = self.list.iter_mut();
                 if let Some(output) = list.find(|o| o.guid == active.guid) {
-                    output.sound = current;
+                    output.sound = Some(current);
                 }
                 active.shared
             }
         };
-        match self.find(device).filter(|o| o.is_own) {
+        let own = self.find(device).filter(|o| o.is_own);
+        match own.and_then(|o| Some((o, o.sound.clone()?))) {
             None => shared,
-            Some(output) => {
-                let sound = output.sound.clone();
+            Some((output, sound)) => {
                 self.active = Some(Active {
                     guid: output.guid.clone(),
                     shared,
@@ -141,22 +200,29 @@ impl Outputs {
         }
     }
 
-    /// `current` is the sound of the output in use.
+    /// `current` is the sound of the output in use, without its correction.
     pub fn sounds(&self, current: &Profile) -> Sounds {
         let active = self.active.as_ref();
-        let own = self.list.iter().filter(|o| o.is_own).map(|o| {
+        let shared = active.map_or(current, |a| &a.shared.profile);
+        let own = self.list.iter().filter_map(|o| {
+            let correction = o.headphones.as_ref().map_or(&[][..], Correction::bands);
             let is_active = active.is_some_and(|a| a.guid == o.guid);
-            let profile = if is_active { current } else { &o.sound.profile };
-            (o.guid.clone(), profile.clone())
+            let profile = match &o.sound {
+                _ if is_active => current,
+                Some(sound) if o.is_own => &sound.profile,
+                _ if correction.is_empty() => return None,
+                _ => shared,
+            };
+            Some((o.guid.clone(), profile.corrected(correction)))
         });
         Sounds {
-            shared: active.map_or(current, |a| &a.shared.profile).clone(),
+            shared: shared.clone(),
             own: own.collect(),
         }
     }
 
     fn put_away(&mut self) -> impl Iterator<Item = &mut Snapshot> {
-        let own = self.list.iter_mut().map(|o| &mut o.sound);
+        let own = self.list.iter_mut().filter_map(|o| o.sound.as_mut());
         own.chain(self.active.as_mut().map(|a| &mut a.shared))
     }
 
@@ -172,7 +238,8 @@ impl Outputs {
     /// Ids of all presets that are mentioned here, whether they still exist or not.
     pub fn presets(&self) -> impl Iterator<Item = &str> {
         let shared = self.active.iter().map(|a| &a.shared);
-        let sounds = self.list.iter().map(|o| &o.sound).chain(shared);
+        let sounds = self.list.iter().filter_map(|o| o.sound.as_ref());
+        let sounds = sounds.chain(shared);
         sounds.filter_map(|s| s.preset_id.as_deref())
     }
 
@@ -180,6 +247,13 @@ impl Outputs {
     pub fn sanitize(&mut self) {
         for sound in self.put_away() {
             sound.profile = std::mem::take(&mut sound.profile).sanitized();
+        }
+        for output in &mut self.list {
+            // Without a sound there is none of its own.
+            output.is_own &= output.sound.is_some();
+            if let Some(headphones) = &mut output.headphones {
+                headphones.sanitize();
+            }
         }
     }
 }
@@ -230,6 +304,48 @@ mod tests {
         assert_eq!(outputs.sounds(&sound(3.0).profile).own, []);
         outputs.set_own(&speakers, true, &sound(3.0));
         assert_eq!(outputs.switch(&speakers, sound(3.0)), sound(4.0));
+    }
+
+    #[test]
+    fn a_correction_belongs_to_one_output() {
+        let (phones, speakers) = (device("{a}", "phones"), device("{b}", "speakers"));
+        let model = crate::headphones::find("Sennheiser HD 600").unwrap();
+        let bands = model.correction().bands().to_vec();
+        let mut outputs = Outputs::default();
+        outputs.set_headphones(&phones, Some(model.correction()));
+        assert!(!outputs.is_own(&phones) && !outputs.is_other(&phones));
+        assert_eq!(outputs.correction(&phones), bands);
+        assert_eq!(outputs.correction(&speakers), []);
+        // Still the shared sound, but with the correction on one of them.
+        let sounds = outputs.sounds(&sound(1.0).profile);
+        assert_eq!(sounds.shared, sound(1.0).profile);
+        let corrected = |gain| sound(gain).profile.corrected(&bands);
+        assert_eq!(sounds.own, [("{a}".into(), corrected(1.0))]);
+
+        // An own sound starts with the current one.
+        outputs.set_own(&phones, true, &sound(2.0));
+        assert_eq!(outputs.switch(&phones, sound(2.0)), sound(2.0));
+        let sounds = outputs.sounds(&sound(3.0).profile);
+        assert_eq!(sounds.shared, sound(2.0).profile);
+        assert_eq!(sounds.own, [("{a}".into(), corrected(3.0))]);
+
+        // Turned off it is only remembered.
+        outputs.headphones_mut(&phones).unwrap().enabled = false;
+        let sounds = outputs.sounds(&sound(3.0).profile);
+        assert_eq!(sounds.own, [("{a}".into(), sound(3.0).profile)]);
+        outputs.set_headphones(&phones, None);
+        assert_eq!(outputs.recent(), ["Sennheiser HD 600"]);
+    }
+
+    #[test]
+    fn older_settings_are_read() {
+        let mut outputs = Outputs::default();
+        outputs.set_own(&device("{a}", "phones"), true, &sound(1.0));
+        let mut json = serde_json::to_value(&outputs).unwrap();
+        let output = json["list"][0].as_object_mut().unwrap();
+        output.remove("headphones");
+        json.as_object_mut().unwrap().remove("recent");
+        assert_eq!(serde_json::from_value::<Outputs>(json).unwrap(), outputs);
     }
 
     #[test]

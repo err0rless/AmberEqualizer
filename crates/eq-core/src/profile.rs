@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::Coeffs;
 
 pub const MAX_BANDS: usize = 20;
+/// Bands of a correction for headphones, which come on top.
+pub const MAX_CORRECTION: usize = 10;
 
 /// Allowed parameter ranges, shared by the DSP, the importers and the UI.
 pub mod ranges {
@@ -12,6 +14,8 @@ pub mod ranges {
 
     pub const FREQ: RangeInclusive<f32> = 20.0..=20_000.0;
     pub const GAIN: RangeInclusive<f32> = -15.0..=15.0;
+    /// Of what is not set by hand.
+    pub const CORRECTION: RangeInclusive<f32> = -20.0..=20.0;
     pub const Q: RangeInclusive<f32> = 0.1..=12.0;
     pub const PREAMP: RangeInclusive<f32> = -30.0..=12.0;
     pub const LEVELING: RangeInclusive<f32> = 0.0..=1.0;
@@ -160,9 +164,18 @@ impl Band {
     }
 
     /// Clamps every parameter into its range; non finite values become neutral.
-    pub fn sanitized(mut self) -> Self {
+    pub fn sanitized(self) -> Self {
+        self.limited(ranges::GAIN)
+    }
+
+    /// The same for one that is not set by hand.
+    pub fn sanitized_correction(self) -> Self {
+        self.limited(ranges::CORRECTION)
+    }
+
+    fn limited(mut self, gain: std::ops::RangeInclusive<f32>) -> Self {
         self.freq = ranges::limit(self.freq, ranges::FREQ, 1000.0);
-        self.gain_db = ranges::limit(self.gain_db, ranges::GAIN, 0.0);
+        self.gain_db = ranges::limit(self.gain_db, gain, 0.0);
         self.q = ranges::limit(self.q, ranges::Q, Self::DEFAULT_Q);
         let threshold = |db| ranges::limit(db, ranges::THRESHOLD, Self::DEFAULT_THRESHOLD);
         self.threshold_db = self.threshold_db.map(threshold);
@@ -274,6 +287,26 @@ impl Profile {
         }
     }
 
+    /// Together with a correction for the headphones. Its bands come last. A preamp that
+    /// was set by hand gets lower by what the correction needs.
+    pub fn corrected(&self, correction: &[Band]) -> Self {
+        let mut this = self.clone();
+        if !correction.is_empty() {
+            this.preamp_db += Self::room_for(correction);
+            this.bands.extend(correction);
+        }
+        this
+    }
+
+    /// The preamp that keeps these bands on their own from clipping.
+    pub fn room_for(bands: &[Band]) -> f32 {
+        let alone = Self {
+            bands: bands.to_vec(),
+            ..Self::flat()
+        };
+        alone.effective_preamp_db()
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.bands.truncate(MAX_BANDS);
         for band in &mut self.bands {
@@ -294,6 +327,22 @@ mod tests {
         let p = Profile::flat();
         assert_eq!(p.effective_preamp_db(), 0.0);
         assert_eq!(p.response_db(1000.0, 48_000.0), 0.0);
+    }
+
+    #[test]
+    fn a_correction_gets_its_headroom() {
+        let correction = [Band::peak(3000.0, 5.0, 1.0)];
+        let mut p = Profile::flat();
+        assert_eq!(p.corrected(&[]), p);
+        assert!((p.corrected(&correction).effective_preamp_db() + 5.0).abs() < 0.05);
+        // Both only add up where they meet.
+        p.bands = vec![Band::peak(60.0, 4.0, 4.0)];
+        assert!((p.corrected(&correction).effective_preamp_db() + 5.0).abs() < 0.1);
+        p.auto_preamp = false;
+        p.preamp_db = -2.0;
+        let corrected = p.corrected(&correction);
+        assert!((corrected.effective_preamp_db() + 7.0).abs() < 0.05);
+        assert_eq!(corrected.bands[0], p.bands[0]);
     }
 
     #[test]

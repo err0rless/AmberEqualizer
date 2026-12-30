@@ -107,6 +107,10 @@ impl App {
         if is_own {
             label += tr("  ·  개별 설정", "  ·  own sound");
         }
+        let headphones = device.and_then(|d| self.model.session.outputs.headphones(d));
+        if let Some(headphones) = headphones.filter(|h| h.enabled) {
+            label += &tr!("  ·  {} 보정", "  ·  corrected for {}", headphones.name);
+        }
         let is_broken = self.sound_notice().is_some();
         let enabled = self.model.session.enabled;
         let mut state = match (enabled, is_broken) {
@@ -183,7 +187,8 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing.x = 8.0;
         let session = &self.model.session;
-        let differs = session.enabled && !session.profile.is_neutral();
+        let is_changed = !session.profile.is_neutral() || !self.correction().is_empty();
+        let differs = session.enabled && is_changed;
         let compare = button(
             ui,
             tr("원래 소리 듣기", "Hear original"),
@@ -314,14 +319,17 @@ impl App {
         glass::capture(ui.painter());
         self.title(ui, title);
         self.banner = self.sound_banner(ui, right.with_min_y(title.bottom() + 2.0));
-        if let Some(action) = presets::panel(ui, list, &self.model) {
+        let headphones = self.output();
+        let headphones = headphones.and_then(|d| self.model.session.outputs.headphones(d));
+        if let Some(action) = presets::panel(ui, list, &self.model, headphones) {
             self.preset_action(ui.ctx(), action);
         }
         let width = (panels.width() - GAP - EDITOR).min(LOUDNESS);
         let (band, loudness) = panels.split_left_right_at_x(panels.right() - width - GAP);
         let loudness = loudness.with_min_x(loudness.left() + GAP);
         bands::editor(ui, band, &mut self.model, self.follower.as_ref());
-        bands::loudness(ui, loudness, &mut self.model, &self.meter);
+        let correction = self.correction().to_vec();
+        bands::loudness(ui, loudness, &mut self.model, &correction, &self.meter);
     }
 
     pub(super) fn set_autostart(&mut self, ctx: &Context, on: bool) {

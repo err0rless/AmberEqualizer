@@ -29,7 +29,7 @@ use eframe::egui::{
     Popup, Rect, TextureHandle, TextureOptions, Ui, ViewportCommand,
 };
 use eq_audio::{Device, MicStatus, State, Status};
-use eq_core::{Analyzer, Follower, Profile, tr};
+use eq_core::{Analyzer, Band, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
 use toast::{TOAST_SECONDS, Toast};

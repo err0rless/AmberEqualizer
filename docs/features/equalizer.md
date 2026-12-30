@@ -49,3 +49,16 @@ Never make up values. Take them from a source and name it at the end of the desc
 - Lines that can't be expressed are counted as `skipped` and values cut to their range as `limited`, and the user is told. Nothing is dropped silently. That includes commands that limit the filters to a device, a stage or a condition (`Device:` other than `all`, `Stage:`, `If:`): the filters are read, the restriction is counted.
 - The format has no boosting of quiet sounds and no dynamic thresholds. They are stored as comments, `# Leveling:` and `# Threshold:`. The automatic preamp is exported as the gain that results from it, for other programs, followed by the comment `# Preamp: auto`, which makes it automatic again when we import it.
 - `kHz` isn't a unit of Equalizer APO, so such lines are skipped. Whether a comma is a decimal or a thousands separator is decided from the whole file.
+
+## Headphone correction
+
+The user chooses the model of the headphones at the bottom of the preset list, and ten filters that even out its sound apply together with every preset ([headphones.rs](../../crates/eq-gui/src/headphones.rs), the dialog in [ui/headphones.rs](../../crates/eq-gui/src/ui/headphones.rs)).
+
+- It belongs to **the output device**, whether that has its own sound or not. `Outputs` keeps it, `Outputs::sounds` adds it, and `App::wanted` does the same for the device in use. The preset doesn't change, so it isn't marked as edited, and an export doesn't contain the correction.
+- `Profile::corrected` puts these bands behind those of the user, because the display of dynamic points counts bands from the start. An automatic output gain covers both. One set by hand gets lower by what the correction needs, and the panel shows the sum.
+- The gain may reach ±20 dB, unlike that of the points (`sanitized_correction`). `Processor` has room for `MAX_CORRECTION` more filters.
+- 'Hear original' and measuring a game leave it out.
+- The session keeps the values themselves, so an update with other data doesn't change the sound. `is` tells whether the model is still in the data.
+- **Search:** Names are compared without spaces, hyphens and accents, and '+' counts as 'plus'. All names are in English, so `KOREAN` translates brands and series, even while a syllable is unfinished. The name of the output device can suggest models, which mostly works for wireless headphones.
+
+The data comes from [AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT), commit `7ae0f56` of July 2025: the measurement it recommends for each of 6,032 models. `scripts/headphones.py` packs it into `assets/headphones.bin` (0.5 MB) and describes the format. For newer data, run it on a new clone and update the count in the test `the_data_is_complete`.

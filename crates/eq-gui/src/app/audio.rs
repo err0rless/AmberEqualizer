@@ -25,6 +25,12 @@ impl App {
         })
     }
 
+    /// What the headphones need that the user listens on.
+    pub(super) fn correction(&self) -> &[Band] {
+        let device = self.output();
+        device.map_or(&[], |d| self.model.session.outputs.correction(d))
+    }
+
     /// Brings back the sound of the output that the user listens to now.
     pub(super) fn follow_output(&mut self, ctx: &Context) {
         let Some(device) = self.output().cloned() else {
@@ -156,32 +162,38 @@ impl App {
     /// What the session asks for.
     pub(super) fn wanted(&self) -> Applied {
         let session = &self.model.session;
+        let correction = self.correction();
         let microphone = self.microphone().filter(|_| session.microphone.enabled);
         // Dynamic bands judge the sound before everything else, so a recording must
         // not get anything of the equalizer.
-        let profile = if self.is_measuring() {
-            Profile {
+        let corrected = session.profile.corrected(correction);
+        let (profile, sounds) = if self.is_measuring() {
+            let plain = Profile {
                 bands: Vec::new(),
                 ..Profile::flat()
-            }
+            };
+            // The game may play on any of them.
+            let sounds = Sounds {
+                shared: plain.clone(),
+                own: Vec::new(),
+            };
+            (plain, sounds)
         } else if self.comparing {
-            without_bands(&session.profile)
+            let original = without_bands(&corrected);
+            let mut sounds = session.outputs.sounds(&original);
+            if let Some(device) = self.output().filter(|_| !correction.is_empty()) {
+                sounds.replace(device, original.clone());
+            }
+            (original, sounds)
         } else {
-            session.profile.clone()
+            let sounds = session.outputs.sounds(&session.profile);
+            (corrected, sounds)
         };
         Applied {
             method: session.method,
             output: session.relay_output.clone(),
             enabled: session.enabled,
-            sounds: if self.is_measuring() {
-                // The game may play on any of them.
-                Sounds {
-                    shared: profile.clone(),
-                    own: Vec::new(),
-                }
-            } else {
-                session.outputs.sounds(&profile)
-            },
+            sounds,
             profile,
             microphone: microphone.map(|d| d.guid().to_owned()),
             check: match &self.check {

@@ -383,17 +383,17 @@ fn the_list_shows_what_was_chosen_but_not_after_a_click() {
     ui.harness.set_size(vec2(980.0, 640.0));
     ui.run();
     // The edge of the list cuts it off, so it could scroll.
-    let at = ui.preset("팝");
+    let at = ui.preset("베이스 부스트");
     tap(&mut ui, at);
     ui.run();
-    assert_eq!(selected(&mut ui), "factory.pop");
-    assert_eq!(ui.preset("팝"), at);
+    assert_eq!(selected(&mut ui), "factory.bass");
+    assert_eq!(ui.preset("베이스 부스트"), at);
     // It makes room for it once the pointer has gone.
     let graph = ui.center("주파수 응답 그래프");
     ui.event(Event::PointerMoved(graph));
     ui.run();
     ui.run();
-    assert!(ui.preset("팝").y < at.y - 20.0);
+    assert!(ui.preset("베이스 부스트").y < at.y - 20.0);
 
     // A game, the tray or an undo may choose any of them.
     let last = ui.app().model.library().iter().last().unwrap();

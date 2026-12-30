@@ -4,8 +4,8 @@
 use crate::biquad::Delay;
 use crate::detector::{Detector, level_db};
 use crate::{
-    Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, Profile, db_to_gain, remove_invalid,
-    weight,
+    Band, Coeffs, FilterKind, Leveler, Limiter, MAX_BANDS, MAX_CORRECTION, Profile, db_to_gain,
+    remove_invalid, weight,
 };
 
 /// Parameters are updated once per block of this many frames.
@@ -135,14 +135,14 @@ impl Filters {
             smoothing: weight(blocks(SMOOTHING_SECONDS)) as f64,
             dynamic_smoothing: weight(blocks(DYNAMIC_SECONDS)) as f64,
             fade_step: 1.0 / blocks(FADE_SECONDS) as f64,
-            sections: vec![Section::idle(sample_rate); MAX_BANDS],
+            sections: vec![Section::idle(sample_rate); MAX_BANDS + MAX_CORRECTION],
         }
     }
 
     fn set_bands(&mut self, bands: &[Band]) {
         for (i, section) in self.sections.iter_mut().enumerate() {
             match bands.get(i) {
-                Some(band) => section.target = band.sanitized(),
+                Some(band) => section.target = band.sanitized_correction(),
                 None => section.target.enabled = false,
             }
         }

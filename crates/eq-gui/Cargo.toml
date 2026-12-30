@@ -43,6 +43,7 @@ windows = { version = "0.62", features = [
 winreg = "0.55"
 
 [dev-dependencies]
+serde_json.workspace = true
 egui_kittest = "0.33"
 
 [lints]

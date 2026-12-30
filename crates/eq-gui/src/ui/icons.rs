@@ -32,6 +32,7 @@ pub enum Icon {
     Equalizer,
     Game,
     Gear,
+    Headphones,
 }
 
 /// Draws on a grid.
@@ -227,6 +228,14 @@ pub fn paint_sized_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon, 
             pen.line(&[(4.0, 7.2), (6.8, 7.2)]);
             pen.dot(10.2, 8.0, 0.95);
             pen.dot(11.8, 6.4, 0.95);
+        }
+        Icon::Headphones => {
+            pen.arc((8.0, 8.2), 5.8, 180.0, 360.0);
+            for x in [2.2, 13.8] {
+                pen.line(&[(x, 8.0), (x, 10.0)]);
+            }
+            pen.block([1.2, 8.6, 4.6, 13.8], 1.4);
+            pen.block([11.4, 8.6, 14.8, 13.8], 1.4);
         }
         Icon::Gear => {
             const TEETH: usize = 8;

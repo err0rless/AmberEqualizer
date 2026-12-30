@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod games;
 pub mod glass;
 pub mod graph;
+pub mod headphones;
 pub mod icons;
 pub mod menus;
 pub mod microphone;

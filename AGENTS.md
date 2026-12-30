@@ -18,7 +18,7 @@ A Windows app that removes noise from the microphone and equalizes games and mus
 | [docs/development/releases.md](docs/development/releases.md) | Making a tag or a release: numbers, files, steps, notes |
 | **Features** | |
 | [docs/features/microphone.md](docs/features/microphone.md) | Noise removal, blocking other voices, tone and volume, neural network inference, measured quality |
-| [docs/features/equalizer.md](docs/features/equalizer.md) | Filters, dynamic points, boosting quiet sounds, presets, import |
+| [docs/features/equalizer.md](docs/features/equalizer.md) | Filters, dynamic points, boosting quiet sounds, presets, import, headphone correction |
 | [docs/features/output.md](docs/features/output.md) | The connection to Equalizer APO, relaying, a sound for each device, the plugin DLL, the check |
 | [docs/features/games.md](docs/features/games.md) | Switching by game, measuring a game |
 | [docs/features/volume.md](docs/features/volume.md) | Volume of each program, lowering during calls |

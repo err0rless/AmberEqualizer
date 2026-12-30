@@ -34,7 +34,7 @@ The rules are in `Outputs` in [outputs.rs](../../crates/eq-gui/src/outputs.rs). 
 `Setup` in [eq-audio/apo.rs](../../crates/eq-audio/src/apo.rs) makes the contents of `rust-eq.txt`.
 
 - `If: stage != "capture"` around everything keeps the equalizer away from the microphone.
-- If a device has its own sound, the file is split with `If: tolower(deviceGuid) == …`, `ElseIf` and `Else`. This way the right sound applies to devices other than the default output and after the app is closed. `Device:` isn't used because it can't express 'all others'.
+- If a device has its own sound or a [headphone correction](equalizer.md#headphone-correction), the file is split with `If: tolower(deviceGuid) == …`, `ElseIf` and `Else`. This way the right sound applies to devices other than the default output and after the app is closed. `Device:` isn't used because it can't express 'all others'.
 - Headsets run at 8 to 16 kHz during calls. Filters become unstable if the sample rate is too low for them, so `If: sampleRate` leaves these out.
 - The `Include` line goes to the very top of `config.txt`. Below a `Channel:` or `Device:` it would only apply to a part. Everything else in the file is kept byte for byte.
 - `config.txt` saved as UTF-16 isn't supported and is reported as an error.

@@ -11,13 +11,18 @@ use eq_core::{Category, Preset, Profile, tr};
 use super::glass::{self, Look};
 use super::menus::{context_menu, danger, item, separator, show};
 use super::motion;
-use super::widgets::{Icon, Touch, elided, endless, focus_ring, icon_button, paint_icon, text};
+use super::widgets::{
+    Icon, Touch, elided, elided_text, endless, focus_ring, icon_button, paint_icon, text,
+    whole_on_hover,
+};
+use crate::headphones::Correction;
 use crate::model::Model;
 use crate::theme;
 
 const ROW_HEIGHT: f32 = 36.0;
 const TITLE_HEIGHT: f32 = 54.0;
 const INSET: f32 = 8.0;
+const HEADPHONES_HEIGHT: f32 = 62.0;
 
 /// What the user wants to do with a preset.
 pub enum Action {
@@ -28,9 +33,15 @@ pub enum Action {
     Duplicate(String),
     Export(String),
     Delete(String),
+    Headphones,
 }
 
-pub fn panel(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
+pub fn panel(
+    ui: &mut Ui,
+    rect: Rect,
+    model: &Model,
+    headphones: Option<&Correction>,
+) -> Option<Action> {
     let mut action = None;
     glass::panel(ui.painter(), rect, Look::PANEL);
     // Nothing below it can be clicked.
@@ -72,15 +83,71 @@ pub fn panel(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
         }
         right -= size + 2.0;
     }
+    let (rect, bottom) = rect.split_top_bottom_at_y(rect.bottom() - HEADPHONES_HEIGHT);
+    if headphones_row(ui, bottom, headphones) {
+        action = Some(Action::Headphones);
+    }
     // The scroll bar lies between the rows and the edge.
     let list = Rect::from_min_max(
         pos2(rect.left() + INSET, rect.top() + TITLE_HEIGHT),
-        pos2(rect.right(), rect.bottom() - 6.0),
+        pos2(rect.right(), rect.bottom() - 1.0),
     );
     ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
         rows(ui, model, &mut action);
     });
     action
+}
+
+/// What applies together with every preset. Returns whether it was clicked.
+fn headphones_row(ui: &mut Ui, rect: Rect, headphones: Option<&Correction>) -> bool {
+    let line = Rect::from_center_size(rect.center_top(), vec2(rect.width() - 24.0, 1.0));
+    ui.painter().rect_filled(line, 0.0, theme::LINE);
+    let rect = rect.shrink2(vec2(INSET, 7.0));
+    let response = ui.interact(rect, Id::new("headphones"), Sense::click());
+    let name = headphones.map_or(tr("모델 선택", "Choose a model"), |h| &h.name);
+    let title = tr("헤드폰 보정", "Headphone correction");
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(WidgetType::Button, true, title);
+        info.current_text_value = Some(name.into());
+        info
+    });
+    let touch = Touch::of(ui, &response);
+    let round = rect.height() / 2.0;
+    let veil = theme::FILL.gamma_multiply(touch.hover.max(touch.press));
+    ui.painter()
+        .rect_filled(rect, CornerRadius::from(round), veil);
+    let is_on = headphones.is_some_and(|h| h.enabled);
+    let t = motion::on(ui.ctx(), response.id, is_on, motion::Spring::QUICK);
+    let place =
+        Rect::from_center_size(pos2(rect.left() + round, rect.center().y), vec2(34.0, 34.0));
+    let lit = theme::ACCENT.gamma_multiply(0.24);
+    let fill = theme::FILL.lerp_to_gamma(lit, t);
+    ui.painter().circle_filled(place.center(), 17.0, fill);
+    let color = theme::MUTED.lerp_to_gamma(theme::ACCENT, t);
+    paint_icon(ui.painter(), place, Icon::Headphones, color);
+    let left = place.right() + 10.0;
+    let arrow =
+        Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(16.0, 16.0));
+    let room = arrow.left() - 4.0 - left;
+    let middle = rect.center().y;
+    let font = theme::regular(12.0);
+    let at = pos2(left, middle - 9.0);
+    elided_text(ui, at, room, title, font, theme::MUTED);
+    let is_off = headphones.is_some_and(|h| !h.enabled);
+    let off;
+    let name = if is_off {
+        off = tr!("꺼짐 · {name}", "Off · {name}");
+        &off
+    } else {
+        name
+    };
+    let color = if is_off { theme::MUTED } else { theme::TEXT };
+    let font = theme::semibold(13.5);
+    let is_cut = elided_text(ui, pos2(left, middle + 8.5), room, name, font, color);
+    let hint = theme::FAINT.lerp_to_gamma(theme::TEXT, touch.hover);
+    paint_icon(ui.painter(), arrow, Icon::Forward, hint);
+    focus_ring(ui, &response, rect.shrink(2.0), round - 2.0);
+    whole_on_hover(response, is_cut, name).clicked()
 }
 
 /// The name of a group.
@@ -248,7 +315,7 @@ fn row(ui: &mut Ui, model: &Model, preset: &Preset) -> (Rect, Option<Action>) {
         };
         let place =
             Rect::from_center_size(pos2(rect.right() - 32.0, rect.center().y), vec2(38.0, 18.0));
-        sparkline(ui, place, preset, color);
+        sparkline(ui, place, &preset.id, &preset.profile, color);
     }
     context_menu(&response, |ui| menu_items(ui, preset, &mut action));
     if response.clicked() {
@@ -295,17 +362,17 @@ const POINTS: usize = 28;
 #[derive(Clone)]
 struct Miniature(Profile, Arc<[f32]>);
 
-/// Miniature of the preset's curve.
-fn sparkline(ui: &Ui, rect: Rect, preset: &Preset, color: Color32) {
-    let id = Id::new(("miniature", &preset.id));
+/// Miniature of a curve. The name tells what it belongs to.
+pub fn sparkline(ui: &Ui, rect: Rect, name: &str, profile: &Profile, color: Color32) {
+    let id = Id::new(("miniature", name));
     let known: Option<Miniature> = ui.data(|data| data.get_temp(id));
-    let known = known.filter(|m| m.0 == preset.profile);
+    let known = known.filter(|m| m.0 == *profile);
     let Miniature(_, heights) = known.unwrap_or_else(|| {
         let height = |i: usize| {
             let freq = 20.0 * 1000f32.powf(i as f32 / POINTS as f32);
-            (preset.profile.response_db(freq, 48_000.0) / 9.0).clamp(-1.0, 1.0)
+            (profile.response_db(freq, 48_000.0) / 9.0).clamp(-1.0, 1.0)
         };
-        let fresh = Miniature(preset.profile.clone(), (0..=POINTS).map(height).collect());
+        let fresh = Miniature(profile.clone(), (0..=POINTS).map(height).collect());
         ui.data_mut(|data| data.insert_temp(id, fresh.clone()));
         fresh
     });

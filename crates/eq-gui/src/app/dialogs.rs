@@ -2,8 +2,14 @@
 
 use super::*;
 use crate::ui::dialogs;
+use crate::ui::headphones::Search;
 
 impl App {
+    pub(super) fn choose_headphones(&mut self) {
+        let device = self.output().map_or("", |d| &d.name);
+        self.open(Dialog::Headphones(Search::new(device)));
+    }
+
     pub(super) fn open(&mut self, dialog: Dialog) {
         // It would go on behind another dialog.
         self.mic.enrollment = None;

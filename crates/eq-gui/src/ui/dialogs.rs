@@ -10,6 +10,7 @@ use eq_voice::Enroller;
 
 use super::clicks;
 use super::glass::Look;
+use super::headphones::{self, Search};
 use super::menus::noted_choice;
 use super::motion::{self, Spring};
 use super::page;
@@ -40,6 +41,8 @@ pub enum Dialog {
         id: String,
         name: String,
     },
+    /// Choosing the model of the headphones.
+    Headphones(Search),
     ConfirmClose {
         relaying: bool,
         microphone: bool,
@@ -136,7 +139,11 @@ pub fn show(
     from: Option<Rect>,
 ) -> Outcome {
     let width = match dialog {
-        Dialog::Output | Dialog::Microphone | Dialog::Enroll | Dialog::Credits => 480.0,
+        Dialog::Output
+        | Dialog::Microphone
+        | Dialog::Enroll
+        | Dialog::Credits
+        | Dialog::Headphones(_) => 480.0,
         _ => 340.0,
     };
     let id = Id::new("dialog");
@@ -235,6 +242,14 @@ fn content(
                 Form::Cancel => Outcome::Close,
                 Form::Editing => Outcome::Open,
             }
+        }
+        Dialog::Headphones(search) => {
+            let title = tr("헤드폰 보정", "Headphone correction");
+            if closable_title(ui, title) {
+                return Outcome::Close;
+            }
+            headphones::choose(ui, search, session, system.output, take_focus);
+            Outcome::Open
         }
         Dialog::ConfirmClose {
             relaying,
@@ -357,7 +372,7 @@ fn confirm_close(ui: &mut Ui, relaying: bool, microphone: bool) -> Outcome {
 }
 
 /// A darker area for something to read or to choose from.
-fn well(margin: i8) -> Frame {
+pub fn well(margin: i8) -> Frame {
     Frame::NONE
         .fill(theme::WELL)
         .corner_radius(CornerRadius::same(16))
@@ -554,7 +569,7 @@ fn enroll(ui: &mut Ui, system: &System) -> Outcome {
 }
 
 /// Name, purpose, and author with the licence.
-fn list_of_credits() -> [[&'static str; 3]; 8] {
+fn list_of_credits() -> [[&'static str; 3]; 9] {
     [
         [
             "DPDFNet",
@@ -602,6 +617,11 @@ fn list_of_credits() -> [[&'static str; 3]; 8] {
             "Sound Deck",
             tr("배틀로얄 값", "Values of Battle royale"),
             "Pnipper, MIT (github.com/Pnipper/sound-deck)",
+        ],
+        [
+            "AutoEq",
+            tr("헤드폰 보정 값", "Values of the headphone correction"),
+            "Jaakko Pasanen, MIT (github.com/jaakkopasanen/AutoEq)",
         ],
         [
             "Pretendard",

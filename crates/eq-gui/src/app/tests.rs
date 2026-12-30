@@ -5,6 +5,7 @@ mod clicks;
 mod games;
 #[cfg(target_os = "linux")]
 mod glass;
+mod headphones;
 mod keys;
 mod language;
 mod meanwhile;
