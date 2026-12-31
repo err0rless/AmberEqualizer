@@ -68,7 +68,7 @@ fn the_language_changes_at_once_and_is_remembered() {
 
     let dir = ui.dir.clone();
     set_own_language(Language::Korean);
-    let mut ui = Ui::open(dir, name_devices);
+    let mut ui = Ui::open(dir, name_devices).tall();
     assert_eq!(eq_core::language(), Language::English);
     for page in PAGES {
         ui.app().page = page;

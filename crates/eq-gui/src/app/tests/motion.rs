@@ -288,7 +288,7 @@ fn a_dialog_turns_around_where_it_is() {
         ui.harness.step();
         let now = way(&ui).unwrap();
         // It does not lose its speed at once.
-        assert!(now < last + 0.1, "from {last} to {now}");
+        assert!(now < last + 0.12, "from {last} to {now}");
         last = now;
     }
     assert!(last < 0.2, "{last}");

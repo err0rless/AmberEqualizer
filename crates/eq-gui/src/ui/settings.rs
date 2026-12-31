@@ -86,6 +86,23 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         tr("설정", "Settings"),
         |_| {},
         |ui| {
+            group(ui, "about", |ui| {
+                cell(ui, |ui| about(ui, session.logo, view));
+                separator(ui, 0.0);
+                switch_row(
+                    ui,
+                    &mut session.looks_for_updates,
+                    tr("새 버전 확인", "Look for new versions"),
+                    tr(
+                        "하루에 한 번 GitHub에서 최신 버전 번호만 읽습니다. 사용자 정보는 보내지 않고, 자동으로 설치하지도 않습니다.",
+                        "Reads the number of the latest version from GitHub once a day. It sends nothing about you and installs nothing by itself.",
+                    ),
+                );
+                separator(ui, 0.0);
+                if link_row(ui, tr("오픈 소스 정보", "Open source notices")) {
+                    action = Some(Action::Credits);
+                }
+            });
             if let Some(offer) = &view.offer {
                 group(ui, "update", |ui| {
                     cell(ui, |ui| update(ui, offer, &mut action));
@@ -148,24 +165,6 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                     "The icon pinned to the taskbar changes after you restart your PC.",
                 ),
             );
-            caption(ui, tr("앱 정보", "About"));
-            group(ui, "about", |ui| {
-                cell(ui, |ui| about(ui, session.logo, view));
-                separator(ui, 0.0);
-                switch_row(
-                    ui,
-                    &mut session.looks_for_updates,
-                    tr("새 버전 확인", "Look for new versions"),
-                    tr(
-                        "하루에 한 번 GitHub에서 최신 버전 번호만 읽습니다. 사용자 정보는 보내지 않고, 자동으로 설치하지도 않습니다.",
-                        "Reads the number of the latest version from GitHub once a day. It sends nothing about you and installs nothing by itself.",
-                    ),
-                );
-                separator(ui, 0.0);
-                if link_row(ui, tr("오픈 소스 정보", "Open source notices")) {
-                    action = Some(Action::Credits);
-                }
-            });
         },
     );
     action
@@ -272,8 +271,8 @@ fn about(ui: &mut Ui, logo: Logo, view: &View) {
     let name = tr!("{NAME} v{}", "{NAME} v{}", own_version());
     let state = match &view.offer {
         Some(offer) => tr!(
-            "새 버전(v{})을 이 화면 맨 위에서 받을 수 있습니다.",
-            "v{} is available at the top of this page.",
+            "새 버전(v{})을 아래에서 받을 수 있습니다.",
+            "v{} is available below.",
             offer.number
         ),
         None if view.is_latest => tr("최신 버전입니다.", "This is the latest version.").into(),
