@@ -51,7 +51,7 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
    ```
 
    `windows-cargo.sh` removes the paths of this computer from the exe. If one of the two commands prints something, don't publish the file. The second one finds a build for [trying out updates](../features/background.md#installing-one).
-4. **Try it:** Start the app with `scripts/windows-dev-run.sh` and look at it. Check that the properties of the exe show the version `N.0.0`.
+4. **Try it:** Start the app with `scripts/windows-dev-run.sh` and look at it. Check that the properties of the exe show the version `N.0.0`. The script builds once more, which can change the file, so run `scripts/sign-release.sh N` again afterwards.
 5. **Push and tag:**
 
    ```sh
