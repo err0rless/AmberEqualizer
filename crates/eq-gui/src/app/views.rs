@@ -403,6 +403,7 @@ impl App {
             keys: &self.keys.status,
             devices: &self.devices,
             offer: self.updates.offer(is_playing, is_heard),
+            is_latest: self.updates.is_latest(),
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
                 Check::Running(..) => settings::CheckView::Running,

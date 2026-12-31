@@ -54,6 +54,11 @@ impl Updates {
         self.latest.filter(|l| l.number > own_version())
     }
 
+    /// Nothing newer was there when it last asked.
+    pub(super) fn is_latest(&self) -> bool {
+        self.latest.is_some() && self.newer().is_none()
+    }
+
     /// What the settings show about it. `is_heard` says that a restart would be noticed.
     pub(super) fn offer(&self, is_playing: bool, is_heard: bool) -> Option<Offer<'_>> {
         let release = self.newer()?;

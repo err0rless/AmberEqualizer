@@ -39,12 +39,15 @@ fn a_new_version_is_shown_in_the_settings() {
     pass(&mut ui, 60);
     assert_eq!(ui.log.borrow().asked_for_version, 1);
     assert_eq!(ui.app().update(), None);
+    ui.click("설정");
+    let about = format!("AmberEQ v{own}\n최신 버전입니다.");
+    ui.harness.get_by_label(&about);
 
     ui.log.borrow_mut().latest_version = Some(release(own + 1));
     pass(&mut ui, 24 * 3600 + 120);
     assert_eq!(ui.log.borrow().asked_for_version, 2);
     assert_eq!(ui.app().update(), Some(release(own + 1)));
-    ui.click("설정");
+    assert!(ui.harness.query_by_label(&about).is_none());
     ui.harness.get_by_label_contains("47MB를 받아");
     ui.click("새로운 점");
     assert_eq!(ui.log.borrow().opened, ["releases"]);

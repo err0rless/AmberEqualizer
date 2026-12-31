@@ -18,7 +18,7 @@ use super::widgets::{
     spinner, text,
 };
 use crate::finding::{Finding, Remedy};
-use crate::logo::Logo;
+use crate::logo::{Logo, NAME};
 use crate::model::Session;
 use crate::theme;
 use crate::updates::own_version;
@@ -74,6 +74,8 @@ pub struct View<'a> {
     pub devices: &'a [Device],
     pub check: CheckView<'a>,
     pub offer: Option<Offer<'a>>,
+    /// There is no newer version than this one, as far as the app has asked.
+    pub is_latest: bool,
     pub logos: &'a [(Logo, TextureHandle)],
 }
 
@@ -146,8 +148,10 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
                     "The icon pinned to the taskbar changes after you restart your PC.",
                 ),
             );
-            caption(ui, &tr!("AmberEQ v{}", "AmberEQ v{}", own_version()));
+            caption(ui, tr("앱 정보", "About"));
             group(ui, "about", |ui| {
+                cell(ui, |ui| about(ui, session.logo, view));
+                separator(ui, 0.0);
                 switch_row(
                     ui,
                     &mut session.looks_for_updates,
@@ -263,6 +267,48 @@ fn update(ui: &mut Ui, offer: &Offer, action: &mut Option<Action>) {
     }
 }
 
+/// The app with its logo and version.
+fn about(ui: &mut Ui, logo: Logo, view: &View) {
+    let name = tr!("{NAME} v{}", "{NAME} v{}", own_version());
+    let state = match &view.offer {
+        Some(offer) => tr!(
+            "새 버전(v{})을 이 화면 맨 위에서 받을 수 있습니다.",
+            "v{} is available at the top of this page.",
+            offer.number
+        ),
+        None if view.is_latest => tr("최신 버전입니다.", "This is the latest version.").into(),
+        None => tr(
+            "게임과 음악 이퀄라이저, 마이크 소음 제거",
+            "Equalizer for games and music, noise removal for your microphone",
+        )
+        .into(),
+    };
+    let size = vec2(ui.available_width(), LOGO_SIZE);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("{name}\n{state}")));
+    if let Some((_, picture)) = view.logos.iter().find(|(known, _)| *known == logo) {
+        let place = Rect::from_min_size(rect.min, Vec2::splat(LOGO_SIZE));
+        paint_logo(ui, picture, place);
+    }
+    let left = rect.left() + LOGO_SIZE + 16.0;
+    let width = rect.right() - left;
+    let line = |y: f32, text: &str, font, color| {
+        let at = pos2(left, rect.center().y + y);
+        elided_text(ui, at, width, text, font, color);
+    };
+    line(-12.0, &name, theme::semibold(22.0), theme::TEXT);
+    line(14.0, &state, theme::regular(13.0), theme::MUTED);
+}
+
+fn paint_logo(ui: &Ui, picture: &TextureHandle, place: Rect) {
+    // On whole pixels it stays as sharp as it was painted.
+    let place = place.round_to_pixels(ui.pixels_per_point());
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter()
+        .image(picture.id(), place, whole, Color32::WHITE);
+}
+
 fn languages(ui: &mut Ui, action: &mut Option<Action>) {
     // Whoever cannot read the present language has to find it too.
     let title = tr("언어 (Language)", "Language (언어)");
@@ -318,11 +364,7 @@ fn logos(ui: &mut Ui, chosen: &mut Logo, logos: &[(Logo, TextureHandle)]) {
             ui.painter().rect_filled(rect, round, shade);
             let center = pos2(rect.center().x, rect.top() + 14.0 + LOGO_SIZE / 2.0);
             let place = Rect::from_center_size(center, Vec2::splat(LOGO_SIZE));
-            // On whole pixels it stays as sharp as it was painted.
-            let place = place.round_to_pixels(ui.pixels_per_point());
-            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter()
-                .image(picture.id(), place, whole, Color32::WHITE);
+            paint_logo(ui, picture, place);
             let color = theme::MUTED.lerp_to_gamma(theme::TEXT, on);
             let at = pos2(rect.center().x, rect.bottom() - 18.0);
             let font = theme::semibold(13.0);
