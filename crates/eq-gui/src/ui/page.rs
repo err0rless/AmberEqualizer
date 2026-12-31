@@ -3,7 +3,7 @@
 use std::hash::Hash;
 
 use eframe::egui::{
-    Align, CornerRadius, Frame, Id, Label, Layout, Margin, Mesh, Painter, Rect, RichText,
+    Align, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, Mesh, Painter, Rect, RichText,
     ScrollArea, Sense, Shape, Ui, UiBuilder, emath::TSTransform, pos2, vec2,
 };
 use eq_core::tr;
@@ -76,6 +76,16 @@ fn fade_out(painter: &Painter, rect: Rect, cover: [f32; 2]) {
 /// Rows on a common background. The group glides when something above it takes another
 /// height, and unfolds when its own one changes.
 pub fn group<R>(ui: &mut Ui, name: impl Hash, add: impl FnOnce(&mut Ui) -> R) -> R {
+    filled_group(ui, name, theme::CARD, add)
+}
+
+/// The same on another colour.
+pub fn filled_group<R>(
+    ui: &mut Ui,
+    name: impl Hash,
+    fill: Color32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let ctx = ui.ctx().clone();
     let id = ui.id().with(name);
     let top = ui.cursor().top();
@@ -109,7 +119,7 @@ pub fn group<R>(ui: &mut Ui, name: impl Hash, add: impl FnOnce(&mut Ui) -> R) ->
         rect.max.y = rect.top() + height.unwrap_or(rect.height());
         let round = CornerRadius::from(theme::CARD_RADIUS);
         ui.painter()
-            .set(slot, Shape::rect_filled(rect, round, theme::CARD));
+            .set(slot, Shape::rect_filled(rect, round, fill));
         inner.inner
     })
 }

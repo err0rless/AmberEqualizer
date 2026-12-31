@@ -10,7 +10,7 @@ use eq_core::{Category, Preset, Profile, tr};
 
 use super::glass::{self, Look};
 use super::menus::{context_menu, danger, item, separator, show};
-use super::motion;
+use super::motion::{self, Spring};
 use super::widgets::{
     Icon, Touch, elided, elided_text, endless, focus_ring, icon_button, paint_icon, text,
     whole_on_hover,
@@ -117,7 +117,7 @@ fn headphones_row(ui: &mut Ui, rect: Rect, headphones: Option<&Correction>) -> b
     ui.painter()
         .rect_filled(rect, CornerRadius::from(round), veil);
     let is_on = headphones.is_some_and(|h| h.enabled);
-    let t = motion::on(ui.ctx(), response.id, is_on, motion::Spring::QUICK);
+    let t = motion::on(ui.ctx(), response.id, is_on, Spring::QUICK);
     let place =
         Rect::from_center_size(pos2(rect.left() + round, rect.center().y), vec2(34.0, 34.0));
     let lit = theme::ACCENT.gamma_multiply(0.24);
@@ -309,7 +309,10 @@ fn row(ui: &mut Ui, model: &Model, preset: &Preset) -> (Rect, Option<Action>) {
         });
     } else {
         let color = if selected {
-            theme::ACCENT
+            let is_heard = model.session.enabled;
+            let id = response.id.with("heard");
+            let lit = motion::on(ui.ctx(), id, is_heard, Spring::QUICK);
+            theme::MUTED.lerp_to_gamma(theme::ACCENT, lit)
         } else {
             theme::FAINT
         };

@@ -1,6 +1,7 @@
 //! Keys that work in all programs, and the sounds they make.
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use eq_audio::{HotKey, KeySettings, KeyStatus, RATE, Shortcut};
 use eq_core::tr;
@@ -13,6 +14,8 @@ use crate::sounds::{self, Clip, LONGEST, MuteSound};
 #[derive(Default)]
 pub(super) struct Keys {
     pub(super) status: KeyStatus,
+    /// Whether the microphone will be muted, and since when that is so.
+    expected: Option<(bool, Instant)>,
     /// What the backend knows.
     settings: Option<KeySettings>,
     mute_sound: Option<MuteSound>,
@@ -43,6 +46,24 @@ impl Keys {
         Self {
             own: sounds::load(dir),
             ..Self::default()
+        }
+    }
+
+    /// To be called when the backend was asked for it. Its thread needs a moment, and a
+    /// hidden window is not drawn again soon. Nothing may flicker until then.
+    pub(super) fn expect_mute(&mut self, is_muted: bool) {
+        self.status.is_muted = is_muted;
+        self.expected = Some((is_muted, Instant::now()));
+    }
+
+    fn set_status(&mut self, status: KeyStatus) {
+        const PATIENCE: Duration = Duration::from_millis(300);
+        self.status = status;
+        self.expected = self.expected.filter(|(is_muted, since)| {
+            self.status.is_muted != *is_muted && since.elapsed() < PATIENCE
+        });
+        if let Some((is_muted, _)) = self.expected {
+            self.status.is_muted = is_muted;
         }
     }
 
@@ -96,7 +117,8 @@ impl App {
             self.backend.set_mute_sounds(self.keys.sounds(sound));
             self.keys.mute_sound = Some(sound);
         }
-        self.keys.status = self.backend.key_status();
+        let status = self.backend.key_status();
+        self.keys.set_status(status);
         while let Some(shortcut) = self.backend.pressed_key() {
             self.use_shortcut(ctx, shortcut);
         }

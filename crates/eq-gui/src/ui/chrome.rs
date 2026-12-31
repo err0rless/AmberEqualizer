@@ -2,14 +2,17 @@
 //! is at the ends of the sound at the sides.
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Response, Sense, Shape, Ui, UiBuilder,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Response, Sense, Shape, Stroke, Ui,
+    UiBuilder, WidgetInfo, WidgetType, lerp, pos2, vec2,
 };
 
+use super::clicks;
 use super::glass::{self, Look};
 use super::icons::{Icon, paint_sized_icon};
 use super::motion::{self, Spring};
-use super::widgets::{SWITCH, Touch, elided_text, focus_ring, switch, text};
+use super::widgets::{
+    Emphasis, SWITCH, Touch, button_width, elided_text, focus_ring, named_button, switch, text,
+};
 use crate::theme;
 
 /// Between the panels and to the edges of the window.
@@ -120,25 +123,57 @@ pub struct End<'a> {
     pub hint: &'a str,
     /// Something keeps it from working.
     pub is_broken: bool,
+    /// Nothing gets through at all. Takes the place of the switch.
+    pub alarm: Option<Alarm<'a>>,
     pub switch: &'a str,
     pub switch_hint: &'a str,
 }
 
-/// Returns the response of everything besides the switch.
-pub fn end(ui: &mut Ui, rect: Rect, end: &End, on: &mut bool) -> Response {
+/// How much red lies on the glass while there is an alarm.
+pub const ALARM_COVER: f32 = 0.30;
+
+/// The button that ends it.
+pub struct Alarm<'a> {
+    pub button: &'a str,
+    /// For screen readers.
+    pub name: &'a str,
+}
+
+/// Returns the response of everything besides the switch, and whether the alarm is to
+/// be ended. The first line is the device while everything is as it should be, and
+/// otherwise what is not.
+pub fn end(ui: &mut Ui, rect: Rect, end: &End, on: &mut bool) -> (Response, bool) {
     const ICON: f32 = 36.0;
     let radius = HEIGHT / 2.0;
-    let area = Rect::from_min_max(rect.min, rect.max - vec2(SWITCH.x + 20.0, 0.0));
+    let edge = (HEIGHT - theme::CONTROL_HEIGHT) / 2.0;
+    let control = match &end.alarm {
+        Some(alarm) => button_width(ui, alarm.button) + edge + 2.0,
+        None => SWITCH.x + 20.0,
+    };
+    let area = rect.with_max_x(rect.right() - control);
     let id = Id::new(end.switch);
     ui.interact(rect, id.with("bar"), Sense::click_and_drag());
     let response = ui.interact(area, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, end.label));
     let touch = Touch::of(ui, &response);
-    let lit = motion::on(ui.ctx(), id.with("lit"), *on, Spring::QUICK);
+    let flag = |name: &str, is_on: bool, spring| {
+        motion::on(ui.ctx(), id.with(name), is_on, spring).clamp(0.0, 1.0)
+    };
+    let lit = flag("lit", *on, Spring::QUICK);
+    let red = flag("red", end.alarm.is_some(), Spring::SMOOTH);
+    let is_fine = *on && !end.is_broken && end.alarm.is_none();
+    let fine = flag("fine", is_fine, Spring::QUICK);
     glass::panel(ui.painter(), rect, Look::BAR.radius(radius));
+    let round = CornerRadius::from(radius);
+    if red > 0.0 {
+        // It flows out of the icon.
+        let width = lerp(HEIGHT..=rect.width(), red);
+        let wash = rect.with_max_x(rect.left() + width);
+        let color = theme::ALARM.gamma_multiply(ALARM_COVER * (3.0 * red).min(1.0));
+        ui.painter().rect_filled(wash, round, color);
+    }
     let veil = theme::FILL.gamma_multiply(touch.hover.max(touch.press) * 0.8);
-    ui.painter()
-        .rect_filled(rect, CornerRadius::from(radius), veil);
+    ui.painter().rect_filled(rect, round, veil);
     motion::scaled(ui, area.center(), 1.0 - 0.02 * touch.press, |ui| {
         let center = pos2(rect.left() + 10.0 + ICON / 2.0, rect.center().y);
         let shine = if end.is_broken {
@@ -146,31 +181,64 @@ pub fn end(ui: &mut Ui, rect: Rect, end: &End, on: &mut bool) -> Response {
         } else {
             theme::ACCENT
         };
-        let fill = theme::FILL_HOVER.lerp_to_gamma(shine, lit);
-        let color = theme::MUTED.lerp_to_gamma(theme::ON_ACCENT, lit);
+        // An empty ring while it is off.
+        let fill = Color32::TRANSPARENT
+            .lerp_to_gamma(shine, lit)
+            .lerp_to_gamma(theme::ALARM, red);
+        let color = theme::MUTED
+            .lerp_to_gamma(theme::ON_ACCENT, lit)
+            .lerp_to_gamma(Color32::WHITE, red);
         let painter = ui.painter();
         painter.circle_filled(center, ICON / 2.0, fill);
+        let ring = theme::FILL_PRESSED.gamma_multiply((1.0 - lit) * (1.0 - red));
+        painter.circle_stroke(center, ICON / 2.0 - 0.75, Stroke::new(1.5, ring));
         paint_sized_icon(painter, center, 18.0, end.icon, color);
         let left = center.x + ICON / 2.0 + 10.0;
         let width = area.right() - left;
+        // The lines change places while they cannot be seen.
+        ui.multiply_opacity((2.0 * fine - 1.0).abs());
         let line = |y: f32, text: &str, font, color: Color32| {
             elided_text(ui, pos2(left, rect.top() + y), width, text, font, color);
         };
-        line(20.0, end.name, theme::semibold(13.5), theme::TEXT);
-        let color = if end.is_broken && *on {
+        let [first, second] = if fine > 0.5 {
+            [end.name, end.state]
+        } else {
+            [end.state, end.name]
+        };
+        let is_warning = end.is_broken && *on && end.alarm.is_none();
+        let color = if is_warning && fine <= 0.5 {
             theme::WARNING
         } else {
-            theme::MUTED
+            theme::TEXT
         };
-        line(37.5, end.state, theme::regular(12.0), color);
+        line(20.0, first, theme::semibold(13.5), color);
+        let color = theme::MUTED.lerp_to_gamma(theme::ON_ALARM, red);
+        line(37.5, second, theme::regular(12.0), color);
     });
     focus_ring(ui, &response, rect.shrink(2.0), radius - 2.0);
-    let place = Rect::from_min_max(pos2(area.right() + 6.0, rect.top()), rect.max)
-        .shrink2(vec2(0.0, (HEIGHT - 26.0) / 2.0));
-    ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-        switch(ui, on, end.switch).on_hover_text(end.switch_hint);
-    });
-    response
+    let mut is_ended = false;
+    if let Some(alarm) = &end.alarm {
+        let place = Rect::from_min_max(pos2(area.right(), rect.top()), rect.max);
+        let place = place.shrink2(vec2(0.0, edge)).translate(vec2(2.0, 0.0));
+        let builder = UiBuilder::new().id_salt("alarm").max_rect(place);
+        ui.scope_builder(builder, |ui| {
+            ui.multiply_opacity(red);
+            let button = named_button(ui, alarm.button, alarm.name, Emphasis::Bright);
+            is_ended = button.clicked();
+            if is_ended {
+                // The switch comes back below the pointer.
+                clicks::note_change(ui.ctx());
+            }
+        });
+    } else {
+        let place = Rect::from_min_max(pos2(area.right() + 6.0, rect.top()), rect.max)
+            .shrink2(vec2(0.0, (HEIGHT - 26.0) / 2.0));
+        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+            switch(ui, on, end.switch).on_hover_text(end.switch_hint);
+        });
+    }
+    let response = response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{}\n{}", end.label, end.hint))
+        .on_hover_text(format!("{}\n{}", end.label, end.hint));
+    (response, is_ended)
 }

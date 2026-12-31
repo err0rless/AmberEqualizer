@@ -133,6 +133,7 @@ impl App {
             state: &state,
             hint: tr("출력 설정 열기", "Open output setup"),
             is_broken,
+            alarm: None,
             switch: tr("이퀄라이저", "Equalizer"),
             switch_hint: if self.page == Page::Sound {
                 tr(
@@ -143,7 +144,7 @@ impl App {
                 tr("이퀄라이저 켜기/끄기", "Turn the equalizer on or off")
             },
         };
-        let response = chrome::end(ui, rect, &end, &mut self.model.session.enabled);
+        let (response, _) = chrome::end(ui, rect, &end, &mut self.model.session.enabled);
         if response.clicked() {
             self.open(Dialog::Output);
         }
@@ -178,6 +179,12 @@ impl App {
                 let note = RichText::new(tr("수정됨", "Edited")).font(theme::semibold(13.0));
                 ui.label(note.color(theme::WARNING));
             }
+            let mut description = description;
+            if !self.model.session.enabled {
+                let note = tr("이퀄라이저 꺼짐", "Equalizer off");
+                ui.label(RichText::new(note).font(theme::semibold(13.0)));
+                description = tr("원래 소리가 들립니다", "You hear the original sound").into();
+            }
             let description = RichText::new(description).color(theme::MUTED).size(13.0);
             ui.add(Label::new(description).truncate());
         });
@@ -189,18 +196,34 @@ impl App {
         ui.spacing_mut().item_spacing.x = 8.0;
         let session = &self.model.session;
         let is_changed = !session.profile.is_neutral() || !self.correction().is_empty();
-        let differs = session.enabled && is_changed;
-        let compare = button(
-            ui,
-            tr("원래 소리 듣기", "Hear original"),
-            Emphasis::Floating,
-            differs,
-        )
-        .on_hover_text(tr(
-            "누르고 있는 동안 원래 소리를 같은 음량으로 들려줍니다",
-            "Hold to hear the original sound at the same volume",
-        ));
-        self.comparing = compare.is_pointer_button_down_on();
+        let is_on = session.enabled;
+        // The one thing to do here comes first.
+        let save = if is_on {
+            Emphasis::Primary
+        } else {
+            Emphasis::Floating
+        };
+        if is_on {
+            let compare = button(
+                ui,
+                tr("원래 소리 듣기", "Hear original"),
+                Emphasis::Floating,
+                is_changed,
+            )
+            .on_hover_text(tr(
+                "누르고 있는 동안 원래 소리를 같은 음량으로 들려줍니다",
+                "Hold to hear the original sound at the same volume",
+            ));
+            self.comparing = compare.is_pointer_button_down_on();
+        } else {
+            // There is nothing to compare.
+            self.comparing = false;
+            let name = tr("이퀄라이저 켜기", "Turn on equalizer");
+            if button(ui, name, Emphasis::Primary, true).clicked() {
+                clicks::note_change(&ctx);
+                self.model.session.enabled = true;
+            }
+        }
         let can_revert = self.model.preset().is_some() && modified;
         let history = [
             (
@@ -235,7 +258,7 @@ impl App {
             None => {}
         }
         if self.model.can_overwrite() {
-            if button(ui, tr("저장", "Save"), Emphasis::Primary, true)
+            if button(ui, tr("저장", "Save"), save, true)
                 .on_hover_text("Ctrl+S")
                 .clicked()
             {
@@ -255,7 +278,7 @@ impl App {
             && button(
                 ui,
                 tr("새 프리셋으로 저장", "Save as new preset"),
-                Emphasis::Primary,
+                save,
                 true,
             )
             .on_hover_text("Ctrl+S")

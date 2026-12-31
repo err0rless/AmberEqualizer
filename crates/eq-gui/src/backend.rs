@@ -48,6 +48,8 @@ pub enum TrayCommand {
     Open,
     Equalizer,
     Microphone,
+    /// Mute the microphone, or end that.
+    Mute,
     Preset(String),
     Quit,
     /// Windows shuts down, so there is no time for questions.
@@ -171,7 +173,7 @@ pub trait Backend {
     fn reveal(&mut self);
     /// The logo in the title bar, the taskbar and the notification area.
     fn set_logo(&mut self, logo: Logo);
-    /// What the icon says about itself, and whether it shows that the microphone is muted.
+    /// What the icon says about itself, and whether the icons show that the microphone is muted.
     fn set_tray(&mut self, title: &str, is_muted: bool);
     /// Points at the icon.
     fn explain_tray(&mut self);

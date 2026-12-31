@@ -6,6 +6,7 @@ use eframe::glow::{self, HasContext};
 use super::pictures::{PAGES, launch};
 use super::screen::Screen;
 use super::*;
+use crate::ui::chrome;
 use crate::ui::glass::{self, Glass, Look};
 
 const SIDE: f32 = 240.0;
@@ -96,6 +97,25 @@ fn text_stays_readable_on_glass() {
                 assert!(contrast(theme::TEXT, color) >= 7.0);
             }
         }
+    }
+}
+
+#[test]
+fn text_stays_readable_on_an_alarm() {
+    for behind in [Color32::WHITE, theme::ACCENT, theme::CANVAS] {
+        let pixels = painted_on(behind, true, |painter, window| {
+            let place = window.shrink(40.0);
+            glass::capture(painter);
+            glass::panel(painter, place, Look::BAR);
+            let red = theme::ALARM.gamma_multiply(chrome::ALARM_COVER);
+            painter.rect_filled(place, Look::BAR.radius, red);
+        });
+        let Some(pixels) = pixels else {
+            return eprintln!("skipped, there is no EGL");
+        };
+        let color = pixels[pixels.len() / 2 + SIDE as usize / 2];
+        let found = contrast(theme::ON_ALARM, color);
+        assert!(found >= 4.5, "{found} on {color:?} before {behind:?}");
     }
 }
 

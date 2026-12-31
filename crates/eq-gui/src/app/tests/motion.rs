@@ -119,6 +119,12 @@ fn everything_comes_to_rest() {
     let at = ui.center("이퀄라이저");
     tap(&mut ui, at);
     settle(&mut ui, "a switch");
+    ui.log.borrow_mut().key_status.is_muted = true;
+    ui.harness.step();
+    settle(&mut ui, "an alarm");
+    let at = ui.center("마이크 음소거 해제");
+    tap(&mut ui, at);
+    settle(&mut ui, "the end of an alarm");
     ui.key(Modifiers::COMMAND, Key::S);
     ui.app().open(Dialog::Credits);
     settle(&mut ui, "a dialog");

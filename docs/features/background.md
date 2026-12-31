@@ -6,12 +6,13 @@
 
 **A hidden window isn't drawn.** eframe only runs the app when its window is drawn, so the tray thread wakes it every 0.5 seconds with `MainWindow::pulse`. `ctx.request_repaint` alone doesn't run the app while the window is hidden.
 
-While the microphone is muted, the icon has a red dot ([mute.rs](../../crates/eq-gui/src/mute.rs)) and its tooltip says so.
+While the microphone is muted, the icon has a red dot ([mute.rs](../../crates/eq-gui/src/mute.rs)) and its tooltip says so. The button in the taskbar gets the same dot (`MainWindow::set_badge`), also when it is pinned. Windows forgets it when the window is hidden and ignores it until the button exists, so `update_badge` in [backend/system.rs](../../crates/eq-gui/src/backend/system.rs) sets it again half a second after the window has appeared.
 
 ### Menu
 
 The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../crates/eq-gui/src/app/tray.rs) opens it, [ui/tray.rs](../../crates/eq-gui/src/ui/tray.rs) draws it). It stays open while the user switches things and tries presets, and closes when the keyboard focus goes elsewhere, with Escape, or with 'Open' and 'Quit'.
 
+- It has switches for the equalizer, the noise removal and muting. The one for muting is red while it is on.
 - It is a deferred viewport, so it paints on its own while the main window is hidden. What the user picks waits in `Shared` until the main window runs, which `Backend::waker` causes at once.
 - eframe can't place a window on a screen with another scale. It makes the window hidden, then `MenuWindow` in [platform/menu.rs](../../crates/eq-gui/src/platform/menu.rs) finds it by its title, places it and lets it paint while DWM hides it. It appears after three frames.
 - Windows only lets a program take the focus right after the click. The tray thread therefore takes it before the window exists. Without the focus the menu wouldn't notice a click elsewhere.

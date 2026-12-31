@@ -1,16 +1,19 @@
 //! The page for voice isolation.
 
-use eframe::egui::{Align, Layout, RichText, Ui, vec2};
+use eframe::egui::{Align, Color32, Frame, Layout, Margin, RichText, Ui, pos2, vec2};
 use eq_audio::{HotKey, KeyStatus, Shortcut};
 use eq_core::tr;
 use eq_voice::{LockState, Tone};
 
+use super::motion::{self, Spring};
 use super::page::{
-    caption, cell, column, findings, group, heading, note, separator, state, switch_row,
+    caption, cell, column, filled_group, findings, group, heading, note, separator, state,
+    switch_row,
 };
 use super::shortcuts::{self, key_picker};
 use super::widgets::{
-    Emphasis, Icon, button, labelled_icon_button, progress, segmented, slider, spinner, switch,
+    Emphasis, Icon, button, labelled_icon_button, paint_sized_icon, progress, segmented, slider,
+    spinner, switch,
 };
 use crate::finding::{Finding, Remedy};
 use crate::sounds::MuteSound;
@@ -91,7 +94,10 @@ pub fn show(ui: &mut Ui, mic: &mut Microphone, view: &View) -> Option<Action> {
                     action = Some(Action::Remedy(remedy));
                 }
             }
-            group(ui, "status", |ui| status(ui, mic, view, &mut action));
+            let is_muted = view.key_status.is_muted;
+            let red = motion::on(ui.ctx(), ui.id().with("red"), is_muted, Spring::SMOOTH);
+            let fill = theme::CARD.lerp_to_gamma(theme::ALARM, 0.26 * red.clamp(0.0, 1.0));
+            filled_group(ui, "status", fill, |ui| status(ui, mic, view, &mut action));
             group(ui, "test", |ui| test(ui, mic, view, &mut action));
             caption(ui, tr("막을 소리", "What to block"));
             group(ui, "noise", |ui| {
@@ -395,17 +401,38 @@ fn summary(mic: &Microphone, view: &View) -> (&'static str, String) {
     }
 }
 
-fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Action>) {
-    let (title, text) = summary(mic, view);
+/// Nobody hears the user, whatever else is set.
+fn muted(ui: &mut Ui, (title, text): (&str, &str), action: &mut Option<Action>) {
+    const ICON: f32 = 40.0;
     cell(ui, |ui| {
-        heading(ui, title, &text, |ui| {
-            if view.key_status.is_muted {
+        let left = ui.cursor().min;
+        let margin = Margin {
+            left: ICON as i8 + 14,
+            ..Margin::ZERO
+        };
+        let row = Frame::NONE.inner_margin(margin).show(ui, |ui| {
+            heading(ui, title, text, |ui| {
                 let name = tr("음소거 해제", "Unmute");
-                if button(ui, name, Emphasis::Primary, true).clicked() {
+                if button(ui, name, Emphasis::Bright, true).clicked() {
                     *action = Some(Action::Mute);
                 }
-            } else if !mic.enabled
-                && button(ui, tr("켜기", "Turn on"), Emphasis::Primary, true).clicked()
+            });
+        });
+        let center = pos2(left.x + ICON / 2.0, row.response.rect.center().y);
+        let painter = ui.painter();
+        painter.circle_filled(center, ICON / 2.0, theme::ALARM);
+        paint_sized_icon(painter, center, 20.0, Icon::MicMuted, Color32::WHITE);
+    });
+}
+
+fn status(ui: &mut Ui, mic: &mut Microphone, view: &View, action: &mut Option<Action>) {
+    let (title, text) = summary(mic, view);
+    if view.key_status.is_muted {
+        return muted(ui, (title, &text), action);
+    }
+    cell(ui, |ui| {
+        heading(ui, title, &text, |ui| {
+            if !mic.enabled && button(ui, tr("켜기", "Turn on"), Emphasis::Primary, true).clicked()
             {
                 mic.enabled = true;
             }

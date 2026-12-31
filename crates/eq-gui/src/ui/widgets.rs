@@ -159,10 +159,27 @@ pub enum Emphasis {
     Normal,
     /// Lies on the page by itself, like a drop.
     Floating,
+    /// The one thing to do about something red.
+    Bright,
 }
 
 pub fn button(ui: &mut Ui, text: &str, emphasis: Emphasis, enabled: bool) -> Response {
     round_button(ui, None, text, emphasis, enabled, Vec2::ZERO)
+}
+
+/// A button that says more to screen readers than there is room for.
+pub fn named_button(ui: &mut Ui, text: &str, name: &str, emphasis: Emphasis) -> Response {
+    let response = button(ui, text, emphasis, true);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    response
+}
+
+/// How wide a button with this text is.
+pub fn button_width(ui: &Ui, text: &str) -> f32 {
+    elided(ui, text, theme::semibold(13.0), f32::INFINITY)
+        .size()
+        .x
+        + 2.0 * BUTTON_PADDING
 }
 
 /// A large button, for the end of a dialog.
@@ -193,6 +210,8 @@ pub fn labelled_icon_button(
     round_button(ui, Some(icon), text, emphasis, enabled, Vec2::ZERO)
 }
 
+const BUTTON_PADDING: f32 = 15.0;
+
 fn round_button(
     ui: &mut Ui,
     icon: Option<Icon>,
@@ -201,14 +220,13 @@ fn round_button(
     enabled: bool,
     least: Vec2,
 ) -> Response {
-    const PADDING: f32 = 15.0;
     const ICON: f32 = 22.0;
     let is_large = least.y > theme::CONTROL_HEIGHT;
     let font = theme::semibold(if is_large { 14.0 } else { 13.0 });
     let galley = elided(ui, text, font, f32::INFINITY);
     let front = if icon.is_some() { ICON } else { 0.0 };
     let content = galley.size().x + front;
-    let size = vec2(content + 2.0 * PADDING, theme::CONTROL_HEIGHT).max(least);
+    let size = vec2(content + 2.0 * BUTTON_PADDING, theme::CONTROL_HEIGHT).max(least);
     let (rect, response) = ui.allocate_exact_size(size, sense(enabled));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
     if !ui.is_rect_visible(rect) {
@@ -217,7 +235,7 @@ fn round_button(
     let touch = Touch::of(ui, &response);
     let color = match emphasis {
         _ if !enabled => theme::FAINT,
-        Emphasis::Primary => theme::ON_ACCENT,
+        Emphasis::Primary | Emphasis::Bright => theme::ON_ACCENT,
         Emphasis::Normal | Emphasis::Floating => theme::TEXT,
     };
     motion::scaled(ui, rect.center(), 1.0 - 0.035 * touch.press, |ui| {
@@ -239,8 +257,13 @@ fn backdrop(ui: &Ui, rect: Rect, emphasis: Emphasis, enabled: bool, touch: Touch
     let radius = rect.height() / 2.0;
     let round = CornerRadius::from(radius);
     match emphasis {
-        Emphasis::Primary if enabled => {
-            let lit = theme::ACCENT.lerp_to_gamma(Color32::WHITE, 0.10 * touch.hover);
+        Emphasis::Primary | Emphasis::Bright if enabled => {
+            let color = if emphasis == Emphasis::Primary {
+                theme::ACCENT
+            } else {
+                theme::KNOB
+            };
+            let lit = color.lerp_to_gamma(Color32::WHITE, 0.10 * touch.hover);
             let fill = lit.lerp_to_gamma(Color32::BLACK, 0.10 * touch.press);
             ui.painter().rect_filled(rect, round, fill);
         }
@@ -373,6 +396,11 @@ pub const SWITCH: Vec2 = vec2(50.0, 26.0);
 
 /// An on/off switch.
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    tinted_switch(ui, on, label, theme::ACCENT)
+}
+
+/// One that has this colour while it is on.
+pub fn tinted_switch(ui: &mut Ui, on: &mut bool, label: &str, color: Color32) -> Response {
     const KNOB: Vec2 = vec2(30.0, 21.0);
     let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
@@ -383,7 +411,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, label));
     let touch = Touch::of(ui, &response);
     let t = motion::on(ui.ctx(), response.id, *on, Spring::SNAPPY);
-    let track = theme::TRACK.lerp_to_gamma(theme::ACCENT, t.clamp(0.0, 1.0));
+    let track = theme::TRACK.lerp_to_gamma(color, t.clamp(0.0, 1.0));
     ui.painter()
         .rect_filled(rect, CornerRadius::from(SWITCH.y / 2.0), track);
     let edge = (SWITCH.y - KNOB.y) / 2.0 + KNOB.x / 2.0;

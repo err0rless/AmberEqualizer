@@ -9,7 +9,7 @@ use eq_core::tr;
 use super::glass::{self, Look};
 use super::menus;
 use super::motion::{self, Spring};
-use super::widgets::{SWITCH, elided_text, endless, even_button, switch};
+use super::widgets::{SWITCH, elided_text, endless, even_button, tinted_switch};
 use crate::backend::{Edge, TrayCommand};
 use crate::theme;
 
@@ -23,6 +23,7 @@ pub const EDGE: Edge = Edge {
 };
 const HEAD: f32 = 30.0;
 const SWITCH_ROW: f32 = 38.0;
+const SWITCHES: f32 = 3.0 * SWITCH_ROW;
 const PRESET_ROW: f32 = 28.0;
 const GAP: f32 = 10.0;
 /// Of the list. A row that is cut in half shows that there are more.
@@ -34,6 +35,7 @@ pub struct Menu {
     pub state: String,
     pub equalizer: bool,
     pub microphone: bool,
+    pub is_muted: bool,
     /// Id of the current preset.
     pub preset: Option<String>,
     pub groups: Vec<Group>,
@@ -50,7 +52,7 @@ pub struct Group {
 impl Menu {
     /// Without the room around it.
     pub fn size(&self) -> Vec2 {
-        let height = 2.0 * MARGIN + HEAD + 2.0 * SWITCH_ROW + self.list_height();
+        let height = 2.0 * MARGIN + HEAD + SWITCHES + self.list_height();
         let height = height + theme::CONTROL_HEIGHT + 3.0 * GAP;
         vec2(WIDTH, height)
     }
@@ -116,7 +118,7 @@ pub fn show(ctx: &Context, menu: &mut Menu, view: &View) -> Option<TrayCommand> 
 fn contents(ui: &mut Ui, mut rest: Rect, menu: &mut Menu, view: &View) -> Option<TrayCommand> {
     let mut picked = None;
     head(ui, take(&mut rest, HEAD), &menu.state, view.logo);
-    if let Some(command) = switches(ui, take(&mut rest, 2.0 * SWITCH_ROW), menu) {
+    if let Some(command) = switches(ui, take(&mut rest, SWITCHES), menu) {
         picked = Some(command);
     }
     let list = take(&mut rest, menu.list_height());
@@ -154,23 +156,34 @@ fn switches(ui: &mut Ui, rect: Rect, menu: &mut Menu) -> Option<TrayCommand> {
     let mut picked = None;
     ui.painter()
         .rect_filled(rect, CornerRadius::from(14.0), theme::FILL);
-    let line = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * PADDING, 1.0));
-    ui.painter().rect_filled(line, 0.0, theme::LINE);
-    let (upper, lower) = rect.split_top_bottom_at_fraction(0.5);
-    for (row, name, on, command) in [
+    let switches = [
         (
-            upper,
             tr("이퀄라이저", "Equalizer"),
             &mut menu.equalizer,
+            theme::ACCENT,
             TrayCommand::Equalizer,
         ),
         (
-            lower,
             tr("마이크 소음 제거", "Microphone noise removal"),
             &mut menu.microphone,
+            theme::ACCENT,
             TrayCommand::Microphone,
         ),
-    ] {
+        (
+            tr("마이크 음소거", "Mute the microphone"),
+            &mut menu.is_muted,
+            theme::ALARM,
+            TrayCommand::Mute,
+        ),
+    ];
+    for (i, (name, on, tint, command)) in switches.into_iter().enumerate() {
+        let top = rect.top() + i as f32 * SWITCH_ROW;
+        let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), SWITCH_ROW));
+        if i > 0 {
+            let line = vec2(rect.width() - 2.0 * PADDING, 1.0);
+            let line = Rect::from_center_size(row.center_top(), line);
+            ui.painter().rect_filled(line, 0.0, theme::LINE);
+        }
         // The words belong to the switch.
         let whole = ui.interact(row, ui.id().with(name), Sense::click());
         let inner = row.shrink2(vec2(PADDING, 0.0));
@@ -182,7 +195,7 @@ fn switches(ui: &mut Ui, rect: Rect, menu: &mut Menu) -> Option<TrayCommand> {
         let was_on = *on;
         *on ^= whole.clicked();
         let builder = UiBuilder::new().id_salt(name).max_rect(place);
-        ui.scope_builder(builder, |ui| switch(ui, on, name));
+        ui.scope_builder(builder, |ui| tinted_switch(ui, on, name, tint));
         if *on != was_on {
             picked = Some(command);
         }

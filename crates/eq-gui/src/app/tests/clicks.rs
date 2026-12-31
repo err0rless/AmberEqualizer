@@ -182,3 +182,27 @@ fn a_second_click_on_the_same_thing_counts() {
     click_twice(&mut ui, node);
     assert_eq!(ui.gains()[1], 0.0);
 }
+
+/// Both buttons make room for something else at once.
+#[test]
+fn a_double_click_only_ends_what_is_off() {
+    let mut ui = complete("double-off");
+    ui.log.borrow_mut().key_status.is_muted = true;
+    ui.app().model.session.enabled = false;
+    ui.app().page = Page::Sound;
+    ui.run();
+    let noise = ui.app().model.session.microphone.enabled;
+    for part in [0.2, 0.8] {
+        ui.log.borrow_mut().key_status.is_muted = true;
+        ui.run();
+        let button = ui.rect("마이크 음소거 해제");
+        let at = button.lerp_inside(vec2(part, 0.5));
+        click_twice(&mut ui, at);
+        assert!(!ui.log.borrow().key_status.is_muted);
+        assert_eq!(ui.app().model.session.microphone.enabled, noise);
+        assert!(!egui::Popup::is_any_open(&ui.harness.ctx));
+    }
+    let at = ui.center("이퀄라이저 켜기");
+    click_twice(&mut ui, at);
+    assert!(ui.app().model.session.enabled);
+}

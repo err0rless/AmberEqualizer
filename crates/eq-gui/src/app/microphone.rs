@@ -5,7 +5,7 @@ use eq_audio::Shortcut;
 use eq_core::tr;
 
 use super::*;
-use crate::ui::chrome::{self, End};
+use crate::ui::chrome::{self, Alarm, End};
 use crate::ui::menus::{choice, menu, separator};
 use crate::ui::microphone::{self, Action, View};
 use crate::ui::widgets::Icon;
@@ -97,13 +97,17 @@ impl App {
             name: &name,
             label: &name,
             state: match (self.model.session.microphone.enabled, is_broken) {
-                _ if is_muted => tr("음소거됨", "Muted"),
+                _ if is_muted => tr("마이크 음소거됨", "Microphone muted"),
                 (false, _) => tr("소음 제거 꺼짐", "Noise removal off"),
                 (true, true) => tr("적용되지 않음", "Not working yet"),
                 (true, false) => tr("소음 제거 켜짐", "Noise removal on"),
             },
             hint: tr("마이크 선택", "Choose a microphone"),
-            is_broken: is_broken || is_muted,
+            is_broken,
+            alarm: is_muted.then(|| Alarm {
+                button: tr("음소거 해제", "Unmute"),
+                name: tr("마이크 음소거 해제", "Unmute the microphone"),
+            }),
             switch: tr("마이크 소음 제거", "Microphone noise removal"),
             switch_hint: if self.page == Page::Microphone {
                 tr(
@@ -118,7 +122,7 @@ impl App {
             },
         };
         let microphone = &mut self.model.session.microphone;
-        let response = chrome::end(ui, rect, &end, &mut microphone.enabled);
+        let (response, is_ended) = chrome::end(ui, rect, &end, &mut microphone.enabled);
         menu(&response, RectAlign::TOP_START, |ui| {
             let device = &mut microphone.device;
             if choice(
@@ -138,6 +142,17 @@ impl App {
                 }
             }
         });
+        if is_ended {
+            self.toggle_mute();
+        }
+    }
+
+    /// Mutes the microphone in Windows, or ends that.
+    pub(super) fn toggle_mute(&mut self) {
+        if self.microphone().is_some() {
+            self.backend.toggle_mute();
+            self.keys.expect_mute(!self.keys.status.is_muted);
+        }
     }
 
     pub(super) fn microphone_view(&mut self, ui: &mut Ui) {
@@ -173,7 +188,7 @@ impl App {
             Action::Remedy(remedy) => return self.remedy(ui.ctx(), remedy),
             Action::Autostart(on) => return self.set_autostart(ui.ctx(), on),
             Action::Mute => {
-                backend.toggle_mute();
+                self.toggle_mute();
                 Ok(())
             }
             Action::Key(key) => return self.set_key(ui.ctx(), Shortcut::Mute, key),

@@ -7,6 +7,8 @@ Only the principles come from the recent design of the iPhone (Liquid Glass). No
 - **The sound is the content.** On the Sound page, the spectrum and the curve fill the window, and the controls float on top.
 - **Glass is only for what floats:** the bottom bar, the panels and buttons of the Sound page, menus, dialogs, toasts and a handle that is being held. Groups inside pages are opaque gray.
 - **Orange is only for what is on, and for the one main button of a place.** Everything else differs by the brightness of gray.
+- **Red (`ALARM`) is only for a muted microphone,** because nobody hears the user then. The button that ends it is bright (`Emphasis::Bright`), as orange would be lost on red.
+- **What is off says so first.** See [Off, not working, muted](#off-not-working-muted).
 - **What is used often takes one click from any page.** The switches of the equalizer and the noise removal, the output and the microphone are in the bottom bar.
 - **Motion only shows what came from where.** It never makes the user wait.
 
@@ -33,6 +35,18 @@ The default window is 1180×780, the smallest 980×640. The bar covers the lowes
 | [glass.rs](../../crates/eq-gui/src/ui/glass.rs) | Glass |
 | [motion.rs](../../crates/eq-gui/src/ui/motion.rs) | Motion |
 | [clicks.rs](../../crates/eq-gui/src/ui/clicks.rs) | Double clicks |
+
+## Off, not working, muted
+
+The first line of an end of the bottom bar (`chrome::end`) is the device while everything works. Otherwise it is what doesn't, and the device comes second.
+
+| State | Looks |
+| --- | --- |
+| Off | The icon is an empty ring. On the Sound page the curve and its small picture in the list turn gray, the line below the title says that the original sound is heard, and 'Turn on equalizer' takes the place of 'Hear original', which would have nothing to compare. No banner, as the graph would jump each time somebody compares with Space |
+| Not working | Yellow (`WARNING`) |
+| Muted | Red flows out of the icon over the whole end, and 'Unmute' takes the place of the switch (`chrome::Alarm`). The card on the Mic page is red, too |
+
+Small text on the red glass has the color `ON_ALARM`. The test `text_stays_readable_on_an_alarm` checks it.
 
 ## Glass
 

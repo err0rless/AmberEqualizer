@@ -147,8 +147,33 @@ fn the_microphone_can_be_muted_for_all_programs() {
     ui.run();
     assert!(ui.log.borrow().key_status.is_muted);
 
+    // One click ends it on every page.
+    for page in [
+        Page::Sound,
+        Page::Volume,
+        Page::Games,
+        Page::Settings,
+        Page::Microphone,
+    ] {
+        let name = page as u8;
+        ui.log.borrow_mut().key_status.is_muted = true;
+        ui.app().page = page;
+        ui.run();
+        assert!(!ui.places("마이크 음소거됨").is_empty(), "{name}");
+        ui.click("마이크 음소거 해제");
+        assert!(!ui.log.borrow().key_status.is_muted, "{name}");
+        assert!(ui.places("마이크 음소거됨").is_empty(), "{name}");
+    }
+
     // Another microphone is muted from then on.
     ui.app().model.session.microphone.device = Some("n.{cam}".into());
     ui.run();
     assert_eq!(ui.log.borrow().keys.microphone.as_deref(), Some("n.{cam}"));
+}
+
+#[test]
+fn nothing_is_muted_without_a_microphone() {
+    let mut ui = Ui::with("mute-nothing", |b| b.microphones.clear());
+    command(&mut ui, TrayCommand::Mute);
+    assert!(!ui.log.borrow().key_status.is_muted && !ui.log.borrow().tray_is_marked);
 }

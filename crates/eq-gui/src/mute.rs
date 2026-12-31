@@ -1,9 +1,25 @@
 //! The mark for a muted microphone.
 
+const RED: [f32; 3] = [232.0, 64.0, 56.0];
+
+/// The mark alone, which Windows puts on the button in the taskbar. Square, with RGBA
+/// pixels.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn badge(size: usize) -> Vec<u8> {
+    let middle = size as f32 / 2.0;
+    let pixels = (0..size * size).flat_map(|i| {
+        let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
+        let distance = (x - middle).hypot(y - middle);
+        let alpha = (middle - distance).clamp(0.0, 1.0);
+        let [r, g, b] = RED.map(|value| value as u8);
+        [r, g, b, (255.0 * alpha).round() as u8]
+    });
+    pixels.collect()
+}
+
 /// Puts a red dot on a square icon of RGBA pixels.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn mark(rgba: &mut [u8], size: usize) {
-    const RED: [f32; 3] = [232.0, 64.0, 56.0];
     let radius = size as f32 * 0.27;
     let center = size as f32 - radius;
     for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
@@ -25,6 +41,17 @@ pub fn mark(rgba: &mut [u8], size: usize) {
 mod tests {
     use super::*;
     use crate::logo::Logo;
+
+    #[test]
+    fn the_badge_is_round() {
+        for size in [16, 24, 32] {
+            let badge = badge(size);
+            let at = |x: usize, y: usize| &badge[(y * size + x) * 4..][..4];
+            assert_eq!(at(size / 2, size / 2), [232, 64, 56, 255]);
+            assert_eq!(at(size / 2, 1)[3], 255);
+            assert_eq!((at(0, 0)[3], at(size - 1, size - 1)[3]), (0, 0));
+        }
+    }
 
     #[test]
     fn the_mark_is_seen_at_every_size() {

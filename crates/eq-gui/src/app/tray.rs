@@ -72,6 +72,7 @@ impl App {
                 TrayCommand::Open => self.backend.reveal(),
                 TrayCommand::Equalizer => self.model.session.enabled ^= true,
                 TrayCommand::Microphone => self.model.session.microphone.enabled ^= true,
+                TrayCommand::Mute => self.toggle_mute(),
                 TrayCommand::Preset(id) => self.preset_action(ctx, Action::Select(id)),
                 TrayCommand::Quit => self.ask_to_quit(ctx),
                 TrayCommand::EndNow => self.quit(ctx),
@@ -113,6 +114,7 @@ impl App {
             state: self.sound_name().into(),
             equalizer: session.enabled,
             microphone: session.microphone.enabled,
+            is_muted: self.keys.status.is_muted,
             preset: session.preset_id.clone(),
             groups: groups.filter(|group| !group.presets.is_empty()).collect(),
         }
