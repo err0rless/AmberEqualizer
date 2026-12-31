@@ -411,13 +411,18 @@ fn result(
         }
     });
     chart(ui, &suggested);
-    note(
-        ui,
+    let how = if strength == Strength::Gentle {
         tr(
             "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다.",
             "Grey parts are lowered only during loud gunshots, orange ones boosted only when it's quiet.",
-        ),
-    );
+        )
+    } else {
+        tr(
+            "회색은 총소리가 클 때만 줄입니다. 2.8k는 발소리가 선명하도록 항상 키웁니다.",
+            "Grey parts are lowered only during loud gunshots. 2.8k is always boosted to make footsteps clearer.",
+        )
+    };
+    note(ui, how);
     note(
         ui,
         tr(

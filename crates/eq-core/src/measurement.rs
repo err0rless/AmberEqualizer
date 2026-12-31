@@ -3,7 +3,7 @@
 use realfft::RealFftPlanner;
 
 use crate::detector::{Detector, level_db};
-use crate::{Band, Leveler, Profile};
+use crate::{Band, FilterKind, Leveler, Profile};
 
 /// Rate of the recordings in Hz.
 pub const RATE: u32 = 48_000;
@@ -38,9 +38,9 @@ pub enum Flaw {
 pub enum Strength {
     /// Only changes how the sounds are balanced.
     Gentle,
-    /// Also raises quiet sounds.
-    #[default]
+    /// Also raises quiet sounds and makes the steps sharper.
     Normal,
+    #[default]
     Strong,
 }
 
@@ -51,11 +51,23 @@ impl Strength {
     fn leveling(self) -> f32 {
         match self {
             Self::Gentle => 0.0,
-            Self::Normal => 0.5,
-            Self::Strong => 0.95,
+            Self::Normal => 0.6,
+            Self::Strong => 1.0,
         }
     }
 }
+
+/// Here steps stand out most from wind and the like. It always applies: only while it
+/// is quiet, it would raise the wind even more. The automatic preamp makes up for it,
+/// and so the faintest sounds are no longer raised as if they were steps.
+const SHARPENER: Band = Band {
+    enabled: true,
+    kind: FilterKind::Peak,
+    freq: 2800.0,
+    gain_db: 6.0,
+    q: 0.7,
+    threshold_db: None,
+};
 
 /// What a profile does to the sounds, in dB.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,6 +175,10 @@ impl Measurement {
             let shots = measured(band, &self.shots) - Band::DYNAMIC_RANGE - 2.0;
             let steps = measured(band, &self.steps) + PEAKS_DB;
             *band = band.with_threshold(shots.max(steps).round());
+        }
+        if strength != Strength::Gentle {
+            let after = profile.bands.partition_point(|b| b.freq < SHARPENER.freq);
+            profile.bands.insert(after, SHARPENER);
         }
         profile
     }
@@ -409,10 +425,24 @@ mod tests {
         assert!(normal.shots < 0.0 && strong.shots < 0.0, "{strong:?}");
         // More than the suggestion was chosen before.
         let base = Profile {
-            leveling: 1.0,
+            leveling: 0.9,
             ..Profile::flat()
         };
-        assert_eq!(found.suggest(&base, Strength::Strong).leveling, 1.0);
+        assert_eq!(found.suggest(&base, Strength::Normal).leveling, 0.9);
+    }
+
+    #[test]
+    fn steps_become_sharper_unless_it_should_be_gentle() {
+        let found = Measurement::new(&game(2000.0, 300.0)).unwrap();
+        for (strength, count) in [
+            (Strength::Gentle, 0),
+            (Strength::Normal, 1),
+            (Strength::Strong, 1),
+        ] {
+            let bands = found.suggest(&Profile::flat(), strength).bands;
+            assert_eq!(bands.iter().filter(|b| **b == SHARPENER).count(), count);
+            assert!(bands.is_sorted_by_key(|b| b.freq as u32));
+        }
     }
 
     #[test]

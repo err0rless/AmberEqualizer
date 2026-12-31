@@ -21,9 +21,11 @@ The app records the sound of a game and suggests a preset that brings out footst
 
 - Procedure: [measuring.rs](../../crates/eq-gui/src/measuring.rs). After 8 seconds to get ready, beeps ask to stand still for 4 seconds, to run for 8 and to shoot for 8. Nobody has to look at the window.
 - Calculation: [measurement.rs](../../crates/eq-core/src/measurement.rs). It compares the levels of footsteps and gunshots in each band, makes a curve and sets dynamic thresholds for the points that cut and boost.
-- The user chooses a `Strength` in the result. Boosting footsteps in the curve alone hardly helps, because the automatic preamp takes it back. So 'Normal' and 'Strong' raise what is quiet with `Profile::leveling`. The price: other quiet sounds, such as wind, rise as much as the footsteps. In a recording of the PUBG training range, footsteps and gunshots changed by -0.6 and -3.2 dB (gentle), +7.0 and -3.2 dB (normal), +13.9 and -3.2 dB (strong).
+- The user chooses a `Strength` in the result, 'Strong' unless changed. Boosting footsteps in the curve alone hardly helps, because the automatic preamp takes it back. So 'Normal' and 'Strong' raise what is quiet with `Profile::leveling`.
+- They also always boost 2.8 kHz by 6 dB (`SHARPENER`), where footsteps stand out most from wind. In a recording of the PUBG training range, this raised the surroundings by 7 dB less while footsteps, even 18 dB fainter ones, lost only 1 to 2.5 dB. Boosting it only while it is quiet raised the surroundings more than the footsteps.
+- In that recording, footsteps and gunshots changed by -0.6 and -3.2 dB (gentle), +7.0 and -4.9 dB (normal), +13.4 and -4.6 dB (strong). The price: quiet surroundings such as wind rise too, by 8 dB with 'Strong'.
 - Don't cut deeper than 6 dB to make shots quieter. Dynamic cuts of 13 dB moved by up to 10 dB within a single shot, and a user heard that at once.
-- `Measurement::change` estimates these numbers for the result. In that recording it was within 0.6 dB.
+- `Measurement::change` estimates these numbers for the result. In that recording it was within 1 dB.
 - Bands below 100 Hz are never boosted. The ear hardly hears them, and the automatic preamp would lower the footsteps by as much.
 - Bands above 5 kHz stay untouched. They hold the cues that tell front from back and up from down.
 - The equalizer is empty meanwhile (`App::wanted`), because dynamic thresholds refer to the sound before processing.
