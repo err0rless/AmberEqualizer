@@ -4,6 +4,7 @@
 
 The rules are in `Games::follow` in [games.rs](../../crates/eq-gui/src/games.rs). About every 2 seconds it looks at the **file names** of the running programs, and at nothing else. Overwatch (`Overwatch.exe`) and PUBG (`TslGame.exe`) are listed from the start.
 
+- Each game has a switch of its own (`Game::automatic`) besides the one for all (`Games::enabled`). A game that is left out isn't followed at all: no preset, no volumes of its own, and other games go first. Turning either off during a game counts as its end.
 - When a game starts, the state before it is stored in `Active::before` and the preset of the game is chosen.
 - A game counts as closed once it hasn't been seen for 5 seconds. Some games restart themselves.
 - If the user chose another preset during the game, nothing is brought back afterwards.

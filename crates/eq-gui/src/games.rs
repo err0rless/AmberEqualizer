@@ -33,9 +33,16 @@ pub struct Game {
     pub program: String,
     /// Id of the preset.
     pub preset: String,
+    /// The sound changes when it starts.
+    #[serde(default = "yes")]
+    pub automatic: bool,
     /// Volumes of programs while it runs.
     #[serde(default, skip_serializing_if = "Volumes::is_empty")]
     pub volumes: Volumes,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Game {
@@ -44,6 +51,7 @@ impl Game {
             name,
             program,
             preset,
+            automatic: true,
             volumes: Volumes::new(),
         }
     }
@@ -137,6 +145,11 @@ impl Games {
         }
     }
 
+    /// Whether the sound changes when this game starts.
+    pub fn follows(&self, game: &Game) -> bool {
+        self.enabled && game.automatic
+    }
+
     /// The game that is running.
     pub fn active(&self) -> Option<&Game> {
         let program = &self.active.as_ref()?.program;
@@ -205,7 +218,7 @@ impl Games {
         let is_running = |game: &&Game| running.iter().any(|program| game.is(program));
         if let Some(active) = &mut self.active {
             let game = self.list.iter().find(|g| g.program == active.program);
-            let game = game.filter(|_| self.enabled);
+            let game = game.filter(|g| self.enabled && g.automatic);
             if let Some(game) = game {
                 if is_running(&game) {
                     *seen = now;
@@ -235,7 +248,7 @@ impl Games {
             return None;
         }
         // One that has lost its preset must not stand in the way of another.
-        let mut games = self.list.iter().filter(is_running);
+        let mut games = self.list.iter().filter(|g| g.automatic && is_running(g));
         let game = games.clone().find(|g| exists(&g.preset));
         let game = game.or_else(|| games.next())?;
         *seen = now;
@@ -337,6 +350,41 @@ mod tests {
         games.enabled = false;
         assert_eq!(at(&mut games, &["Overwatch.exe"], 120.1), back);
         assert_eq!(at(&mut games, &["Overwatch.exe"], 122.0), None);
+    }
+
+    #[test]
+    fn a_game_can_be_left_out() {
+        let mut games = Games::default();
+        let music = Snapshot {
+            profile: Profile::flat(),
+            preset_id: Some("factory.rock".into()),
+        };
+        let in_game = Snapshot {
+            preset_id: Some(FOOTSTEPS.into()),
+            ..music.clone()
+        };
+        let programs = running(&["Overwatch.exe"]);
+        let mut seen = 0.0;
+        let mut at = |games: &mut Games, current: &Snapshot, programs: &[String], now| {
+            games.follow(programs, (current, false), |_| true, &mut seen, now)
+        };
+        games.list[0].automatic = false;
+        assert_eq!(at(&mut games, &music, &programs, 1.0), None);
+        assert!(games.active().is_none());
+        // The other one still counts.
+        let both = running(&["Overwatch.exe", "TslGame.exe"]);
+        let switch = at(&mut games.clone(), &music, &both, 2.0);
+        assert_eq!(switch, Some(Switch::Preset(BATTLE_ROYALE.into())));
+        // Both ways work while it runs.
+        games.list[0].automatic = true;
+        let switch = at(&mut games, &music, &programs, 3.0);
+        assert_eq!(switch, Some(Switch::Preset(FOOTSTEPS.into())));
+        games.list[0].automatic = false;
+        let switch = at(&mut games, &in_game, &programs, 4.0);
+        assert!(matches!(switch, Some(Switch::Back { to, .. }) if to == music));
+
+        let old = r#"{"name": "A", "program": "a.exe", "preset": "factory.fps"}"#;
+        assert!(serde_json::from_str::<Game>(old).unwrap().automatic);
     }
 
     #[test]

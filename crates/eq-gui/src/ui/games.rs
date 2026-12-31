@@ -1,13 +1,14 @@
 //! The page for presets that follow the running game.
 
 use eframe::egui::{
-    Align2, FontId, Rect, RectAlign, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align2, FontId, Rect, RectAlign, RichText, Sense, Ui, WidgetInfo, WidgetType, lerp, pos2, vec2,
 };
 use eq_core::measurement::{Measurement, Strength};
 use eq_core::{Profile, tr};
 
 use super::menus::{self, choice, item, menu, picker};
-use super::page::{caption, cell, column, group, heading, note, row, separator};
+use super::motion::{self, Spring};
+use super::page::{caption, cell, column, filled_group, group, heading, note, row, separator};
 use super::widgets::{
     Emphasis, Icon, button, icon_button, labelled_icon_button, progress, segmented, short_freq,
     signed_db, switch,
@@ -69,9 +70,13 @@ pub fn show(ui: &mut Ui, games: &mut Games, view: &View) -> Option<Action> {
             }
             let mut removed = None;
             for index in 0..games.list.len() {
-                let program = games.list[index].program.clone();
-                group(ui, program, |ui| {
-                    if game(ui, games, index, view, &mut action) {
+                let listed = &games.list[index];
+                let (program, is_on) = (listed.program.clone(), games.follows(listed));
+                let id = ui.id().with(("follows", &program));
+                let on = motion::on(ui.ctx(), id, is_on, Spring::SMOOTH);
+                let fill = theme::CANVAS.lerp_to_gamma(theme::CARD, lerp(0.5..=1.0, on));
+                filled_group(ui, program, fill, |ui| {
+                    if game(ui, games, index, view, on, &mut action) {
                         removed = Some(index);
                     }
                 });
@@ -164,14 +169,19 @@ fn shortened(title: &str) -> String {
     title.chars().take(LONGEST - 1).chain(['…']).collect()
 }
 
-/// Returns whether the game should be removed.
+/// `on` goes to 0 while the sound does not follow the game. Returns whether the game
+/// should be removed.
 fn game(
     ui: &mut Ui,
     games: &mut Games,
     index: usize,
     view: &View,
+    on: f32,
     action: &mut Option<Action>,
 ) -> bool {
+    /// What still can be used, but has no effect at the moment.
+    const FAINT: f32 = 0.42;
+    let follows_any = games.enabled;
     let is_active = games
         .active()
         .is_some_and(|g| g.program == games.list[index].program);
@@ -190,8 +200,25 @@ fn game(
         .font(theme::semibold(15.0))
         .color(color);
     cell(ui, |ui| {
+        let whole = ui.opacity();
+        // Somebody who measures reads all of it.
+        if measured.is_none() {
+            ui.multiply_opacity(lerp(FAINT..=1.0, on));
+        }
         row(ui, title, &game.program, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            ui.scope(|ui| {
+                // The way back stays clear.
+                if follows_any {
+                    ui.set_opacity(whole);
+                }
+                let label = tr!("{} 자동 전환", "Switch for {}", name);
+                switch(ui, &mut game.automatic, &label).on_hover_text(tr(
+                    "이 게임을 켜면 프리셋을 자동으로 바꿉니다",
+                    "Switches to the preset when this game starts",
+                ));
+            });
+            ui.add_space(2.0);
             remove =
                 icon_button(ui, Icon::Trash, &tr!("{} 빼기", "Remove {}", name), true).clicked();
             let label = tr!("{} 소리 측정", "Measure {}", name);
