@@ -24,6 +24,7 @@ The app records the sound of a game and suggests a preset that brings out footst
 - The user chooses a `Strength` in the result. Boosting footsteps in the curve alone hardly helps, because the automatic preamp takes it back. So 'Normal' and 'Strong' raise what is quiet with `Profile::leveling`. The price: other quiet sounds, such as wind, rise as much as the footsteps. In a recording of the PUBG training range, footsteps and gunshots changed by -0.6 and -3.2 dB (gentle), +7.0 and -3.2 dB (normal), +13.9 and -3.2 dB (strong).
 - Don't cut deeper than 6 dB to make shots quieter. Dynamic cuts of 13 dB moved by up to 10 dB within a single shot, and a user heard that at once.
 - `Measurement::change` estimates these numbers for the result. In that recording it was within 0.6 dB.
+- Bands below 100 Hz are never boosted. The ear hardly hears them, and the automatic preamp would lower the footsteps by as much.
 - Bands above 5 kHz stay untouched. They hold the cues that tell front from back and up from down.
 - The equalizer is empty meanwhile (`App::wanted`), because dynamic thresholds refer to the sound before processing.
 - If there is no sound, or footsteps and gunshots can't be told apart, it doesn't make up values but gives the reason as a `Flaw`.

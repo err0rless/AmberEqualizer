@@ -112,6 +112,9 @@ impl Measurement {
         const RANGE_DB: f32 = 20.0;
         const MOST_BOOST: f32 = 5.0;
         const MOST_CUT: f32 = -6.0;
+        /// The ear hardly notices lower sounds, but boosting them would make everything
+        /// else quieter, the steps too.
+        const LOWEST_BOOST: f32 = 100.0;
         /// Of what only the shots have.
         const ONLY_SHOTS: f32 = -6.0;
         let steps = octaves(&self.steps);
@@ -140,9 +143,14 @@ impl Measurement {
         let gains = std::array::from_fn(|i| {
             let special = 0.5 * (advantage[i] - usual);
             let gain = of_steps[i] * special + (1.0 - of_steps[i]) * of_shots[i] * ONLY_SHOTS;
+            let most = if octave(i) < LOWEST_BOOST {
+                0.0
+            } else {
+                MOST_BOOST
+            };
             // Half decibels are as fine as anyone can hear.
             // Adding zero turns -0 into 0.
-            (gain.clamp(MOST_CUT, MOST_BOOST) * 2.0).round() / 2.0 + 0.0
+            (gain.clamp(MOST_CUT, most) * 2.0).round() / 2.0 + 0.0
         });
         let mut profile = Profile {
             leveling: base.leveling.max(strength.leveling()),
@@ -405,6 +413,18 @@ mod tests {
             ..Profile::flat()
         };
         assert_eq!(found.suggest(&base, Strength::Strong).leveling, 1.0);
+    }
+
+    #[test]
+    fn a_rumble_in_the_steps_is_not_raised() {
+        let mut recordings = game(2000.0, 300.0);
+        recordings.steps = mix(&recordings.steps, &bursts(62.0, 0.15, 0.4, 0.1));
+        let found = Measurement::new(&recordings).unwrap();
+        for strength in [Strength::Gentle, Strength::Normal, Strength::Strong] {
+            let suggested = found.suggest(&Profile::flat(), strength);
+            let low = suggested.bands.iter().filter(|b| b.freq < 100.0);
+            assert!(low.into_iter().all(|b| b.gain_db <= 0.0), "{suggested:?}");
+        }
     }
 
     #[test]
