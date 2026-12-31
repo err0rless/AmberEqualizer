@@ -84,7 +84,7 @@ pub fn panel(
         right -= size + 2.0;
     }
     let (rect, bottom) = rect.split_top_bottom_at_y(rect.bottom() - HEADPHONES_HEIGHT);
-    if headphones_row(ui, bottom, headphones) {
+    if headphones_row(ui, bottom, headphones, model.session.enabled) {
         action = Some(Action::Headphones);
     }
     // The scroll bar lies between the rows and the edge.
@@ -98,17 +98,31 @@ pub fn panel(
     action
 }
 
-/// What applies together with every preset. Returns whether it was clicked.
-fn headphones_row(ui: &mut Ui, rect: Rect, headphones: Option<&Correction>) -> bool {
+/// What applies together with every preset. What it does stands out more than the
+/// model, or it would seem to choose the output. Returns whether it was clicked.
+fn headphones_row(
+    ui: &mut Ui,
+    rect: Rect,
+    headphones: Option<&Correction>,
+    is_enabled: bool,
+) -> bool {
     let line = Rect::from_center_size(rect.center_top(), vec2(rect.width() - 24.0, 1.0));
     ui.painter().rect_filled(line, 0.0, theme::LINE);
     let rect = rect.shrink2(vec2(INSET, 7.0));
     let response = ui.interact(rect, Id::new("headphones"), Sense::click());
-    let name = headphones.map_or(tr("모델 선택", "Choose a model"), |h| &h.name);
     let title = tr("헤드폰 보정", "Headphone correction");
+    let off;
+    let note = match headphones {
+        None => tr("모델에 맞춰 소리를 고르게", "Evens out their sound"),
+        Some(h) if h.enabled => &h.name,
+        Some(h) => {
+            off = tr!("꺼짐 · {}", "Off · {}", h.name);
+            &off
+        }
+    };
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(WidgetType::Button, true, title);
-        info.current_text_value = Some(name.into());
+        info.current_text_value = Some(note.into());
         info
     });
     let touch = Touch::of(ui, &response);
@@ -116,7 +130,7 @@ fn headphones_row(ui: &mut Ui, rect: Rect, headphones: Option<&Correction>) -> b
     let veil = theme::FILL.gamma_multiply(touch.hover.max(touch.press));
     ui.painter()
         .rect_filled(rect, CornerRadius::from(round), veil);
-    let is_on = headphones.is_some_and(|h| h.enabled);
+    let is_on = is_enabled && headphones.is_some_and(|h| h.enabled);
     let t = motion::on(ui.ctx(), response.id, is_on, Spring::QUICK);
     let place =
         Rect::from_center_size(pos2(rect.left() + round, rect.center().y), vec2(34.0, 34.0));
@@ -124,30 +138,19 @@ fn headphones_row(ui: &mut Ui, rect: Rect, headphones: Option<&Correction>) -> b
     let fill = theme::FILL.lerp_to_gamma(lit, t);
     ui.painter().circle_filled(place.center(), 17.0, fill);
     let color = theme::MUTED.lerp_to_gamma(theme::ACCENT, t);
-    paint_icon(ui.painter(), place, Icon::Headphones, color);
+    paint_icon(ui.painter(), place, Icon::Correction, color);
     let left = place.right() + 10.0;
-    let arrow =
-        Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(16.0, 16.0));
-    let room = arrow.left() - 4.0 - left;
     let middle = rect.center().y;
-    let font = theme::regular(12.0);
-    let at = pos2(left, middle - 9.0);
-    elided_text(ui, at, room, title, font, theme::MUTED);
-    let is_off = headphones.is_some_and(|h| !h.enabled);
-    let off;
-    let name = if is_off {
-        off = tr!("꺼짐 · {name}", "Off · {name}");
-        &off
-    } else {
-        name
-    };
-    let color = if is_off { theme::MUTED } else { theme::TEXT };
-    let font = theme::semibold(13.5);
-    let is_cut = elided_text(ui, pos2(left, middle + 8.5), room, name, font, color);
+    let arrow = Rect::from_center_size(pos2(rect.right() - 16.0, middle), vec2(16.0, 16.0));
     let hint = theme::FAINT.lerp_to_gamma(theme::TEXT, touch.hover);
     paint_icon(ui.painter(), arrow, Icon::Forward, hint);
+    let room = arrow.left() - 4.0 - left;
+    let at = pos2(left, middle - 8.5);
+    elided_text(ui, at, room, title, theme::semibold(13.5), theme::TEXT);
+    let at = pos2(left, middle + 9.0);
+    let is_cut = elided_text(ui, at, room, note, theme::regular(12.0), theme::MUTED);
     focus_ring(ui, &response, rect.shrink(2.0), round - 2.0);
-    whole_on_hover(response, is_cut, name).clicked()
+    whole_on_hover(response, is_cut, note).clicked()
 }
 
 /// The name of a group.

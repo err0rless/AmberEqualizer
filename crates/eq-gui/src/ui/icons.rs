@@ -32,7 +32,8 @@ pub enum Icon {
     Equalizer,
     Game,
     Gear,
-    Headphones,
+    /// Headphones with a curve between them.
+    Correction,
 }
 
 /// Draws on a grid.
@@ -229,13 +230,18 @@ pub fn paint_sized_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon, 
             pen.dot(10.2, 8.0, 0.95);
             pen.dot(11.8, 6.4, 0.95);
         }
-        Icon::Headphones => {
-            pen.arc((8.0, 8.2), 5.8, 180.0, 360.0);
-            for x in [2.2, 13.8] {
-                pen.line(&[(x, 8.0), (x, 10.0)]);
+        Icon::Correction => {
+            pen.arc((8.0, 7.6), 6.4, 180.0, 360.0);
+            for x in [1.6, 14.4] {
+                pen.line(&[(x, 7.4), (x, 9.4)]);
             }
-            pen.block([1.2, 8.6, 4.6, 13.8], 1.4);
-            pen.block([11.4, 8.6, 14.8, 13.8], 1.4);
+            pen.block([0.6, 8.2, 3.6, 13.6], 1.3);
+            pen.block([12.4, 8.2, 15.4, 13.6], 1.3);
+            let wave = (0..=16).map(|i| {
+                let t = i as f32 / 16.0;
+                (5.2 + 5.6 * t, 10.4 - 2.0 * (t * TAU).sin())
+            });
+            pen.line(&wave.collect::<Vec<_>>());
         }
         Icon::Gear => {
             const TEETH: usize = 8;

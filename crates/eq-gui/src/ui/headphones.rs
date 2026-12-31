@@ -69,8 +69,8 @@ pub fn choose(
     muted(
         ui,
         &tr!(
-            "{}에 연결한 모델을 고르세요. 모델 고유의 치우친 소리를 고르게 맞추고, 어떤 프리셋을 써도 함께 적용됩니다.",
-            "Choose what you listen with on {}. This evens out how the model sounds and works together with every preset.",
+            "헤드폰 모델마다 치우친 소리를 고르게 맞춥니다. {}에 연결한 모델을 고르면 어떤 프리셋을 써도 함께 적용됩니다.",
+            "Evens out how your headphones sound, together with any preset. Choose the model you listen with on {}.",
             device.name
         ),
     );
@@ -130,7 +130,7 @@ fn card(ui: &mut Ui, session: &mut Session, device: &Device) {
     let Some(correction) = session.outputs.headphones_mut(device) else {
         let center = rect.center();
         let icon = center - vec2(0.0, 16.0);
-        paint_sized_icon(ui.painter(), icon, 26.0, Icon::Headphones, theme::FAINT);
+        paint_sized_icon(ui.painter(), icon, 26.0, Icon::Correction, theme::FAINT);
         let words = tr("아직 고른 모델이 없습니다", "No model chosen yet");
         let at = center + vec2(0.0, 20.0);
         let font = theme::regular(13.5);
