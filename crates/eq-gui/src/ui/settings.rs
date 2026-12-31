@@ -21,7 +21,7 @@ use crate::finding::{Finding, Remedy};
 use crate::logo::{Logo, NAME};
 use crate::model::Session;
 use crate::theme;
-use crate::updates::own_version;
+use crate::updates::{Version, own_version};
 
 /// Of a logo to choose.
 pub const LOGO_SIZE: f32 = 60.0;
@@ -50,7 +50,7 @@ pub enum CheckView<'a> {
 
 /// A newer version of the app.
 pub struct Offer<'a> {
-    pub number: u32,
+    pub version: Version,
     /// Bytes to download. Without them the user has to install it by hand.
     pub size: Option<usize>,
     pub step: OfferStep<'a>,
@@ -182,13 +182,13 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
 }
 
 fn update(ui: &mut Ui, offer: &Offer, action: &mut Option<Action>) {
-    let number = offer.number;
+    let version = offer.version;
     let title = match offer.step {
-        OfferStep::Downloading(_) => tr!("v{number} 받는 중", "Downloading v{number}"),
-        OfferStep::Waiting => tr!("v{number} 설치 준비됨", "v{number} is ready"),
+        OfferStep::Downloading(_) => tr!("v{version} 받는 중", "Downloading v{version}"),
+        OfferStep::Waiting => tr!("v{version} 설치 준비됨", "v{version} is ready"),
         OfferStep::New | OfferStep::Failed(_) => tr!(
-            "새 버전이 나왔습니다 (v{number})",
-            "A new version is available (v{number})"
+            "새 버전이 나왔습니다 (v{version})",
+            "A new version is available (v{version})"
         ),
     };
     let text = match (&offer.step, offer.size) {
@@ -284,7 +284,7 @@ fn about(ui: &mut Ui, logo: Logo, view: &View, action: &mut Option<Action>) {
         (Some(offer), _) => tr!(
             "새 버전(v{})을 아래에서 받을 수 있습니다.",
             "v{} is available below.",
-            offer.number
+            offer.version
         ),
         (None, Search::Running) => {
             tr("새 버전을 확인하는 중입니다.", "Looking for a new version.").into()

@@ -1,5 +1,4 @@
-//! The versions of this app: v1, v2 and so on. Finds the latest one, and puts it in the
-//! place of this one.
+//! The versions of this app. Finds the latest one, and puts it in the place of this one.
 //!
 //! 1. [`fetch`] downloads the program, checks who has made it, and saves it next to the
 //!    present one.
@@ -8,6 +7,7 @@
 //! 3. The app closes as usual. Then `main` calls [`restart`], which starts the new version
 //!    and waits for its first picture. If it fails before, the old file comes back.
 
+use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -22,15 +22,38 @@ pub const RESTORED: &str = "--restored";
 const PROGRAM: &str = "amber-eq.exe";
 const SIGNATURE: &str = "amber-eq.exe.sig";
 
+/// Major, minor and patch, as in Semantic Versioning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(pub [u32; 3]);
+
+impl Version {
+    /// Reads three numbers. The first releases only had one: v5 came right before 1.0.6.
+    fn read(text: &str) -> Option<Self> {
+        let numbers: Result<Vec<u32>, _> = text.split('.').map(str::parse).collect();
+        match numbers.ok()?[..] {
+            [major, minor, patch] => Some(Self([major, minor, patch])),
+            [old] => Some(Self([1, 0, old])),
+            _ => None,
+        }
+    }
+}
+
+impl Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
 /// The number of this version.
-pub fn own_version() -> u32 {
-    env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap_or_default()
+pub fn own_version() -> Version {
+    Version::read(env!("CARGO_PKG_VERSION")).expect("cargo wants three numbers")
 }
 
 /// A version that was published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Release {
-    pub number: u32,
+    pub version: Version,
     /// Bytes of the program. Missing if there is no signature: such a version has to be
     /// installed by hand.
     pub size: Option<usize>,
@@ -40,13 +63,13 @@ pub struct Release {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn release(answer: &[u8]) -> Option<Release> {
     let release: serde_json::Value = serde_json::from_slice(answer).ok()?;
-    let number = release["tag_name"].as_str()?.strip_prefix('v')?;
+    let version = release["tag_name"].as_str()?.strip_prefix('v')?;
     let size = |name: &str| {
         let mut files = release["assets"].as_array()?.iter();
         files.find(|file| file["name"] == name)?["size"].as_u64()
     };
     Some(Release {
-        number: number.parse().ok()?,
+        version: Version::read(version)?,
         size: size(SIGNATURE)
             .and(size(PROGRAM))
             .and_then(|size| size.try_into().ok()),
@@ -55,9 +78,9 @@ fn release(answer: &[u8]) -> Option<Release> {
 
 /// What the signature of a version covers. `scripts/sign-release.sh` makes the same text.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn statement(number: u32, hash: &[u8; 32]) -> String {
+fn statement(version: impl Display, hash: &[u8; 32]) -> String {
     let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("AmberEQ v{number}\n{hash}\n")
+    format!("AmberEQ v{version}\n{hash}\n")
 }
 
 /// Where the new and the old version wait next to the program.
@@ -156,7 +179,7 @@ mod windows_part {
     }
 
     fn file(
-        number: u32,
+        version: impl Display,
         name: &str,
         most: usize,
         go_on: impl FnMut(usize) -> bool,
@@ -164,17 +187,17 @@ mod windows_part {
         if let Some(folder) = FOLDER {
             return fs::read(Path::new(folder).join(name));
         }
-        let path = format!("{}{number}/{name}", FILES.1);
+        let path = format!("{}{version}/{name}", FILES.1);
         get((FILES.0, &path), most, go_on)
     }
 
     /// Whether this is the program of that version, made by the owner of the key.
-    fn is_genuine(number: u32, program: &[u8], signature: &[u8]) -> io::Result<bool> {
+    fn is_genuine(version: impl Display, program: &[u8], signature: &[u8]) -> io::Result<bool> {
         let (Ok(signature), Some(key)) = (signature.try_into(), KEY.last_chunk()) else {
             return Ok(false);
         };
         is_signed(
-            statement(number, &sha256(program)?).as_bytes(),
+            statement(version, &sha256(program)?).as_bytes(),
             signature,
             key,
         )
@@ -235,10 +258,10 @@ mod windows_part {
         let new = new_file(program);
         // Nobody should wait for a download that has no place.
         fs::write(&new, []).map_err(not_saved)?;
-        let signature = file(release.number, SIGNATURE, 1 << 10, |_| true);
+        let signature = file(release.version, SIGNATURE, 1 << 10, |_| true);
         let signature = signature.map_err(not_downloaded)?;
         let size = release.size.unwrap_or(LARGEST).clamp(1, LARGEST);
-        let content = file(release.number, PROGRAM, size + 1, |length| {
+        let content = file(release.version, PROGRAM, size + 1, |length| {
             done.store((length as f32 / size as f32).to_bits(), Relaxed);
             !quit.load(Relaxed)
         });
@@ -246,7 +269,7 @@ mod windows_part {
         if quit.load(Relaxed) {
             return Ok(());
         }
-        if !is_genuine(release.number, &content, &signature).map_err(not_downloaded)? {
+        if !is_genuine(release.version, &content, &signature).map_err(not_downloaded)? {
             return Err(tr(
                 "받은 파일이 배포된 파일과 다릅니다. 설치하지 않았습니다.",
                 "The downloaded file isn't the published one. It was not installed.",
@@ -355,7 +378,18 @@ mod windows_part {
         #[test]
         #[ignore = "needs the internet"]
         fn github_knows_the_latest_version() {
-            assert!(latest().is_some_and(|latest| latest.number >= 3));
+            assert!(latest().is_some_and(|latest| latest.version >= Version([1, 0, 5])));
+        }
+
+        /// To be run after each release.
+        #[test]
+        #[ignore = "needs the internet"]
+        fn the_latest_version_can_be_installed() {
+            let release = latest().unwrap();
+            let get = |name| file(release.version, name, LARGEST, |_| true).unwrap();
+            let program = get(PROGRAM);
+            assert_eq!(Some(program.len()), release.size);
+            assert!(is_genuine(release.version, &program, &get(SIGNATURE)).unwrap());
         }
 
         /// The first version without a signature, so it is not accepted either.
@@ -385,21 +419,41 @@ mod tests {
 
     #[test]
     fn a_release_has_a_number_and_a_signed_program() {
-        assert!(own_version() > 0);
+        assert!(own_version() >= Version([1, 0, 5]));
         let read = |files: &str| {
-            let answer = format!(r#"{{"id": 7, "tag_name": "v12", "assets": [{files}]}}"#);
+            let answer = format!(r#"{{"id": 7, "tag_name": "v1.12.0", "assets": [{files}]}}"#);
             release(answer.as_bytes()).unwrap()
         };
         let program = r#"{"name": "amber-eq.exe", "size": 47}"#;
         let signature = r#"{"name": "amber-eq.exe.sig", "size": 64}"#;
         let both = format!("{program}, {signature}");
-        let expected = |size| Release { number: 12, size };
+        let expected = |size| Release {
+            version: Version([1, 12, 0]),
+            size,
+        };
         assert_eq!(read(&both), expected(Some(47)));
         for others in ["", program, signature] {
             assert_eq!(read(others), expected(None));
         }
-        for other in ["", "{}", r#"{"tag_name": "beta"}"#, r#"{"tag_name": 3}"#] {
+        for other in [
+            "",
+            "{}",
+            r#"{"tag_name": "beta"}"#,
+            r#"{"tag_name": 3}"#,
+            r#"{"tag_name": "v1.2"}"#,
+        ] {
             assert_eq!(release(other.as_bytes()), None);
+        }
+    }
+
+    #[test]
+    fn versions_have_an_order() {
+        let read = |text| Version::read(text).unwrap();
+        let sorted = ["4", "5", "1.0.6", "1.0.10", "1.2.0", "1.10.0", "2.0.0"].map(read);
+        assert!(sorted.is_sorted_by(|a, b| a < b));
+        assert_eq!(read("1.0.6").to_string(), "1.0.6");
+        for other in ["", "1.0", "1.0.6.1", "1.0.x", "1.0.6-beta", "1..6"] {
+            assert_eq!(Version::read(other), None);
         }
     }
 
@@ -408,8 +462,8 @@ mod tests {
     fn the_signature_covers_the_number_and_the_content() {
         let mut hash = [0xab; 32];
         hash[0] = 1;
-        let expected = format!("AmberEQ v12\n01{}\n", "ab".repeat(31));
-        assert_eq!(statement(12, &hash), expected);
+        let expected = format!("AmberEQ v1.12.0\n01{}\n", "ab".repeat(31));
+        assert_eq!(statement(Version([1, 12, 0]), &hash), expected);
     }
 
     #[test]

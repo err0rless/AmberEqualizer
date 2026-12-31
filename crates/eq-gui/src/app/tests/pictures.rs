@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::screen::Screen;
-use super::updates::release;
+use super::updates::{LATER, release};
 use super::*;
 use crate::ui::glass::Glass;
 
@@ -33,7 +33,7 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     devices.for_each(|d| d.has_apo = true);
                 }
                 "muted" => b.log.borrow_mut().key_status.is_muted = true,
-                "update" => b.log.borrow_mut().latest_version = Some(release(1000)),
+                "update" => b.log.borrow_mut().latest_version = Some(release(LATER)),
                 // What 'Update' leads to.
                 "fetching" => b.log.borrow_mut().update_done = Some(0.4),
                 "unfetched" => {

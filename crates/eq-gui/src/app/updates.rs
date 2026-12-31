@@ -57,7 +57,7 @@ impl Default for Updates {
 impl Updates {
     /// A version that the user doesn't have yet.
     fn newer(&self) -> Option<Release> {
-        self.latest.filter(|l| l.number > own_version())
+        self.latest.filter(|l| l.version > own_version())
     }
 
     /// What is known about a newer version.
@@ -77,7 +77,7 @@ impl Updates {
     pub(super) fn offer(&self, is_playing: bool, is_heard: bool) -> Option<Offer<'_>> {
         let release = self.newer()?;
         Some(Offer {
-            number: release.number,
+            version: release.version,
             size: release.size,
             step: match &self.step {
                 Step::Idle => OfferStep::New,

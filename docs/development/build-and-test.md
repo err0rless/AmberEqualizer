@@ -46,6 +46,7 @@ The Linux and Windows builds have separate target folders (`target`, `target/win
 | `the_microphone_is_muted` | Muting the default microphone for a moment, also with the key |
 | `the_official_installer` | Downloading Equalizer APO and its checksum. Uses the internet, installs nothing |
 | `github_knows` (in `eq-gui`) | Reading the number of the latest release. Uses the internet |
+| `the_latest_version_can_be_installed` (in `eq-gui`) | Whether the app accepts the file and signature of the latest release. Uses the internet. Run it [after each release](releases.md#steps) |
 | `a_version_can_be_downloaded` (in `eq-gui`) | Downloading v3 (47 MB) from GitHub. Uses the internet |
 | `relay_applies_the_curve` | Relaying. Needs two output devices |
 

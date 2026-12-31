@@ -1,14 +1,23 @@
 //! New versions of the app.
 
 use super::*;
-use crate::updates::{Release, own_version};
+use crate::updates::{Release, Version, own_version};
+
+/// Than any real one.
+pub(super) const LATER: Version = Version([1000, 0, 0]);
 
 /// One that the app can install.
-pub(super) fn release(number: u32) -> Release {
+pub(super) fn release(version: Version) -> Release {
     Release {
-        number,
+        version,
         size: Some(47_428_096),
     }
+}
+
+/// Only the last number is higher.
+fn next_version() -> Version {
+    let [major, minor, patch] = own_version().0;
+    Version([major, minor, patch + 1])
 }
 
 /// The next frame is that much later.
@@ -21,7 +30,7 @@ fn pass(ui: &mut Ui, seconds: usize) {
 /// The settings show a new version.
 fn offered(name: &str, setup: impl FnOnce(&mut DemoBackend)) -> Ui {
     let mut ui = Ui::with(name, |b| {
-        b.log.borrow_mut().latest_version = Some(release(own_version() + 1));
+        b.log.borrow_mut().latest_version = Some(release(next_version()));
         setup(b);
     });
     pass(&mut ui, 60);
@@ -43,10 +52,10 @@ fn a_new_version_is_shown_in_the_settings() {
     let about = format!("AmberEQ v{own}\n최신 버전입니다.");
     ui.harness.get_by_label(&about);
 
-    ui.log.borrow_mut().latest_version = Some(release(own + 1));
+    ui.log.borrow_mut().latest_version = Some(release(next_version()));
     pass(&mut ui, 24 * 3600 + 120);
     assert_eq!(ui.log.borrow().asked_for_version, 2);
-    assert_eq!(ui.app().update(), Some(release(own + 1)));
+    assert_eq!(ui.app().update(), Some(release(next_version())));
     assert!(ui.harness.query_by_label(&about).is_none());
     ui.harness.get_by_label_contains("47MB를 받아");
     ui.click("새로운 점");
@@ -57,7 +66,7 @@ fn a_new_version_is_shown_in_the_settings() {
 fn a_version_without_a_signature_is_installed_by_hand() {
     let mut ui = Ui::with("unsigned", |b| {
         let unsigned = Release {
-            number: 1000,
+            version: LATER,
             size: None,
         };
         b.log.borrow_mut().latest_version = Some(unsigned);
@@ -220,7 +229,7 @@ fn the_version_before_hears_that_the_new_one_works() {
 #[test]
 fn nobody_is_asked_when_it_is_turned_off() {
     let mut ui = Ui::with("no-update", |b| {
-        b.log.borrow_mut().latest_version = Some(release(1000));
+        b.log.borrow_mut().latest_version = Some(release(LATER));
     })
     .tall();
     ui.click("설정");
@@ -229,7 +238,7 @@ fn nobody_is_asked_when_it_is_turned_off() {
     assert_eq!(ui.log.borrow().asked_for_version, 0);
     ui.click("새 버전 확인 사용");
     assert_eq!(ui.log.borrow().asked_for_version, 1);
-    assert_eq!(ui.app().update(), Some(release(1000)));
+    assert_eq!(ui.app().update(), Some(release(LATER)));
 }
 
 #[test]
@@ -246,13 +255,13 @@ fn the_user_can_look_for_a_new_version_at_any_time() {
     ui.log.borrow_mut().latest_version = Some(release(own_version()));
     ui.click("지금 확인");
     ui.harness.get_by_label_contains("최신 버전입니다");
-    ui.log.borrow_mut().latest_version = Some(release(1000));
+    ui.log.borrow_mut().latest_version = Some(release(LATER));
     ui.click("지금 확인");
     ui.harness.get_by_label("업데이트");
     // It still doesn't look by itself.
     pass(&mut ui, 48 * 3600);
     assert_eq!(ui.log.borrow().asked_for_version, 3);
-    assert_eq!(ui.app().update(), Some(release(1000)));
+    assert_eq!(ui.app().update(), Some(release(LATER)));
 }
 
 #[test]
@@ -261,7 +270,7 @@ fn it_tries_again_without_the_internet() {
     pass(&mut ui, 60);
     assert_eq!(ui.log.borrow().asked_for_version, 1);
     assert!(ui.app().toast.is_none());
-    ui.log.borrow_mut().latest_version = Some(release(1000));
+    ui.log.borrow_mut().latest_version = Some(release(LATER));
     pass(&mut ui, 3700);
-    assert_eq!(ui.app().update(), Some(release(1000)));
+    assert_eq!(ui.app().update(), Some(release(LATER)));
 }

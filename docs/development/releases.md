@@ -4,11 +4,15 @@ Publish a release only when the user asks for one. Pushing commits doesn't make 
 
 ## Numbers
 
-- Releases are numbered `v1`, `v2`, `v3` and so on. There are no minor or patch numbers: a small fix gets the next number too.
-- The tag is the number (`v1`), and the title of the release is `AmberEQ v1`.
-- Cargo and the properties of the Windows file need three numbers, so `version` in [Cargo.toml](../../Cargo.toml) is `1.0.0` for v1 and `2.0.0` for v2. The other two stay 0.
+- Releases have three numbers, as in [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. `version` in [Cargo.toml](../../Cargo.toml) and the properties of the Windows file have the same ones.
+  - **Patch:** fixes and small changes to what is there.
+  - **Minor:** something new that the user can do.
+  - **Major:** the user has to do something after the update, or loses something: settings that can't be read anymore, a removed feature, a newer Windows.
+- If the user names a number, take that one.
+- The tag has a `v` in front (`v1.0.6`), and the title of the release is `AmberEQ v1.0.6`. No suffixes like `-beta`: the app can't read them.
+- The first releases were called `v1` to `v5`. The next one is `v1.0.6`, and the app reads the old tags as 1.0.1 to 1.0.5.
 - `VERSION` in [protocol.rs](../../crates/eq-bridge/src/protocol.rs) is not related. It only changes with the layout of the shared memory.
-- Never move or reuse a tag that was pushed, and don't replace the files of a published release. If something is wrong, publish the next number.
+- Never move or reuse a tag that was pushed, and don't replace the files of a published release. If something is wrong, publish the next version.
 
 ## Files
 
@@ -36,9 +40,9 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
 
 ## Steps
 
-`N` is the new number.
+`N` is the new version, such as `1.0.6`.
 
-1. **Version:** Set `version = "N.0.0"` in `Cargo.toml` and run `cargo update --workspace --offline`, which updates `Cargo.lock`.
+1. **Version:** Set `version = "N"` in `Cargo.toml` and run `cargo update --workspace --offline`, which updates `Cargo.lock`.
 2. **Checks:** Everything in [When a change is done](build-and-test.md#when-a-change-is-done), for all crates and on both systems. Then commit as `chore: release vN`, so that the files are built from a clean tree.
 3. **Files:**
 
@@ -51,7 +55,7 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
    ```
 
    `windows-cargo.sh` removes the paths of this computer from the exe. If one of the two commands prints something, don't publish the file. The second one finds a build for [trying out updates](../features/background.md#installing-one).
-4. **Try it:** Start the app with `scripts/windows-dev-run.sh` and look at it. Check that the properties of the exe show the version `N.0.0`. The script builds once more, which can change the file, so run `scripts/sign-release.sh N` again afterwards.
+4. **Try it:** Start the app with `scripts/windows-dev-run.sh` and look at it. Check that the properties of the exe show the version `N`. The script builds once more, which can change the file, so run `scripts/sign-release.sh N` again afterwards.
 5. **Push and tag:**
 
    ```sh
@@ -64,10 +68,12 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
 
    ```sh
    gh release create vN dist/amber-eq.exe dist/amber-eq.exe.sig dist/THIRD-PARTY-LICENSES.txt \
-       --repo err0rless/AmberEqualizer --verify-tag --title "AmberEQ vN" --notes-file NOTES.md
+       --repo err0rless/AmberEqualizer --verify-tag --latest --title "AmberEQ vN" --notes-file NOTES.md
    ```
 
-7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Update an installed older version with the button. From v4 to v5 this worked. The link in the README, `releases/latest`, now leads to the new release.
+   Without `--latest`, GitHub may choose by the number, and `v5` looks higher than `v1.0.6`.
+
+7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Run the test `the_latest_version_can_be_installed` on Windows. Update an installed older version with the button. From v4 to v5 this worked. v5 can't read `v1.0.6`, so the next chance is the release after that. The link in the README, `releases/latest`, now leads to the new release.
 
 ## Notes of a release
 

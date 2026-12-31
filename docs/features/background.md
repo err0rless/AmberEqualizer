@@ -51,13 +51,13 @@ The app asks GitHub about the latest release 10 seconds after the start and then
 - It never downloads or installs a version by itself, only after a click on 'Update'.
 - The requests have only the name of the app in them. Anything else about the user or the PC must stay out. The switch 'Look for new versions' turns it all off, except for 'Check now'.
 - If the question fails, nothing is shown unless the user asked by hand. It asks again after an hour.
-- The number is the major version in `Cargo.toml`, and that of a release is its tag. See [releases.md](../development/releases.md).
+- The own number is `version` in `Cargo.toml`, and that of a release is its tag (`Version`). See [releases.md](../development/releases.md). The old tags `v1` to `v5` count as 1.0.1 to 1.0.5. The apps v4 and v5 can't read a tag like `v1.0.6`, so they never offer it.
 - A release without `amber-eq.exe.sig`, like all up to v3, only gets a link to its page.
 
 ### Installing one
 
 1. **Download:** `fetch` first makes `amber-eq.exe.new` next to the program, to find out whether it can write there. Then it gets the signature and the program into memory. Only what is signed gets into the file.
-2. **Signature:** It covers the number and the SHA-256 (`statement`), so neither a changed file nor an old version with a new number is accepted, whoever controls the release page. The public key is in the app ([signature.rs](../../crates/eq-audio/src/signature.rs)).
+2. **Signature:** It covers the version and the SHA-256 (`statement`), so neither a changed file nor an old version with a new number is accepted, whoever controls the release page. The public key is in the app ([signature.rs](../../crates/eq-audio/src/signature.rs)).
 3. **Waiting:** The app doesn't restart during a game, a measurement or a recording, or while a dialog is open (`is_busy`). The card says so. During a game the update can't be started either. That holds for every game of the list, also without automatic switching (`App::is_playing`).
 4. **Exchange:** The program is renamed to `amber-eq.exe.old`, which Windows allows while it runs, and the new file gets its name. The old file stays until the next update.
 5. **Restart:** The app closes as usual. When everything is saved and `SingleInstance` is free, `restart` starts the new version with `--updated`. If the window couldn't be seen, the new one starts hidden too.
@@ -65,7 +65,7 @@ The app asks GitHub about the latest release 10 seconds after the start and then
 
 Noise removal and relaying stop for the few seconds of the restart. The card warns if they are in use.
 
-**Trying it out:** Build with `RUST_EQ_RELEASES` set to a Windows folder, and the app takes `latest.json` (`{"tag_name": "v900000001", "assets": [{"name": …, "size": …}, …]}`) and the files from there instead of GitHub. Sign them with a number that no release will ever have, and delete them afterwards. The folder is fixed at build time, so that nothing can lead a published app elsewhere. Never publish such a build. Cases to try: a newer version, a program that ends with an error, and a file changed after signing.
+**Trying it out:** Build with `RUST_EQ_RELEASES` set to a Windows folder, and the app takes `latest.json` (`{"tag_name": "v900000.0.1", "assets": [{"name": …, "size": …}, …]}`) and the files from there instead of GitHub. Sign them with a number that no release will ever have, and delete them afterwards. The folder is fixed at build time, so that nothing can lead a published app elsewhere. Never publish such a build. Cases to try: a newer version, a program that ends with an error, and a file changed after signing.
 
 ## Language
 
