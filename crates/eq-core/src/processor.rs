@@ -54,7 +54,7 @@ impl Processor {
 
     /// Delay in frames added by the processor.
     pub fn latency(&self) -> usize {
-        self.limiter.latency()
+        self.leveler.latency() + self.limiter.latency()
     }
 
     pub fn set_profile(&mut self, profile: &Profile) {

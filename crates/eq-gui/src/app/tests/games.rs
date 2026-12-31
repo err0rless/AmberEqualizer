@@ -136,7 +136,7 @@ fn a_game_can_be_measured() {
         bands.iter().find(|b| b.freq == freq).unwrap().gain_db
     };
     assert!(gain(2000.0) > gain(250.0));
-    assert_eq!(model.session.profile.leveling, 0.7);
+    assert_eq!(model.session.profile.leveling, 0.95);
 
     // Afterwards the usual sound is back.
     run_programs(&mut ui, &[]);

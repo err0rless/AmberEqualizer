@@ -429,12 +429,11 @@ fn result(
 
 /// The gains of all bands.
 fn chart(ui: &mut Ui, profile: &Profile) {
-    /// Has room for the strongest suggestion, so that nothing moves.
-    const HEIGHT: f32 = 128.0;
-    const DB: f32 = 3.9;
+    const HEIGHT: f32 = 112.0;
+    const DB: f32 = 4.5;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let painter = ui.painter();
-    let zero = rect.top() + 36.0;
+    let zero = rect.top() + 44.0;
     let slot = rect.width() / profile.bands.len() as f32;
     let font = FontId::proportional(12.0);
     painter.hline(rect.x_range(), zero, (1.0, theme::LINE));

@@ -19,7 +19,7 @@ With a `Band::threshold_db`, the gain changes with the level of the sound around
 
 ## Boosting quiet sounds
 
-[leveler.rs](../../crates/eq-core/src/leveler.rs) boosts sounds below about -12 dB and leaves loud ones as they are. The boost is largest at -40 dB. Below -60 dB it shrinks again, because such sounds are taken for noise. The gain needs time to come down when a loud sound starts, so a `Limiter` always follows.
+[leveler.rs](../../crates/eq-core/src/leveler.rs) boosts sounds below about -12 dB and leaves loud ones as they are. The boost is largest at -40 dB. Below -60 dB it shrinks again, because such sounds are taken for noise. It delays the sound by 1.5 ms, so that the gain is already down when a loud sound starts. Otherwise gunshots begin with a click. The first peak can still be raised slightly, so a `Limiter` always follows.
 
 ## Presets
 
