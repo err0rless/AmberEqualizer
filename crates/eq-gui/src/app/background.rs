@@ -18,7 +18,7 @@ impl App {
 
     /// Closing a running relay silences the listening device, and others would
     /// suddenly hear the unfiltered microphone.
-    fn is_needed(&self) -> bool {
+    pub(super) fn is_needed(&self) -> bool {
         self.status.state == State::Relaying || self.mic.status.streams > 0
     }
 

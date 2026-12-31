@@ -32,7 +32,7 @@ pub struct Task {
 
 impl Task {
     /// `run` has to end soon after its argument becomes true.
-    pub(crate) fn start(
+    pub fn start(
         name: &str,
         run: impl FnOnce(&AtomicBool) -> Result<(), String> + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -61,7 +61,7 @@ impl Task {
     }
 
     /// Stops it like dropping does, but does not wait until it has ended.
-    pub(crate) fn abandon(mut self) {
+    pub fn abandon(mut self) {
         self.thread = None;
     }
 }

@@ -15,9 +15,24 @@ Publish a release only when the user asks for one. Pushing commits doesn't make 
 | File | Contents |
 | --- | --- |
 | `amber-eq.exe` | The app, with the plugin inside. Keep the name: automatic start and existing shortcuts point to it. Until v2 it was `rust-eq.exe` ([what happens to those](../features/background.md#starting)) |
+| `amber-eq.exe.sig` | The signature, 64 bytes. Without it, installed apps don't offer to install the version. Written by [sign-release.sh](../../scripts/sign-release.sh) |
 | `THIRD-PARTY-LICENSES.txt` | The licenses of all Rust crates in the app, which have to be passed on with it. Written by [licenses.py](../../scripts/licenses.py) |
 
-The exe isn't signed, so Windows may warn before the first start. The README says so.
+The exe has no certificate for Windows, so Windows may warn before the first start. The README says so.
+
+## The key
+
+[Updates](../features/background.md#new-versions) are only installed if they are signed with the private key that belongs to [release-key.der](../../crates/eq-gui/assets/release-key.der).
+
+- The private key is `~/.config/amber-eq/release-key.pem` on the computer of the owner, or `AMBER_EQ_KEY`. It must never get into the repository, a release, a log or a chat. Whoever has it can make updates that every installed app accepts.
+- If it is lost, installed apps can't be updated by the button anymore. Then make a new key as below, and tell the users in the notes to download the next version by hand. If someone else may have it, do the same at once.
+
+  ```sh
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out release-key.pem
+  openssl pkey -in release-key.pem -pubout -outform DER -out crates/eq-gui/assets/release-key.der
+  ```
+
+- Only sign files that are published. A signature stays valid forever.
 
 ## Steps
 
@@ -30,10 +45,12 @@ The exe isn't signed, so Windows may warn before the first start. The README say
    ```sh
    scripts/build-windows.sh
    scripts/licenses.py
-   strings dist/amber-eq.exe | grep -F "$HOME"     # must print nothing
+   strings dist/amber-eq.exe | grep -F "$HOME"             # must print nothing
+   strings dist/amber-eq.exe | grep -F 'rust-eq-dev'       # must print nothing
+   scripts/sign-release.sh N
    ```
 
-   `windows-cargo.sh` removes the paths of this computer from the exe. If the last command prints something, don't publish the file.
+   `windows-cargo.sh` removes the paths of this computer from the exe. If one of the two commands prints something, don't publish the file. The second one finds a build for [trying out updates](../features/background.md#installing-one).
 4. **Try it:** Start the app with `scripts/windows-dev-run.sh` and look at it. Check that the properties of the exe show the version `N.0.0`.
 5. **Push and tag:**
 
@@ -46,11 +63,11 @@ The exe isn't signed, so Windows may warn before the first start. The README say
 6. **Release:** Write the notes to a file and publish. `gh` needs `gh auth login` once.
 
    ```sh
-   gh release create vN dist/amber-eq.exe dist/THIRD-PARTY-LICENSES.txt \
+   gh release create vN dist/amber-eq.exe dist/amber-eq.exe.sig dist/THIRD-PARTY-LICENSES.txt \
        --repo err0rless/AmberEqualizer --verify-tag --title "AmberEQ vN" --notes-file NOTES.md
    ```
 
-7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. The link in the README, `releases/latest`, now leads to the new release.
+7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Update an installed older version with the button. The link in the README, `releases/latest`, now leads to the new release.
 
 ## Notes of a release
 

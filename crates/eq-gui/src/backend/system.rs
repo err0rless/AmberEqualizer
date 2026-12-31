@@ -5,6 +5,7 @@ use crate::logo::Logo;
 use crate::platform::{self, MainWindow, MenuWindow, shell_open};
 use crate::shortcut;
 use crate::tray::Tray;
+use crate::updates;
 use crate::voice::Live;
 use eq_audio::{Engine, HotKeys, MicEngine, Mixer, Task, apo::Apo};
 use eq_core::{Band, tr};
@@ -196,16 +197,32 @@ impl Backend for SystemBackend {
     }
 
     fn open_releases(&self) -> io::Result<()> {
-        shell_open(crate::updates::PAGE)
+        shell_open(updates::PAGE)
     }
 
-    fn ask_for_version(&self) -> Receiver<Option<u32>> {
+    fn ask_for_version(&self) -> Receiver<Option<Release>> {
         let (sender, receiver) = mpsc::channel();
         // Without a thread the sender is gone, which means no answer.
         let _ = std::thread::Builder::new()
             .name("eq-version".into())
-            .spawn(move || sender.send(crate::updates::latest_version()));
+            .spawn(move || sender.send(updates::latest()));
         receiver
+    }
+
+    fn fetch_update(&mut self, release: Release) -> io::Result<Box<dyn Update>> {
+        Ok(Box::new(updates::fetch(release)?))
+    }
+
+    fn install_update(&mut self, in_background: bool) -> io::Result<()> {
+        updates::install(in_background)
+    }
+
+    fn discard_update(&mut self) {
+        updates::discard();
+    }
+
+    fn confirm_start(&mut self) {
+        updates::confirm_start();
     }
 
     fn open_sound_settings(&self) -> io::Result<()> {

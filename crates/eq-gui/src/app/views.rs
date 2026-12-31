@@ -348,12 +348,14 @@ impl App {
 
     pub(super) fn settings_view(&mut self, ui: &mut Ui) {
         self.paint_logos(ui.ctx());
+        let is_playing = self.model.session.games.active().is_some();
+        let is_heard = self.is_needed();
         let view = settings::View {
             logos: &self.logos,
             autostart: self.autostart,
             keys: &self.keys.status,
             devices: &self.devices,
-            update: self.update(),
+            offer: self.updates.offer(is_playing, is_heard),
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
                 Check::Running(..) => settings::CheckView::Running,
@@ -378,7 +380,9 @@ impl App {
                     .take_if(|m| matches!(m.view(), crate::measuring::View::Failed(_)));
             }
             Some(settings::Action::Key(shortcut, key)) => self.set_key(ui.ctx(), shortcut, key),
-            Some(settings::Action::Update) => {
+            Some(settings::Action::Update) => self.start_update(),
+            Some(settings::Action::CancelUpdate) => self.cancel_update(),
+            Some(settings::Action::Releases) => {
                 let result = self.backend.open_releases();
                 self.report(
                     ui.ctx(),

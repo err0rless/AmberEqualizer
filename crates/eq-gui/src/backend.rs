@@ -15,6 +15,7 @@ use eq_core::Profile;
 use eq_voice::VoiceConfig;
 
 use crate::logo::Logo;
+use crate::updates::Release;
 use crate::voice::VoiceStatus;
 
 /// Receives 48 kHz audio on another thread until it returns false.
@@ -30,6 +31,12 @@ pub trait Job {
 /// Equalizer APO is being installed. Dropping it stops the download.
 pub trait Installation: Job {
     fn step(&self) -> InstallStep;
+}
+
+/// A new version of this app is being downloaded. Dropping it stops that.
+pub trait Update: Job {
+    /// The finished part, from 0 to 1.
+    fn done(&self) -> f32;
 }
 
 /// From the icon in the notification area and its menu.
@@ -102,9 +109,18 @@ pub trait Backend {
     fn open_apo_website(&self) -> io::Result<()>;
     /// Where a newer version of this app can be downloaded.
     fn open_releases(&self) -> io::Result<()>;
-    /// Asks for the number of the latest version of this app. The answer has none if that
-    /// was not possible.
-    fn ask_for_version(&self) -> Receiver<Option<u32>>;
+    /// Asks for the latest version of this app. The answer is empty if that was not
+    /// possible.
+    fn ask_for_version(&self) -> Receiver<Option<Release>>;
+    /// Downloads a version and checks that it is genuine.
+    fn fetch_update(&mut self, release: Release) -> io::Result<Box<dyn Update>>;
+    /// Puts the downloaded version in the place of this one. It starts once the app has
+    /// closed.
+    fn install_update(&mut self, in_background: bool) -> io::Result<()>;
+    /// Deletes the downloaded version.
+    fn discard_update(&mut self);
+    /// Tells the version that has started this one that it works.
+    fn confirm_start(&mut self);
     fn open_sound_settings(&self) -> io::Result<()>;
     /// Makes the output or microphone with this endpoint id the default of Windows.
     fn set_default_device(&mut self, id: &str) -> io::Result<()>;

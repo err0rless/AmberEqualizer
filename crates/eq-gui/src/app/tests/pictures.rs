@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::screen::Screen;
+use super::updates::release;
 use super::*;
 use crate::ui::glass::Glass;
 
@@ -32,7 +33,13 @@ fn system(words: &str) -> impl FnOnce(&mut DemoBackend) + use<'_> {
                     devices.for_each(|d| d.has_apo = true);
                 }
                 "muted" => b.log.borrow_mut().key_status.is_muted = true,
-                "update" => b.log.borrow_mut().latest_version = Some(1000),
+                "update" => b.log.borrow_mut().latest_version = Some(release(1000)),
+                // What 'Update' leads to.
+                "fetching" => b.log.borrow_mut().update_done = Some(0.4),
+                "unfetched" => {
+                    let problem = "새 버전을 받지 못했습니다: HTTP 404";
+                    b.log.borrow_mut().update_error = Some(problem.into());
+                }
                 "missing" => b.apo_installed = false,
                 // These show once 'Install' was clicked.
                 "downloading" => {

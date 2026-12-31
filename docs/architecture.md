@@ -45,6 +45,7 @@ eq-gui ──┬─► eq-audio ──► eq-bridge ──► eq-core
 | `eq-devices` | [engine.rs](../crates/eq-audio/src/engine.rs) | Looks for devices every second |
 | `eq-record`, `eq-program`, `eq-player` | [sync.rs](../crates/eq-audio/src/sync.rs) (`Task`) | Record the microphone or a program, and play sounds of the app. They only exist meanwhile |
 | `eq-install` | [installer.rs](../crates/eq-audio/src/installer.rs) | Downloads and runs the installer of Equalizer APO. Only exists meanwhile |
+| `eq-update` | [updates.rs](../crates/eq-gui/src/updates.rs) | Downloads and checks a new version of the app. Only exists meanwhile |
 | Voice helper | [helper.rs](../crates/eq-voice/src/helper.rs) | Work that would block the audio thread, such as preparing an enrollment or comparing voices |
 
 The real-time path (`Processor::process`, `process` in the plugin, `VoiceProcessor::process`) never waits for another thread and never reads or writes files.
@@ -87,6 +88,7 @@ While the window is hidden, everything except `draw` runs. Never put work into `
 | `RUST_EQ_DATA` | Another settings folder, and an instance separate from the installed app |
 | `RUST_EQ_APO_CONFIG` | Another config folder for APO. Required for tests, to leave the real settings alone |
 | `RUST_EQ_BRIDGE` | Path of the plugin DLL to put into the exe at build time |
+| `RUST_EQ_RELEASES` | At build time: a folder to take new versions from, [for trying out updates](features/background.md#installing-one) |
 | `RUST_EQ_PLUGIN`, `RUST_EQ_BRIDGE_TEST` | For hardware tests. Set by `windows-hardware-test.sh` |
 
 Stay compatible with saved JSON. New fields need `#[serde(default)]`, and a file that couldn't be read is never overwritten ([storage.rs](../crates/eq-core/src/storage.rs), `Model::unread`).

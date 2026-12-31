@@ -36,6 +36,8 @@ pub mod programs;
 #[cfg(any(windows, test))]
 mod rates;
 #[cfg(windows)]
+pub mod signature;
+#[cfg(windows)]
 mod sync;
 #[cfg(windows)]
 mod wasapi;

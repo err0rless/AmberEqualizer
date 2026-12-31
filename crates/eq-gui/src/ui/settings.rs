@@ -2,20 +2,20 @@
 
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Rect, Sense, Shape, TextureHandle, Ui, Vec2, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align2, Color32, CornerRadius, Label, Rect, RichText, Sense, Shape, TextureHandle, Ui, Vec2,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_audio::{Device, HotKey, KeyStatus, Shortcut};
 use eq_core::{Language, language, tr};
 
 use super::motion::{self, Spring};
 use super::page::{
-    caption, cell, column, findings, footnote, group, heading, separator, switch_row,
+    caption, cell, column, findings, footnote, group, heading, note, separator, switch_row,
 };
 use super::shortcuts;
 use super::widgets::{
-    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, segmented, spinner,
-    text,
+    Emphasis, Icon, Touch, button, elided_text, focus_ring, paint_sized_icon, progress, segmented,
+    spinner, text,
 };
 use crate::finding::{Finding, Remedy};
 use crate::logo::Logo;
@@ -32,8 +32,11 @@ pub enum Action {
     Autostart(bool),
     Key(Shortcut, Option<HotKey>),
     Language(Language),
-    /// Opens the page with the new version.
+    /// Installs the new version.
     Update,
+    CancelUpdate,
+    /// Opens the page with the new version.
+    Releases,
     Credits,
 }
 
@@ -43,14 +46,34 @@ pub enum CheckView<'a> {
     Done(&'a [Finding]),
 }
 
+/// A newer version of the app.
+pub struct Offer<'a> {
+    pub number: u32,
+    /// Bytes to download. Without them the user has to install it by hand.
+    pub size: Option<usize>,
+    pub step: OfferStep<'a>,
+    /// A game is running.
+    pub is_playing: bool,
+    /// Someone would notice the restart.
+    pub is_heard: bool,
+}
+
+pub enum OfferStep<'a> {
+    New,
+    /// The finished part, from 0 to 1.
+    Downloading(f32),
+    /// Until the user has finished something.
+    Waiting,
+    Failed(&'a str),
+}
+
 pub struct View<'a> {
     pub autostart: bool,
     pub keys: &'a KeyStatus,
     /// To switch between.
     pub devices: &'a [Device],
     pub check: CheckView<'a>,
-    /// The number of a newer version.
-    pub update: Option<u32>,
+    pub offer: Option<Offer<'a>>,
     pub logos: &'a [(Logo, TextureHandle)],
 }
 
@@ -61,9 +84,9 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         tr("설정", "Settings"),
         |_| {},
         |ui| {
-            if let Some(number) = view.update {
+            if let Some(offer) = &view.offer {
                 group(ui, "update", |ui| {
-                    cell(ui, |ui| update(ui, number, &mut action));
+                    cell(ui, |ui| update(ui, offer, &mut action));
                 });
             }
             group(ui, "check", |ui| check(ui, view, &mut action));
@@ -144,21 +167,100 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
     action
 }
 
-fn update(ui: &mut Ui, number: u32, action: &mut Option<Action>) {
-    let title = tr!(
-        "새 버전이 나왔습니다 (v{number})",
-        "A new version is available (v{number})"
-    );
-    let text = tr(
-        "앱을 종료하고 지금 쓰는 파일을 새 파일로 바꾸세요. 설정은 그대로 남습니다.",
-        "Quit the app and replace its file with the new one. Your settings stay.",
-    );
-    heading(ui, &title, text, |ui| {
-        let label = tr("받으러 가기", "Get it");
-        if button(ui, label, Emphasis::Primary, true).clicked() {
-            *action = Some(Action::Update);
+fn update(ui: &mut Ui, offer: &Offer, action: &mut Option<Action>) {
+    let number = offer.number;
+    let title = match offer.step {
+        OfferStep::Downloading(_) => tr!("v{number} 받는 중", "Downloading v{number}"),
+        OfferStep::Waiting => tr!("v{number} 설치 준비됨", "v{number} is ready"),
+        OfferStep::New | OfferStep::Failed(_) => tr!(
+            "새 버전이 나왔습니다 (v{number})",
+            "A new version is available (v{number})"
+        ),
+    };
+    let text = match (&offer.step, offer.size) {
+        (OfferStep::Downloading(_), _) => tr(
+            "다 받으면 앱을 닫고 새 버전으로 다시 켭니다.",
+            "The app then closes and starts again as the new version.",
+        )
+        .into(),
+        (OfferStep::Waiting, _) if offer.is_playing => tr(
+            "게임이 끝나면 앱을 다시 켭니다.",
+            "The app restarts after the game.",
+        )
+        .into(),
+        (OfferStep::Waiting, _) => tr(
+            "하던 일이 끝나면 앱을 다시 켭니다.",
+            "The app restarts when you are done.",
+        )
+        .into(),
+        (_, None) => tr(
+            "앱을 종료하고 지금 쓰는 파일을 새 파일로 바꾸세요. 설정은 그대로 남습니다.",
+            "Quit the app and replace its file with the new one. Your settings stay.",
+        )
+        .into(),
+        (_, Some(_)) if offer.is_playing => tr(
+            "게임이 끝난 뒤에 업데이트할 수 있습니다.",
+            "You can update after the game.",
+        )
+        .into(),
+        (_, Some(size)) => {
+            let size = ((size + 500_000) / 1_000_000).max(1);
+            tr!(
+                "{size}MB를 받아 바꾸고 앱을 다시 켭니다. 설정은 그대로 남습니다.",
+                "Downloads {size} MB and restarts the app. Your settings stay."
+            )
+        }
+    };
+    heading(ui, &title, &text, |ui| match offer.step {
+        OfferStep::Downloading(_) | OfferStep::Waiting => {
+            if button(ui, tr("취소", "Cancel"), Emphasis::Normal, true).clicked() {
+                *action = Some(Action::CancelUpdate);
+            }
+        }
+        OfferStep::New | OfferStep::Failed(_) if offer.size.is_none() => {
+            let label = tr("받으러 가기", "Get it");
+            if button(ui, label, Emphasis::Primary, true).clicked() {
+                *action = Some(Action::Releases);
+            }
+        }
+        OfferStep::New | OfferStep::Failed(_) => {
+            let is_new = matches!(offer.step, OfferStep::New);
+            let (install, page) = if is_new {
+                (tr("업데이트", "Update"), tr("새로운 점", "What's new"))
+            } else {
+                (
+                    tr("다시 시도", "Try again"),
+                    tr("직접 받기", "Get it yourself"),
+                )
+            };
+            if button(ui, install, Emphasis::Primary, !offer.is_playing).clicked() {
+                *action = Some(Action::Update);
+            }
+            if button(ui, page, Emphasis::Normal, true).clicked() {
+                *action = Some(Action::Releases);
+            }
         }
     });
+    let is_near = !matches!(offer.step, OfferStep::Waiting) && offer.size.is_some();
+    match offer.step {
+        OfferStep::Downloading(done) => {
+            progress(ui, done, theme::ACCENT);
+        }
+        OfferStep::Failed(problem) => {
+            let problem = RichText::new(problem).color(theme::WARNING).size(13.0);
+            ui.add(Label::new(problem).wrap());
+        }
+        OfferStep::New | OfferStep::Waiting => {}
+    }
+    if is_near && offer.is_heard && !offer.is_playing {
+        note(
+            ui,
+            tr(
+                "지금 소리를 처리하고 있습니다. 다시 켜지는 몇 초 동안 소음이 그대로 들리거나 소리가 끊길 수 있습니다.",
+                "The app is processing sound right now. For a few seconds during the restart, others may hear noise or the sound may stop.",
+            ),
+        );
+    }
 }
 
 fn languages(ui: &mut Ui, action: &mut Option<Action>) {

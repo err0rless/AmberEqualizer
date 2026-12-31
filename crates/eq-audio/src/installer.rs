@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 
 use eq_core::tr;
 use windows::Win32::Foundation::{ERROR_CANCELLED, WAIT_TIMEOUT};
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64};
@@ -25,6 +24,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Owned, PCWSTR, w};
 
+use crate::signature::sha256;
 use crate::sync::{Task, lock};
 use crate::{InstallStep, internet};
 
@@ -170,11 +170,7 @@ fn is_x64() -> bool {
 fn is_genuine(file: &mut File) -> io::Result<bool> {
     let mut content = Vec::new();
     file.read_to_end(&mut content)?;
-    let mut hash = [0; 32];
-    // SAFETY: plain call, the handle is a constant of Windows.
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &content, &mut hash) };
-    status.ok()?;
-    Ok(hash == HASH)
+    Ok(sha256(&content)? == HASH)
 }
 
 /// Runs the installer as administrator and returns its exit code, or `None` if it goes

@@ -19,6 +19,7 @@ mod views;
 mod volume;
 
 pub use tray::menu_window;
+pub use updates::AfterUpdate;
 
 use std::io;
 use std::path::Path;
@@ -382,7 +383,7 @@ impl App {
         self.update_recordings(ctx);
         self.update_keys(ctx);
         self.update_check();
-        self.look_for_updates(ctx);
+        self.follow_updates(ctx);
         self.update_measuring(ctx);
         if !self.visible {
             // Messages wait until someone can see them.

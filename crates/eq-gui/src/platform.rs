@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, ShowWindow,
     SystemParametersInfoW, WM_PAINT, WM_SETICON,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, Owned, PCWSTR, w};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
 
@@ -42,8 +42,8 @@ pub use programs::{look_at, open_programs};
 /// Of the windows that winit makes.
 const WINDOW_CLASS: PCWSTR = w!("Window Class");
 
-/// Held for the lifetime of the process.
-pub struct SingleInstance(#[expect(dead_code)] HANDLE);
+/// Held until the app has ended.
+pub struct SingleInstance(#[expect(dead_code)] Owned<HANDLE>);
 
 impl SingleInstance {
     /// Returns `None` and brings the other window to the front if the app is
@@ -63,7 +63,7 @@ impl SingleInstance {
                 return None;
             };
             if GetLastError() != ERROR_ALREADY_EXISTS {
-                return Some(Self(mutex));
+                return Some(Self(Owned::new(mutex)));
             }
             // A folder window may have our title.
             if let Ok(window) = FindWindowW(WINDOW_CLASS, &HSTRING::from(title)) {

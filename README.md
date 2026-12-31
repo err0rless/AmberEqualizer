@@ -80,6 +80,8 @@ AmberEQ doesn't open game processes or read their memory. Whether a game's publi
 4. Turn on noise removal on the **Mic** page, and turn off noise suppression in Discord. Using both can blur your voice.
 5. Pick a preset on the **Sound** page. If nothing changes, go to **Settings** and press **Check**.
 
+The app tells you on the **Settings** page when there is a new version. From v4 on, it installs it with one click. Up to v3, quit the app and replace the file yourself.
+
 You can also try the equalizer without Equalizer APO by relaying the sound. This needs two output devices and adds a slight delay.
 
 > [!IMPORTANT]

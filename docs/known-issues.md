@@ -13,6 +13,7 @@ These were only covered by automatic tests and the separate instance.
 - Dynamic points inside the real Equalizer APO
 - A sound for each device inside the real Equalizer APO. The conditions were evaluated with the same math library (muparserx).
 - The headphone correction inside the real Equalizer APO, and by ear. The values and the resulting filters were compared with the files of AutoEq.
+- An update through GitHub from start to end, as v4 is the first version that can do it. The download was tested with v3, and the signature, exchange, restart and return to the old version with files from a folder on Windows.
 - Shutting down a real PC. Only the messages of a shutdown were sent.
 - Glass and motion in a real Windows window, the CPU and GPU load meanwhile, and reading the animation setting of Windows. They were drawn and tested on Linux without a window.
 

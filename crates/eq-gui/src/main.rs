@@ -39,7 +39,7 @@ fn main() -> eframe::Result {
     #[cfg(windows)]
     eq_core::set_language(platform::language());
     #[cfg(windows)]
-    let _instance = if is_separate() {
+    let instance = if is_separate() {
         None
     } else {
         match platform::SingleInstance::acquire(logo::NAME) {
@@ -51,6 +51,9 @@ fn main() -> eframe::Result {
             }
         }
     };
+    // What a download has left that did not end.
+    #[cfg(windows)]
+    updates::discard();
     let result = run();
     #[cfg(windows)]
     if let Err(e) = &result {
@@ -59,11 +62,23 @@ fn main() -> eframe::Result {
             &eq_core::tr!("시작하지 못했습니다: {e}", "Couldn't start: {e}"),
         );
     }
+    #[cfg(windows)]
+    {
+        // The next version could not start otherwise.
+        drop(instance);
+        updates::restart();
+    }
     result
 }
 
 fn run() -> eframe::Result {
-    let in_background = std::env::args().any(|arg| arg == MINIMIZED);
+    let has = |argument| std::env::args().any(|arg| arg == argument);
+    let in_background = has(MINIMIZED);
+    let outcome = match (has(updates::UPDATED), has(updates::RESTORED)) {
+        (true, _) => Some(app::AfterUpdate::Updated),
+        (_, true) => Some(app::AfterUpdate::Restored),
+        _ => None,
+    };
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(logo::NAME)
@@ -99,6 +114,9 @@ fn run() -> eframe::Result {
             }
             if in_background {
                 app.start_hidden();
+            }
+            if let Some(outcome) = outcome {
+                app.start_after_update(outcome);
             }
             Ok(Box::new(app))
         }),

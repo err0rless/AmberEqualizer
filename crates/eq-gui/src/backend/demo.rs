@@ -64,8 +64,17 @@ pub struct Log {
     /// Someone has installed Equalizer APO since the start.
     pub apo_appeared: bool,
     /// Of this app, unless there is no internet.
-    pub latest_version: Option<u32>,
+    pub latest_version: Option<Release>,
     pub asked_for_version: usize,
+    /// The finished part of the download, which has ended without one.
+    pub update_done: Option<f32>,
+    /// Why the download will fail.
+    pub update_error: Option<String>,
+    /// Whether the new version starts in the background, once it is installed.
+    pub installed_update: Option<bool>,
+    pub discarded_updates: usize,
+    /// The version before this one knows that it works.
+    pub confirmed_start: bool,
 }
 
 pub struct DemoBackend {
@@ -94,6 +103,24 @@ impl Installation for DemoInstallation {
     fn step(&self) -> InstallStep {
         let step = self.0.borrow().install_step;
         step.unwrap_or(InstallStep::ChoosingDevices)
+    }
+}
+
+struct DemoUpdate(Rc<RefCell<Log>>);
+
+impl Job for DemoUpdate {
+    fn is_finished(&self) -> bool {
+        self.0.borrow().update_done.is_none()
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), String> {
+        self.0.borrow_mut().update_error.take().map_or(Ok(()), Err)
+    }
+}
+
+impl Update for DemoUpdate {
+    fn done(&self) -> f32 {
+        self.0.borrow().update_done.unwrap_or(1.0)
     }
 }
 
@@ -294,12 +321,34 @@ impl Backend for DemoBackend {
         Ok(())
     }
 
-    fn ask_for_version(&self) -> Receiver<Option<u32>> {
+    fn ask_for_version(&self) -> Receiver<Option<Release>> {
         let mut log = self.log.borrow_mut();
         log.asked_for_version += 1;
         let (sender, receiver) = mpsc::channel();
         let _ = sender.send(log.latest_version);
         receiver
+    }
+
+    fn fetch_update(&mut self, _release: Release) -> io::Result<Box<dyn Update>> {
+        self.log.borrow_mut().opened.push("update");
+        Ok(Box::new(DemoUpdate(self.log.clone())))
+    }
+
+    fn install_update(&mut self, in_background: bool) -> io::Result<()> {
+        let mut log = self.log.borrow_mut();
+        if log.broken {
+            return Err(io::Error::other("broken"));
+        }
+        log.installed_update = Some(in_background);
+        Ok(())
+    }
+
+    fn discard_update(&mut self) {
+        self.log.borrow_mut().discarded_updates += 1;
+    }
+
+    fn confirm_start(&mut self) {
+        self.log.borrow_mut().confirmed_start = true;
     }
 
     fn open_sound_settings(&self) -> io::Result<()> {

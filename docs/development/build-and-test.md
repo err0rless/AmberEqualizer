@@ -46,6 +46,7 @@ The Linux and Windows builds have separate target folders (`target`, `target/win
 | `the_microphone_is_muted` | Muting the default microphone for a moment, also with the key |
 | `the_official_installer` | Downloading Equalizer APO and its checksum. Uses the internet, installs nothing |
 | `github_knows` (in `eq-gui`) | Reading the number of the latest release. Uses the internet |
+| `a_version_can_be_downloaded` (in `eq-gui`) | Downloading v3 (47 MB) from GitHub. Uses the internet |
 | `relay_applies_the_curve` | Relaying. Needs two output devices |
 
 ## Looking at the screen
@@ -76,7 +77,7 @@ RUST_EQ_SCRIPT="run 60; shot sound; click Volume; run 4; shot turning; run 60; s
 
 - Actions: `page NAME`, `click NAME`, `hover NAME`, `focus NAME`, `preset NAME`, `menu NAME` (right click), `menu preset NAME`, `move`, `press`, `release`, `drag`, `double` (positions), `wheel`, `key`, `text`, `say TEXT` (shows a message), `gone` (the pointer leaves), `close` (closes the window), `tray` (opens the menu of the tray), `run FRAMES`, `wait MILLISECONDS`, `shot NAME`. Names are what a screen reader reads, in the language of the screen. Only `page` always takes the Korean names: `소리`, `음량`, `마이크`, `게임`, `설정`.
 - `run 60` is enough for all motion to end. Shorter runs show the middle of a transition.
-- `RUST_EQ_SYSTEM` lists states of the system, separated by commas: `apo` (Equalizer APO is active), `missing` (not installed; with `downloading` or `choosing`, that is what 'Install' leads to), `broken` (an error), `muted` (the microphone is muted), `long` (long device names), `english` (in English instead of Korean), `many` (ten output devices), `empty` (no program makes a sound), `call` (during a call), `game` (a game is running).
+- `RUST_EQ_SYSTEM` lists states of the system, separated by commas: `apo` (Equalizer APO is active), `missing` (not installed; with `downloading` or `choosing`, that is what 'Install' leads to), `broken` (an error), `muted` (the microphone is muted), `long` (long device names), `english` (in English instead of Korean), `many` (ten output devices), `empty` (no program makes a sound), `call` (during a call), `game` (a game is running), `update` (there is a new version, which shows after `run 700`; with `fetching` or `unfetched`, that is what 'Update' leads to).
 - `RUST_EQ_SCALE` is the scale, 1.5 by default.
 - `time_for_a_frame` in the same file measures the time to compute a frame. Run it with `--release`.
 
