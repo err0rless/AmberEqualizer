@@ -1,8 +1,8 @@
 //! The bar at the bottom, the sound page and the settings page.
 
 use eframe::egui::{
-    Align, ColorImage, Id, Label, Layout, Order, Rect, RectAlign, RichText, UiBuilder,
-    emath::TSTransform, pos2, vec2,
+    Align, ColorImage, FocusDirection, Id, Label, Layout, Order, Rect, RectAlign, RichText,
+    UiBuilder, emath::TSTransform, pos2, vec2,
 };
 use eq_core::tr;
 
@@ -41,6 +41,7 @@ impl App {
         let window = ui.max_rect();
         let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
         let shapes = || ctx.graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
+        let wanted = self.page_from_keys(&ctx);
         let start = shapes();
         ui.scope(|ui| self.turn_to_page(ui, window));
         let end = shapes();
@@ -50,13 +51,42 @@ impl App {
             glass::capture(ui.painter());
         }
         let before = self.page;
+        self.page = wanted.unwrap_or(before);
         self.bar(ui, window);
         if self.page != before {
+            // It belongs to the page that goes.
+            Popup::close_all(&ctx);
             let picture = Picture::of(&ctx, layer, start..end);
             motion::leave(&ctx, picture);
             let is_further = self.page as u8 > before as u8;
             self.turn = if is_further { 1.0 } else { -1.0 };
         }
+    }
+
+    /// Ctrl with a number opens that page. Ctrl+Tab goes to the next one, and with Shift to
+    /// the previous one.
+    fn page_from_keys(&self, ctx: &Context) -> Option<Page> {
+        const NUMBERS: [Key; 5] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
+        if self.dialog.is_some() {
+            return None;
+        }
+        let pages = pages().map(|(page, ..)| page);
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        let number = NUMBERS
+            .iter()
+            .position(|&key| pressed(Modifiers::COMMAND, key));
+        if number.is_some() {
+            return number.map(|index| pages[index]);
+        }
+        let back = pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab);
+        if !back && !pressed(Modifiers::COMMAND, Key::Tab) {
+            return None;
+        }
+        // To egui it is an ordinary Tab, which moves the focus.
+        ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+        let present = pages.iter().position(|&page| page == self.page)?;
+        let way = if back { pages.len() - 1 } else { 1 };
+        Some(pages[(present + way) % pages.len()])
     }
 
     /// A page that has just been opened comes from the side where its tab is.

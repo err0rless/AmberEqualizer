@@ -97,7 +97,9 @@ pub fn tab_bar<T: Copy + PartialEq>(
             }
         });
         focus_ring(ui, &response, area.shrink(2.0), radius - 2.0);
-        response.on_hover_cursor(CursorIcon::PointingHand);
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("Ctrl+{}", i + 1));
     }
     let Some(selected) = tabs.iter().position(|(value, ..)| value == current) else {
         return;

@@ -52,6 +52,33 @@ fn the_tray_has_a_menu() {
 }
 
 #[test]
+fn ctrl_w_does_the_same_as_the_button_of_the_window() {
+    // Also on another page and with a dialog.
+    let mut ui = Ui::new("ctrl-w");
+    ui.click("설정");
+    ui.app().open(Dialog::Credits);
+    ui.key(Modifiers::NONE, Key::W);
+    assert!(!ui.log.borrow().hidden);
+    ui.key(Modifiers::COMMAND, Key::W);
+    assert!(ui.log.borrow().hidden && !ui.app().closing);
+    assert_eq!(ui.log.borrow().tray_explained, 1);
+
+    let mut ui = Ui::new("ctrl-w-quits");
+    ui.app().model.session.close_to_tray = false;
+    ui.key(Modifiers::COMMAND, Key::W);
+    assert!(ui.app().closing && !ui.log.borrow().hidden);
+
+    // Others would suddenly hear the noise.
+    let mut ui = microphone_page("ctrl-w-asks");
+    ui.app().model.session.close_to_tray = false;
+    ui.app().model.session.microphone.enabled = true;
+    ui.run();
+    ui.key(Modifiers::COMMAND, Key::W);
+    assert!(!ui.app().closing);
+    assert!(matches!(ui.app().dialog, Some(Dialog::ConfirmClose { .. })));
+}
+
+#[test]
 fn closing_the_window_leaves_the_app_running() {
     let mut ui = Ui::new("tray");
     close_window(&mut ui);

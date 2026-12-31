@@ -4,7 +4,18 @@ use super::*;
 
 impl App {
     pub(super) fn handle_close(&mut self, ctx: &Context) {
-        if self.closing || !ctx.input(|i| i.viewport().close_requested()) {
+        if self.closing {
+            return;
+        }
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            // Does the same as the button of the window.
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) {
+                if self.model.session.close_to_tray {
+                    self.hide();
+                } else {
+                    self.ask_to_quit(ctx);
+                }
+            }
             return;
         }
         if self.model.session.close_to_tray {

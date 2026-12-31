@@ -23,6 +23,7 @@ The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../cr
 
 ## Quitting
 
+- **The window:** Its close button and Ctrl+W do the same (`handle_close` in [app/background.rs](../../crates/eq-gui/src/app/background.rs)): the app stays in the tray, or ends if `close_to_tray` is off. Ctrl+W works on every page, also with a dialog open.
 - **From the tray:** Asks first if the app is relaying or processing the microphone.
 - **Shutdown of the PC (`WM_ENDSESSION`):** Sends `EndNow` without asking. Windows ends the process as soon as this message has been handled, so the handler keeps waking the app and waits up to 4 seconds until everything is saved and the volumes are restored. Quitting takes more than one frame; waking the app only once isn't enough while the window is hidden.
 - After a change here, test with the window visible and hidden. The automatic tests don't go through the tray thread or the drawing of Windows.
@@ -34,6 +35,8 @@ The menu isn't one of Windows but a small window of egui ([app/tray.rs](../../cr
 - Up to v2 the file was called `rust-eq.exe`. `adopt_autostart` in [platform.rs](../../crates/eq-gui/src/platform.rs) moves the entry for automatic start to the present file if the old one lies next to it or is gone, and [shortcut.rs](../../crates/eq-gui/src/shortcut.rs) does the same for an icon pinned to the taskbar next to it. Other shortcuts stay with the old file. The app never deletes it.
 
 ## Shortcuts
+
+Inside the window, Ctrl+1 to Ctrl+5 open the pages in the order of the bar, and Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous one, around the end too (`page_from_keys` in [app/views.rs](../../crates/eq-gui/src/app/views.rs)). They do nothing while a dialog is open. egui takes every Tab for a move of the focus, so that is undone. Ctrl+W [closes the window](#quitting).
 
 Four things have a key that works in all programs: muting, noise removal, the equalizer and the output device (`Shortcut`). They are set on the Settings page, the one for muting also on the Mic page.
 

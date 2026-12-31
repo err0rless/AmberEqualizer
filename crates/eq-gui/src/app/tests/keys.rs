@@ -186,3 +186,30 @@ fn users_can_make_their_own_sounds() {
     assert_eq!(ui.app().keys.has_own(), [true, true]);
     assert_ne!(ui.log.borrow().mute_sounds.as_ref().unwrap()[1], bell[1]);
 }
+
+#[test]
+fn pages_open_with_keys() {
+    let mut ui = Ui::new("page-keys");
+    let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    for (modifiers, key, page) in [
+        (Modifiers::COMMAND, Key::Num3, Page::Microphone),
+        (Modifiers::COMMAND, Key::Num5, Page::Settings),
+        (Modifiers::COMMAND, Key::Tab, Page::Sound),
+        (Modifiers::COMMAND, Key::Tab, Page::Volume),
+        (shift, Key::Tab, Page::Sound),
+        (shift, Key::Tab, Page::Settings),
+        (Modifiers::COMMAND, Key::Num4, Page::Games),
+        (Modifiers::COMMAND, Key::Num2, Page::Volume),
+        (Modifiers::NONE, Key::Num1, Page::Volume),
+        (Modifiers::COMMAND, Key::Num1, Page::Sound),
+    ] {
+        ui.key(modifiers, key);
+        assert_eq!(ui.app().page, page);
+        // The focus doesn't move with it.
+        assert_eq!(ui.harness.ctx.memory(|m| m.focused()), None);
+    }
+    ui.app().open(Dialog::Credits);
+    ui.key(Modifiers::COMMAND, Key::Num2);
+    ui.key(Modifiers::COMMAND, Key::Tab);
+    assert_eq!(ui.app().page, Page::Sound);
+}
