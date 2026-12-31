@@ -124,6 +124,7 @@ fn a_game_can_be_measured() {
     ui.run();
     ui.harness
         .get_by_label("발소리를 더 잘 들리게 할 수 있습니다");
+    ui.click("강하게");
     ui.click("저장하고 사용");
     ui.harness.run_steps(200);
     let model = &ui.app().model;
@@ -135,6 +136,7 @@ fn a_game_can_be_measured() {
         bands.iter().find(|b| b.freq == freq).unwrap().gain_db
     };
     assert!(gain(2000.0) > gain(250.0));
+    assert_eq!(model.session.profile.leveling, 0.7);
 
     // Afterwards the usual sound is back.
     run_programs(&mut ui, &[]);

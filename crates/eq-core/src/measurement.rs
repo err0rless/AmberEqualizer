@@ -3,7 +3,7 @@
 use realfft::RealFftPlanner;
 
 use crate::detector::{Detector, level_db};
-use crate::{Band, Profile};
+use crate::{Band, Leveler, Profile};
 
 /// Rate of the recordings in Hz.
 pub const RATE: u32 = 48_000;
@@ -31,6 +31,52 @@ pub enum Flaw {
     NoSteps,
     /// Nothing is louder than the footsteps.
     NoShots,
+}
+
+/// How much a suggestion does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strength {
+    /// Only changes how the sounds are balanced.
+    Gentle,
+    /// Also lowers everything while someone shoots, and raises quiet sounds.
+    #[default]
+    Normal,
+    Strong,
+}
+
+impl Strength {
+    /// How much all of a loud sound is lowered, and at most in an octave, in dB.
+    fn cuts(self) -> (f32, f32) {
+        match self {
+            Self::Gentle => (0.0, -6.0),
+            Self::Normal => (-5.0, -10.0),
+            Self::Strong => (-9.0, -15.0),
+        }
+    }
+
+    /// [`Profile::leveling`]. Boosts would not help here: to keep loud sounds from
+    /// clipping, everything would get quieter by as much.
+    fn leveling(self) -> f32 {
+        match self {
+            Self::Gentle => 0.0,
+            Self::Normal => 0.35,
+            Self::Strong => 0.7,
+        }
+    }
+}
+
+/// What a profile does to the sounds, in dB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Change {
+    pub steps: f32,
+    pub shots: f32,
+}
+
+impl Change {
+    /// By how much the steps get louder compared to the shots.
+    pub fn gain_db(self) -> f32 {
+        self.steps - self.shots
+    }
 }
 
 /// Power per third octave.
@@ -66,14 +112,16 @@ impl Measurement {
         Ok(Self { steps, shots })
     }
 
-    /// A gentle curve that raises what is special about the steps and lowers what
+    /// A curve that raises what is special about the steps and lowers what
     /// only the shots have, as long as it is heard: shots are lowered while someone
-    /// shoots, steps raised while nobody does. The rest is taken from `base`.
-    pub fn suggest(&self, base: &Profile) -> Profile {
+    /// shoots, steps raised while nobody does.
+    pub fn suggest(&self, base: &Profile, strength: Strength) -> Profile {
         /// Below this distance to its loudest octave a sound is not heard there.
         const RANGE_DB: f32 = 20.0;
         const MOST_BOOST: f32 = 5.0;
-        const MOST_CUT: f32 = -6.0;
+        /// Of what only the shots have.
+        const ONLY_SHOTS: f32 = -6.0;
+        let (all, most) = strength.cuts();
         let steps = octaves(&self.steps);
         let shots = octaves(&self.shots);
         // How much each octave matters for a sound, from zero to one. Low sounds
@@ -99,13 +147,15 @@ impl Measurement {
             / sum;
         let gains = std::array::from_fn(|i| {
             let special = 0.5 * (advantage[i] - usual);
-            let gain = of_steps[i] * special + (1.0 - of_steps[i]) * of_shots[i] * MOST_CUT;
+            let gain = of_steps[i] * special + (1.0 - of_steps[i]) * of_shots[i] * ONLY_SHOTS;
+            // Where the shots are only faint, there is nothing to lower.
+            let gain = gain + all * (2.0 * of_shots[i]).min(1.0);
             // Half decibels are as fine as anyone can hear.
             // Adding zero turns -0 into 0.
-            (gain.clamp(MOST_CUT, MOST_BOOST) * 2.0).round() / 2.0 + 0.0
+            (gain.clamp(most, MOST_BOOST) * 2.0).round() / 2.0 + 0.0
         });
         let mut profile = Profile {
-            leveling: base.leveling,
+            leveling: base.leveling.max(strength.leveling()),
             ..Profile::octaves(gains)
         };
         for band in profile.bands.iter_mut().filter(|b| b.is_active()) {
@@ -119,8 +169,11 @@ impl Measurement {
         profile
     }
 
-    /// By how many decibels the steps get louder compared to the shots.
-    pub fn gain_db(&self, profile: &Profile) -> f32 {
+    /// What a profile makes of the sounds, with all that belongs to it.
+    pub fn change(&self, profile: &Profile) -> Change {
+        /// The leveler follows peaks, which are about this far above the average.
+        const PEAKS_DB: f32 = 6.0;
+        let preamp = profile.effective_preamp_db();
         let change = |levels: &Levels| {
             let share = |band: &Band| band.share(measured(band, levels));
             let bands: Vec<_> = profile.bands.iter().map(|b| (b, share(b))).collect();
@@ -128,11 +181,16 @@ impl Measurement {
                 let response =
                     |(band, share): &(&Band, f32)| share * band.response_db(third(i), RATE as f32);
                 let db: f32 = bands.iter().map(response).sum();
-                levels[i] * 10f32.powf(db / 10.0)
+                levels[i] * 10f32.powf((db + preamp) / 10.0)
             });
-            loudness(&changed) - loudness(levels)
+            let raised =
+                Leveler::gain_db(profile.leveling, decibels(changed.iter().sum()) + PEAKS_DB);
+            loudness(&changed) + raised - loudness(levels)
         };
-        change(&self.steps) - change(&self.shots)
+        Change {
+            steps: change(&self.steps),
+            shots: change(&self.shots),
+        }
     }
 }
 
@@ -296,9 +354,8 @@ mod tests {
                 leveling: 0.2,
                 ..Profile::flat()
             };
-            let suggested = found.suggest(&base);
-            assert_eq!(found.gain_db(&base), 0.0);
-            let gain = found.gain_db(&suggested);
+            let suggested = found.suggest(&base, Strength::Gentle);
+            let gain = found.change(&suggested).gain_db() - found.change(&base).gain_db();
             assert!((2.0..12.0).contains(&gain), "{gain} {suggested:?}");
             assert_eq!(suggested.leveling, 0.2);
             let near = |freq: f32| {
@@ -337,9 +394,36 @@ mod tests {
     }
 
     #[test]
+    fn more_strength_does_more() {
+        // As loud as real shots. Faint ones would be raised together with the steps.
+        let mut recordings = game(2000.0, 300.0);
+        recordings.shots.iter_mut().for_each(|x| *x *= 4.0);
+        let found = Measurement::new(&recordings).unwrap();
+        let base = Profile::flat();
+        let [gentle, normal, strong] =
+            [Strength::Gentle, Strength::Normal, Strength::Strong].map(|strength| {
+                let suggested = found.suggest(&base, strength);
+                let (_, most) = strength.cuts();
+                assert!(suggested.bands.iter().all(|b| b.gain_db >= most));
+                found.change(&suggested)
+            });
+        assert!(normal.gain_db() > gentle.gain_db() + 3.0, "{normal:?}");
+        assert!(strong.gain_db() > normal.gain_db() + 1.0, "{strong:?}");
+        assert!(normal.steps > 2.0 && strong.steps > normal.steps + 2.0);
+        assert!(normal.shots < 0.0 && strong.shots < 0.0, "{strong:?}");
+        // More than the suggestion was chosen before.
+        let base = Profile {
+            leveling: 0.9,
+            ..Profile::flat()
+        };
+        assert_eq!(found.suggest(&base, Strength::Strong).leveling, 0.9);
+    }
+
+    #[test]
     fn equal_sounds_need_no_change() {
         let found = Measurement::new(&game(1000.0, 1000.0)).unwrap();
-        let gain = found.gain_db(&found.suggest(&Profile::flat()));
+        let suggested = found.suggest(&Profile::flat(), Strength::Gentle);
+        let gain = found.change(&suggested).gain_db();
         assert!((-0.5..1.5).contains(&gain), "{gain}");
     }
 

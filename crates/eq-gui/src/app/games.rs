@@ -43,6 +43,11 @@ impl App {
                     );
                 }
             }
+            Some(games::Action::ChangeStrength(strength)) => {
+                if let Some(measuring) = &mut self.measuring {
+                    measuring.strength = strength;
+                }
+            }
             Some(games::Action::UseSuggestion(profile)) => self.use_suggestion(ui.ctx(), profile),
             Some(games::Action::Browse) => {
                 if let Some(path) = self.backend.pick_program() {

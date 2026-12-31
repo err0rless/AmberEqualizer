@@ -3,14 +3,14 @@
 use eframe::egui::{
     Align2, FontId, Rect, RectAlign, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
-use eq_core::measurement::Measurement;
+use eq_core::measurement::{Measurement, Strength};
 use eq_core::{Profile, tr};
 
 use super::menus::{self, choice, item, menu, picker};
 use super::page::{caption, cell, column, group, heading, note, row, separator};
 use super::widgets::{
-    Emphasis, Icon, button, icon_button, labelled_icon_button, progress, short_freq, signed_db,
-    switch,
+    Emphasis, Icon, button, icon_button, labelled_icon_button, progress, segmented, short_freq,
+    signed_db, switch,
 };
 use crate::backend::OpenProgram;
 use crate::games::Games;
@@ -26,6 +26,7 @@ pub enum Action {
     OpenMeasuring(String),
     CloseMeasuring,
     Measure,
+    ChangeStrength(Strength),
     UseSuggestion(Profile),
 }
 
@@ -324,7 +325,9 @@ fn measurement(ui: &mut Ui, state: &measuring::View, base: &Profile, action: &mu
                 },
             );
         }
-        measuring::View::Done(measurement) => result(ui, measurement, base, action),
+        measuring::View::Done(measurement, strength) => {
+            result(ui, measurement, *strength, base, action);
+        }
     }
 }
 
@@ -337,12 +340,18 @@ fn start_or_close(ui: &mut Ui, start: &str, action: &mut Option<Action>) {
     }
 }
 
-fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<Action>) {
+fn result(
+    ui: &mut Ui,
+    found: &Measurement,
+    strength: Strength,
+    base: &Profile,
+    action: &mut Option<Action>,
+) {
     /// A smaller difference is not worth a change.
     const CLEARLY_DB: f32 = 1.0;
-    let suggested = found.suggest(base);
-    let (now, then) = (found.gain_db(base), found.gain_db(&suggested));
-    let is_better = then > now + CLEARLY_DB;
+    let suggested = found.suggest(base, strength);
+    let (now, then) = (found.change(base), found.change(&suggested));
+    let is_better = then.gain_db() > now.gain_db() + CLEARLY_DB;
     let title = if is_better {
         tr(
             "발소리를 더 잘 들리게 할 수 있습니다",
@@ -355,10 +364,10 @@ fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<
         )
     };
     let text = tr!(
-        "총소리와 비교한 발소리의 크기 변화: 지금 프리셋 {} dB, 제안 {} dB",
-        "Footsteps compared with gunshots: {} dB with your preset, {} dB with the suggestion",
-        signed_db(now),
-        signed_db(then)
+        "지금 프리셋과 비교하면 발소리 {} dB, 총소리 {} dB",
+        "Footsteps {} dB, gunshots {} dB compared to now",
+        signed_db(then.steps - now.steps),
+        signed_db(then.shots - now.shots)
     );
     heading(ui, title, &text, |ui| {
         let emphasis = if is_better {
@@ -376,23 +385,56 @@ fn result(ui: &mut Ui, found: &Measurement, base: &Profile, action: &mut Option<
             *action = Some(Action::CloseMeasuring);
         }
     });
+    let what = if strength == Strength::Gentle {
+        tr(
+            "큰 총소리만 조금 줄입니다.",
+            "Lowers only loud gunshots a little.",
+        )
+        .to_string()
+    } else {
+        tr!(
+            "총소리를 줄이고 '작은 소리 키우기'를 {:.0}%로 맞춥니다. 바람 소리 등도 커집니다.",
+            "Lowers gunshots and sets 'Boost quiet sounds' to {:.0}%. Wind gets louder too.",
+            100.0 * suggested.leveling
+        )
+    };
+    heading(ui, tr("세기", "Strength"), &what, |ui| {
+        let mut chosen = strength;
+        let options = [
+            (Strength::Gentle, tr("은은하게", "Gentle")),
+            (Strength::Normal, tr("보통", "Normal")),
+            (Strength::Strong, tr("강하게", "Strong")),
+        ];
+        segmented(ui, &mut chosen, &options);
+        if chosen != strength {
+            *action = Some(Action::ChangeStrength(chosen));
+        }
+    });
     chart(ui, &suggested);
     note(
         ui,
         tr(
-            "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다. 내 발소리로 측정한 값이라 멀리 있는 적의 발소리에는 다를 수 있습니다.",
-            "Grey parts are lowered only during loud gunshots, orange ones boosted only when it's quiet. This is based on your own footsteps, so distant enemies may sound different.",
+            "회색은 총소리가 클 때만 줄이고, 주황색은 조용할 때만 키웁니다.",
+            "Grey parts are lowered only during loud gunshots, orange ones boosted only when it's quiet.",
+        ),
+    );
+    note(
+        ui,
+        tr(
+            "내 발소리로 측정한 값이라 멀리 있는 적의 발소리에는 다를 수 있습니다.",
+            "This is based on your own footsteps, so distant enemies may sound different.",
         ),
     );
 }
 
 /// The gains of all bands.
 fn chart(ui: &mut Ui, profile: &Profile) {
-    const HEIGHT: f32 = 112.0;
-    const DB: f32 = 4.5;
+    /// Has room for the strongest suggestion, so that nothing moves.
+    const HEIGHT: f32 = 128.0;
+    const DB: f32 = 3.9;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let painter = ui.painter();
-    let zero = rect.top() + 44.0;
+    let zero = rect.top() + 36.0;
     let slot = rect.width() / profile.bands.len() as f32;
     let font = FontId::proportional(12.0);
     painter.hline(rect.x_range(), zero, (1.0, theme::LINE));

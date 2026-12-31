@@ -6,7 +6,7 @@ Remove an entry once it is fixed. Add new limits together with the reason.
 
 These were only covered by automatic tests and the separate instance.
 
-- Switching, volumes and the results of measuring inside real games (Overwatch, PUBG)
+- Switching and volumes inside real games (Overwatch, PUBG), and the results of measuring in a real match (only tried in the training range of PUBG)
 - The microphone during real Discord calls, and 'Lower during calls'
 - The shortcuts inside real games, and two programs in different audio modes on a microphone that was muted when the second one started
 - Installing Equalizer APO from the app. The download and its checksum were tested on Windows, but not running the installer with `/S` from the app, nor what follows on a PC without Equalizer APO.

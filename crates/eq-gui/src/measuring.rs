@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use eq_core::measurement::{Flaw, Measurement, RATE, Recordings};
+use eq_core::measurement::{Flaw, Measurement, RATE, Recordings, Strength};
 
 use crate::backend::{Backend, Job};
 use crate::lock;
@@ -150,12 +150,14 @@ pub enum View<'a> {
     /// With the share of everything that is done.
     Running(Stage, f32),
     Failed(&'a str),
-    Done(&'a Measurement),
+    Done(&'a Measurement, Strength),
 }
 
 pub struct Measuring {
     /// File of the game.
     pub program: String,
+    /// Of the suggestion.
+    pub strength: Strength,
     phase: Phase,
     /// Tells the player what to do. The end is heard after the recording.
     guide: Option<Box<dyn Job>>,
@@ -165,6 +167,7 @@ impl Measuring {
     pub fn new(program: String) -> Self {
         Self {
             program,
+            strength: Strength::default(),
             phase: Phase::Guide,
             guide: None,
         }
@@ -223,7 +226,7 @@ impl Measuring {
                 View::Running(stage_at(seconds).0, seconds / announcements().1)
             }
             Phase::Failed(problem) => View::Failed(problem),
-            Phase::Done(measurement) => View::Done(measurement),
+            Phase::Done(measurement) => View::Done(measurement, self.strength),
         }
     }
 }

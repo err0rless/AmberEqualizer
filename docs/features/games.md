@@ -20,7 +20,9 @@ The rules are in `Games::follow` in [games.rs](../../crates/eq-gui/src/games.rs)
 The app records the sound of a game and suggests a preset that brings out footsteps.
 
 - Procedure: [measuring.rs](../../crates/eq-gui/src/measuring.rs). After 8 seconds to get ready, beeps ask to stand still for 4 seconds, to run for 8 and to shoot for 8. Nobody has to look at the window.
-- Calculation: [measurement.rs](../../crates/eq-core/src/measurement.rs). It compares the levels of footsteps and gunshots in each band, makes a gentle curve and sets dynamic thresholds for the points that cut and boost.
+- Calculation: [measurement.rs](../../crates/eq-core/src/measurement.rs). It compares the levels of footsteps and gunshots in each band, makes a curve and sets dynamic thresholds for the points that cut and boost.
+- The user chooses a `Strength` in the result. Boosting footsteps in the curve alone hardly helps, because the automatic preamp takes it back. So 'Normal' and 'Strong' lower all bands of the gunshots further and raise what is quiet with `Profile::leveling`. The price: other quiet sounds, such as wind, rise as much as the footsteps, and shots sound duller. In a recording of the PUBG training range, footsteps and gunshots changed by -0.6 and -3.2 dB (gentle), +5.5 and -5.4 dB (normal), +11.0 and -6.9 dB (strong).
+- `Measurement::change` estimates these numbers for the result. In that recording it was within 0.6 dB.
 - Bands above 5 kHz stay untouched. They hold the cues that tell front from back and up from down.
 - The equalizer is empty meanwhile (`App::wanted`), because dynamic thresholds refer to the sound before processing.
 - If there is no sound, or footsteps and gunshots can't be told apart, it doesn't make up values but gives the reason as a `Flaw`.

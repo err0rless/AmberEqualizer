@@ -41,7 +41,7 @@ impl Leveler {
     }
 
     /// Gain in dB for a steady level.
-    fn gain_db(amount: f32, level_db: f32) -> f32 {
+    pub(crate) fn gain_db(amount: f32, level_db: f32) -> f32 {
         let boost = Self::LOUD_DB - level_db.clamp(Self::KNEE_DB, Self::LOUD_DB);
         let audible = (level_db - Self::SILENCE_DB) / (Self::NOISE_DB - Self::SILENCE_DB);
         amount * Self::MAX_SLOPE * boost * audible.clamp(0.0, 1.0)
