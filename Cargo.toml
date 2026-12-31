@@ -4,7 +4,7 @@ members = ["crates/eq-core", "crates/eq-audio", "crates/eq-bridge", "crates/eq-v
 
 [workspace.package]
 # Release v1 is 1.0.0, v2 is 2.0.0: see docs/development/releases.md.
-version = "5.0.0"
+version = "1.0.6"
 edition = "2024"
 license = "MIT"
 # The first version with AVX-512, which eq-voice uses.
