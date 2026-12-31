@@ -2,7 +2,7 @@
 
 ## Two methods (`OutputMethod`)
 
-- **Apo (default):** Needs Equalizer APO and adds no delay. Each device has to be set up once with `DeviceSelector.exe`, which may require a restart.
+- **Apo (default):** Needs Equalizer APO and adds no delay. Each device has to be set up once with `DeviceSelector.exe`, which may require a restart. It looks for Qt in the current folder, so `shell_open` starts it in its own.
 - **Relay:** Captures the default output and plays it on another device, without Equalizer APO. It adds a delay and needs two output devices. If the app is closed, nothing is heard on the device the user listens to, so it asks before quitting.
 
 ## Installing Equalizer APO

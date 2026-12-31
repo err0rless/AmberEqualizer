@@ -114,8 +114,15 @@ pub fn has_animations() -> bool {
     result.is_err() || on.as_bool()
 }
 
-/// Opens a program, a website or a page of the Windows settings.
+/// Opens a program, a website or a page of the Windows settings. A program starts in
+/// its own folder: the tools of Equalizer APO look for their files in the current one.
 pub fn shell_open(target: &str) -> io::Result<()> {
+    let path = Path::new(target);
+    let folder = path.parent().filter(|_| path.is_absolute());
+    let folder = folder.map(HSTRING::from);
+    let folder = folder
+        .as_ref()
+        .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr()));
     let target = HSTRING::from(target);
     // SAFETY: all pointers are valid for the duration of the call.
     let result = unsafe {
@@ -124,7 +131,7 @@ pub fn shell_open(target: &str) -> io::Result<()> {
             w!("open"),
             &target,
             PCWSTR::null(),
-            PCWSTR::null(),
+            folder,
             SW_SHOWNORMAL,
         )
     };
@@ -410,6 +417,25 @@ unsafe fn pixels(bitmap: HBITMAP, [width, height]: [usize; 2]) -> Option<ColorIm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "opens a console window for a moment"]
+    fn a_program_starts_in_its_own_folder() {
+        let folder = std::env::temp_dir().join("amber-eq open test");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        let program = folder.join("tool.cmd");
+        std::fs::write(&program, "@echo off\r\necho here> started\r\n").unwrap();
+        shell_open(&program.to_string_lossy()).unwrap();
+        // The name in the script is relative.
+        let started = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            folder.join("started").exists()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(started);
+    }
 
     #[test]
     fn automatic_start_follows_the_new_name_of_the_file() {
