@@ -3,14 +3,16 @@
 const RED: [f32; 3] = [232.0, 64.0, 56.0];
 
 /// The mark alone, which Windows puts on the button in the taskbar. Square, with RGBA
-/// pixels.
+/// pixels. The place for it is two thirds as wide as the logo, so the dot leaves most
+/// of it free.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn badge(size: usize) -> Vec<u8> {
     let middle = size as f32 / 2.0;
+    let radius = size as f32 * 0.3;
     let pixels = (0..size * size).flat_map(|i| {
         let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
         let distance = (x - middle).hypot(y - middle);
-        let alpha = (middle - distance).clamp(0.0, 1.0);
+        let alpha = (radius - distance + 0.5).clamp(0.0, 1.0);
         let [r, g, b] = RED.map(|value| value as u8);
         [r, g, b, (255.0 * alpha).round() as u8]
     });
@@ -43,13 +45,14 @@ mod tests {
     use crate::logo::Logo;
 
     #[test]
-    fn the_badge_is_round() {
+    fn the_badge_is_a_small_dot() {
         for size in [16, 24, 32] {
             let badge = badge(size);
             let at = |x: usize, y: usize| &badge[(y * size + x) * 4..][..4];
             assert_eq!(at(size / 2, size / 2), [232, 64, 56, 255]);
-            assert_eq!(at(size / 2, 1)[3], 255);
-            assert_eq!((at(0, 0)[3], at(size - 1, size - 1)[3]), (0, 0));
+            assert_eq!(at(size / 2, size / 4)[3], 255);
+            let edges = [(size / 2, 1), (1, size / 2), (size / 5, size / 5)];
+            assert_eq!(edges.map(|(x, y)| at(x, y)[3]), [0; 3]);
         }
     }
 
