@@ -10,7 +10,6 @@ use crate::voice::Live;
 use eq_audio::{Engine, HotKeys, MicEngine, Mixer, Task, apo::Apo};
 use eq_core::{Band, tr};
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
 
 /// Empty in builds without the plugin.
 static PLUGIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/eq_bridge.dll"));
@@ -32,9 +31,6 @@ pub struct SystemBackend {
     title: String,
     /// Whether it shows that the microphone is muted.
     is_marked: bool,
-    /// The same for the button in the taskbar.
-    has_badge: bool,
-    shown_since: Option<Instant>,
 }
 
 impl SystemBackend {
@@ -65,28 +61,7 @@ impl SystemBackend {
             logo: None,
             title: String::new(),
             is_marked: false,
-            has_badge: false,
-            shown_since: None,
         })
-    }
-}
-
-impl SystemBackend {
-    /// Windows needs a moment to make the button of a window that appears, and forgets
-    /// the mark with it.
-    fn update_badge(&mut self) {
-        const MOMENT: Duration = Duration::from_millis(500);
-        if self.window.is_hidden() {
-            self.has_badge = false;
-            self.shown_since = None;
-            return;
-        }
-        let since = *self.shown_since.get_or_insert_with(Instant::now);
-        if self.has_badge != self.is_marked && since.elapsed() >= MOMENT {
-            self.has_badge = self.is_marked;
-            // Only a picture. The tray shows it, too.
-            let _ = self.window.set_badge(self.is_marked);
-        }
     }
 }
 
@@ -379,7 +354,6 @@ impl Backend for SystemBackend {
             self.is_marked = is_muted;
             self.tray.set_logo(self.logo.unwrap_or_default(), is_muted);
         }
-        self.update_badge();
         if self.title != title {
             self.title = title.into();
             self.tray.set_title(title);

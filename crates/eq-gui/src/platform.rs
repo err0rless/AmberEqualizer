@@ -19,9 +19,8 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, HBITMAP, ReleaseDC,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Shell::{ITaskbarList3, ShellExecuteW, TaskbarList};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIcon, DestroyIcon, FindWindowW, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IsIconic,
     IsWindowVisible, MB_ICONERROR, MessageBoxW, PostMessageW, SM_CXICON, SM_CXSMICON,
@@ -254,30 +253,6 @@ impl MainWindow {
                     let _ = DestroyIcon(HICON(old.0 as _));
                 }
             }
-        }
-    }
-
-    /// Puts a red dot on the button in the taskbar, or takes it away. The button is gone
-    /// while the window is hidden, and loses its dot then.
-    pub fn set_badge(self, is_muted: bool) -> windows::core::Result<()> {
-        let words = HSTRING::from(if is_muted {
-            tr("마이크 음소거됨", "Microphone muted")
-        } else {
-            ""
-        });
-        // SAFETY: winit has initialized COM in the thread of the window, which this is.
-        // Windows copies the icon.
-        unsafe {
-            let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
-            list.HrInit()?;
-            if !is_muted {
-                return list.SetOverlayIcon(self.0, HICON::default(), &words);
-            }
-            let size = GetSystemMetrics(SM_CXSMICON).max(16) as usize;
-            let icon = icon_of(mute::badge(size), size)?;
-            let result = list.SetOverlayIcon(self.0, icon, &words);
-            let _ = DestroyIcon(icon);
-            result
         }
     }
 

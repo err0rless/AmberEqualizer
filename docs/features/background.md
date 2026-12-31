@@ -6,7 +6,7 @@
 
 **A hidden window isn't drawn.** eframe only runs the app when its window is drawn, so the tray thread wakes it every 0.5 seconds with `MainWindow::pulse`. `ctx.request_repaint` alone doesn't run the app while the window is hidden.
 
-While the microphone is muted, the icon has a red dot ([mute.rs](../../crates/eq-gui/src/mute.rs)) and its tooltip says so. The button in the taskbar gets the same dot (`MainWindow::set_badge`), also when it is pinned. Windows forgets it when the window is hidden and ignores it until the button exists, so `update_badge` in [backend/system.rs](../../crates/eq-gui/src/backend/system.rs) sets it again half a second after the window has appeared.
+While the microphone is muted, the icon has a red dot ([mute.rs](../../crates/eq-gui/src/mute.rs)) and its tooltip says so. The button in the taskbar has none on purpose: there it looks like an unread message.
 
 ### Menu
 
