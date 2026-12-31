@@ -126,7 +126,12 @@ impl Ui {
                 "tray" => super::command(self, TrayCommand::Menu([0, 0])),
                 "say" => {
                     let ctx = self.harness.ctx.clone();
-                    self.app().notify(&ctx, rest, None);
+                    let (title, detail) = rest.split_once('/').unwrap_or((rest, ""));
+                    let toast = match title.strip_prefix('!') {
+                        Some(problem) => Toast::problem(problem),
+                        None => Toast::done(title),
+                    };
+                    self.app().notify(&ctx, toast.detail(detail));
                 }
                 "text" => self.event(Event::Text(rest.into())),
                 "key" => self.key(Modifiers::NONE, Key::from_name(rest).expect("a key")),

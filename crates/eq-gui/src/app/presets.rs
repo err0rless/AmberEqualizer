@@ -1,14 +1,15 @@
 //! What can be done with presets.
 
-use super::toast::ToastUndo;
+use super::toast::{Toast, ToastUndo};
 use super::*;
+use crate::ui::widgets::Icon;
 
 impl App {
     pub(super) fn save(&mut self, ctx: &Context) {
         if self.model.can_overwrite() {
             let result = self.step(Model::save);
             if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-                self.notify(ctx, tr("저장했습니다", "Saved"), None);
+                self.notify(ctx, Toast::done(tr("저장했습니다", "Saved")));
             }
         } else if self.model.is_modified() {
             self.ask_for_name();
@@ -43,15 +44,12 @@ impl App {
         let game = new
             .game
             .and_then(|program: String| games.assign(&program, &id));
-        let text = match game {
-            Some(game) => tr!(
-                "새 프리셋을 저장하고 {game}에 지정했습니다",
-                "Saved the new preset for {game}"
-            ),
-            None => tr("새 프리셋을 저장했습니다", "Saved the new preset").into(),
-        };
+        let mut toast = Toast::done(tr("새 프리셋을 저장했습니다", "Saved the new preset"));
+        if let Some(game) = game {
+            toast = toast.detail(tr!("{game}에 지정했습니다", "Used for {game}"));
+        }
         if self.report(ctx, tr("저장하지 못했습니다", "Couldn't save"), result) {
-            self.notify(ctx, text, None);
+            self.notify(ctx, toast);
         }
     }
 
@@ -62,14 +60,11 @@ impl App {
                 self.step(|m| m.select_preset(&id));
                 if loses_edits {
                     let undo = ToastUndo::Edit(self.model.revision());
-                    self.notify(
-                        ctx,
-                        tr(
-                            "저장하지 않은 변경을 취소했습니다",
-                            "Discarded unsaved changes",
-                        ),
-                        Some(undo),
+                    let title = tr(
+                        "저장하지 않은 변경을 취소했습니다",
+                        "Discarded unsaved changes",
                     );
+                    self.notify(ctx, Toast::new(Icon::Revert, title).undo(undo));
                 } else {
                     // The way back to a deleted preset stays open.
                     self.toast
@@ -97,18 +92,16 @@ impl App {
             Action::Delete(id) => {
                 let name = self.model.library().get(&id).map(|p| p.name.clone());
                 let name = name.unwrap_or_default();
-                let text = match self.step(|m| m.delete_preset(&id)) {
-                    Ok(()) => tr!(
-                        "'{name}' 프리셋을 삭제했습니다",
-                        "Deleted the preset '{name}'"
-                    ),
+                let title = tr("프리셋을 삭제했습니다", "Deleted the preset");
+                let toast = match self.step(|m| m.delete_preset(&id)) {
+                    Ok(()) => Toast::new(Icon::Trash, title).detail(name),
                     // It is tried again together with the settings.
-                    Err(e) => tr!(
-                        "'{name}' 프리셋을 삭제했지만 아직 파일에 저장하지 못했습니다: {e}",
-                        "Deleted the preset '{name}', but couldn't save that yet: {e}"
-                    ),
+                    Err(e) => Toast::problem(title).detail(tr!(
+                        "아직 파일에 저장하지 못했습니다: {e}",
+                        "Couldn't save that yet: {e}"
+                    )),
                 };
-                self.notify(ctx, text, Some(ToastUndo::Deleted(id)));
+                self.notify(ctx, toast.undo(ToastUndo::Deleted(id)));
             }
         }
     }
@@ -135,22 +128,16 @@ impl App {
         let text = match std::fs::read(path) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) => {
-                return self.notify(
-                    ctx,
-                    tr!("파일을 열지 못했습니다: {e}", "Couldn't open the file: {e}"),
-                    None,
-                );
+                let title = tr("파일을 열지 못했습니다", "Couldn't open the file");
+                return self.notify(ctx, Toast::problem(title).detail(e.to_string()));
             }
         };
         let Some(import) = eq_core::apo::parse(&text) else {
-            return self.notify(
-                ctx,
-                tr(
-                    "파일에 사용할 수 있는 필터가 없습니다",
-                    "The file has no filters that can be used",
-                ),
-                None,
+            let title = tr(
+                "파일에 사용할 수 있는 필터가 없습니다",
+                "The file has no filters that can be used",
             );
+            return self.notify(ctx, Toast::problem(title));
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let count = import.profile.bands.len();
@@ -160,22 +147,23 @@ impl App {
             tr("프리셋을 저장하지 못했습니다", "Couldn't save the preset"),
             result,
         ) {
-            let mut text = tr!("필터 {count}개를 가져왔습니다", "Imported filters: {count}");
+            let title = tr!("필터 {count}개를 가져왔습니다", "Imported filters: {count}");
+            let mut notes = Vec::new();
             if import.skipped > 0 {
-                text += &tr!(
-                    " (지원하지 않는 {}줄 제외)",
-                    " (unsupported lines skipped: {})",
+                notes.push(tr!(
+                    "지원하지 않는 {}줄은 뺐습니다",
+                    "Unsupported lines skipped: {}",
                     import.skipped
-                );
+                ));
             }
             if import.limited > 0 {
-                text += &tr!(
-                    ". 값 {}개는 조절 범위를 넘어 원래와 다르게 들릴 수 있습니다",
-                    ". Values limited to the range here: {}. It may sound different from the original",
+                notes.push(tr!(
+                    "값 {}개는 조절 범위를 넘어 원래와 다르게 들릴 수 있습니다",
+                    "Values limited to the range here: {}. It may sound different from the original",
                     import.limited
-                );
+                ));
             }
-            self.notify(ctx, text, None);
+            self.notify(ctx, Toast::done(title).detail(notes.join("\n")));
         }
     }
 
@@ -192,7 +180,7 @@ impl App {
         if let Some(path) = self.backend.pick_export(&format!("{name}.txt")) {
             let result = std::fs::write(path, text);
             if self.report(ctx, tr("내보내지 못했습니다", "Couldn't export"), result) {
-                self.notify(ctx, tr("내보냈습니다", "Exported"), None);
+                self.notify(ctx, Toast::done(tr("내보냈습니다", "Exported")));
             }
         }
     }

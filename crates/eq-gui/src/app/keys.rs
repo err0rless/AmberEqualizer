@@ -10,6 +10,7 @@ use super::*;
 use crate::backend::Job;
 use crate::lock;
 use crate::sounds::{self, Clip, LONGEST, MuteSound};
+use crate::ui::widgets::Icon;
 
 #[derive(Default)]
 pub(super) struct Keys {
@@ -178,7 +179,8 @@ impl App {
         }
         // Later it would be no news any more.
         if self.visible {
-            self.notify(ctx, tr!("출력 장치: {name}", "Output: {name}"), None);
+            let detail = tr("출력 장치를 바꿨습니다", "Now the output");
+            self.notify(ctx, Toast::new(Icon::Output, name).detail(detail));
         }
         true
     }
@@ -249,17 +251,18 @@ impl App {
         };
         match self.backend.read_sound(&path) {
             Ok(audio) => self.keep_sound(ctx, which, &audio),
-            Err(problem) => self.notify(ctx, problem, None),
+            Err(problem) => self.notify(ctx, Toast::problem(problem)),
         }
     }
 
     fn keep_sound(&mut self, ctx: &Context, which: usize, audio: &[f32]) {
         let Some(clip) = sounds::prepared(audio) else {
-            let text = tr(
-                "소리가 들리지 않습니다. 마이크가 음소거되어 있지 않은지 확인하세요.",
-                "There is nothing to hear. Check that your microphone isn't muted.",
+            let title = tr("소리가 들리지 않습니다", "There is nothing to hear");
+            let detail = tr(
+                "마이크가 음소거되어 있지 않은지 확인하세요",
+                "Check that your microphone isn't muted",
             );
-            return self.notify(ctx, text, None);
+            return self.notify(ctx, Toast::problem(title).detail(detail));
         };
         let result = sounds::save(self.model.dir(), which, &clip);
         let what = tr("소리를 저장하지 못했습니다", "Couldn't save the sound");
@@ -285,7 +288,7 @@ impl App {
                     let audio = std::mem::take(&mut *lock(&audio));
                     self.keep_sound(ctx, which, &audio);
                 }
-                Err(problem) => self.notify(ctx, problem, None),
+                Err(problem) => self.notify(ctx, Toast::problem(problem)),
             }
         }
     }
@@ -295,11 +298,12 @@ impl App {
         let before = self.model.session.set_key(shortcut, key);
         if let (Some(before), Some(key)) = (before, key) {
             let (key, before) = (key.name(), crate::ui::shortcuts::name(before));
-            let text = tr!(
-                "{key} 키를 옮겼습니다. '{before}'에는 이제 단축키가 없습니다.",
-                "Moved the {key} key. '{before}' has no shortcut now."
+            let title = tr!("{key} 키를 옮겼습니다", "Moved the {key} key");
+            let detail = tr!(
+                "'{before}'에는 이제 단축키가 없습니다",
+                "'{before}' has no shortcut now"
             );
-            self.notify(ctx, text, None);
+            self.notify(ctx, Toast::done(title).detail(detail));
         }
     }
 }

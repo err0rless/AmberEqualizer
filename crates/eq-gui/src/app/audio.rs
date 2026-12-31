@@ -7,6 +7,7 @@ use eq_audio::apo::Setup;
 use eq_core::tr;
 
 use super::*;
+use crate::ui::widgets::Icon;
 
 /// With the time until which Windows may take to report it.
 fn chosen_now(ctx: &Context, id: String) -> Chosen {
@@ -41,20 +42,15 @@ impl App {
         let uses_apo = self.model.session.method == OutputMethod::Apo;
         let is_heard = self.model.session.enabled && (device.has_apo || !uses_apo);
         if has_changed && is_heard {
-            let text = if self.model.session.outputs.is_own(&device) {
-                tr!(
-                    "{}에 따로 설정한 소리로 바꿨습니다",
-                    "Switched to the sound of {}",
-                    device.name
+            let detail = if self.model.session.outputs.is_own(&device) {
+                tr(
+                    "이 장치에 따로 설정한 소리로 바꿨습니다",
+                    "Switched to its own sound",
                 )
             } else {
-                tr!(
-                    "{}에 공통 소리를 적용했습니다",
-                    "{} uses the shared sound",
-                    device.name
-                )
+                tr("공통 소리를 적용했습니다", "Uses the shared sound")
             };
-            self.notify(ctx, text, None);
+            self.notify(ctx, Toast::new(Icon::Output, device.name).detail(detail));
         }
     }
 
@@ -104,20 +100,18 @@ impl App {
             return;
         };
         self.model.set_own_sound(&device, &self.devices, on);
-        let text = if on {
-            tr!(
-                "이제부터 바꾸는 소리는 {}에만 적용됩니다",
-                "Changes now apply to {} only",
-                device.name
+        let detail = if on {
+            tr(
+                "이제부터 바꾸는 소리는 이 장치에만 적용됩니다",
+                "Changes now apply to this device only",
             )
         } else {
-            tr!(
-                "{}에도 공통 소리를 적용합니다",
-                "{} uses the shared sound again",
-                device.name
+            tr(
+                "이 장치에도 공통 소리를 적용합니다",
+                "Uses the shared sound again",
             )
         };
-        self.notify(ctx, text, None);
+        self.notify(ctx, Toast::new(Icon::Output, device.name).detail(detail));
     }
 
     /// Brings the audio path in line with the session.
@@ -324,11 +318,12 @@ impl App {
             }
         }
         if let Some(name) = installed {
-            let text = tr!(
-                "{name}에 설정했습니다. 소리에 변화가 없으면 PC를 재부팅하세요.",
-                "Set up on {name}. If nothing changes, restart your PC."
+            let title = tr!("{name}에 설정했습니다", "Set up on {name}");
+            let detail = tr(
+                "소리에 변화가 없으면 PC를 재부팅하세요",
+                "If nothing changes, restart your PC",
             );
-            self.notify(ctx, text, None);
+            self.notify(ctx, Toast::done(title).detail(detail));
         }
     }
 }

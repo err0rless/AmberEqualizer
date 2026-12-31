@@ -224,11 +224,7 @@ impl App {
             dialog_is_new: true,
             dialog_from: None,
             banner: 0.0,
-            toast: (!problems.is_empty()).then(|| Toast {
-                text: problems.join("\n"),
-                undo: None,
-                until: 15.0,
-            }),
+            toast: (!problems.is_empty()).then(|| Toast::problem(problems.join("\n"))),
             closing: false,
             hide_in: None,
             visible: true,

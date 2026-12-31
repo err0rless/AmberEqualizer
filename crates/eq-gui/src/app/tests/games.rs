@@ -214,7 +214,7 @@ fn a_preset_tuned_in_a_game_stays_with_it() {
     ui.click("새 프리셋으로 저장");
     ui.click("저장");
     let own = selected(&mut ui);
-    let text = ui.app().toast.as_ref().unwrap().text.clone();
+    let text = ui.app().toast.as_ref().unwrap().detail.clone();
     assert!(text.contains("오버워치에 지정"), "{text}");
     run_programs(&mut ui, &[]);
     assert_eq!(selected(&mut ui), "factory.rock");

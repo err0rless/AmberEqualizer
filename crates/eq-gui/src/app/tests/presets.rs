@@ -1,6 +1,7 @@
 //! Presets, undo and import.
 
 use super::*;
+use crate::app::toast::ToastUndo;
 
 #[test]
 fn choosing_a_preset_reaches_equalizer_apo() {
@@ -167,4 +168,19 @@ fn a_deletion_is_undone_only_once() {
     ui.key(Modifiers::COMMAND, Key::Z);
     assert!(ui.app().model.library().get(&id).is_some());
     assert!(ui.harness.query_by_label("실행 취소").is_none());
+}
+
+#[test]
+fn a_long_message_leaves_room_for_the_title() {
+    let mut ui = Ui::new("long-message");
+    let ctx = ui.harness.ctx.clone();
+    let name = "아주 긴 이름".repeat(12);
+    let toast = Toast::problem(&name).detail(name.replace(' ', ""));
+    let undo = ToastUndo::Deleted("user.99".into());
+    ui.app().notify(&ctx, toast.undo(undo));
+    ui.run();
+    let message = ui.harness.get_by_label_contains(&name).rect();
+    assert!(message.width() <= 381.0, "{message:?}");
+    let undo = ui.harness.get_by_label("실행 취소").rect();
+    assert!(message.contains_rect(undo), "{message:?} {undo:?}");
 }

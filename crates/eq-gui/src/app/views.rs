@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 use eq_core::tr;
 
-use super::toast::ToastUndo;
+use super::toast::{Toast, ToastUndo};
 use super::*;
 use crate::ui::chrome::{self, End, GAP};
 use crate::ui::glass::{self, Look};
@@ -275,12 +275,9 @@ impl App {
             Some(_) => {
                 let id = self.model.session.preset_id.clone().unwrap_or_default();
                 self.step(|m| m.select_preset(&id));
-                let undo = Some(ToastUndo::Edit(self.model.revision()));
-                self.notify(
-                    &ctx,
-                    tr("변경을 모두 취소했습니다", "Reverted all changes"),
-                    undo,
-                );
+                let undo = ToastUndo::Edit(self.model.revision());
+                let title = tr("변경을 모두 취소했습니다", "Reverted all changes");
+                self.notify(&ctx, Toast::new(Icon::Revert, title).undo(undo));
             }
             None => {}
         }

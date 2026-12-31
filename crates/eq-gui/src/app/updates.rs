@@ -90,17 +90,19 @@ impl App {
         // Problems with the files of the user are more important.
         self.toast.get_or_insert_with(|| {
             let own = own_version();
-            let text = match outcome {
-                AfterUpdate::Updated => tr!("업데이트했습니다 (v{own})", "Updated to v{own}"),
-                AfterUpdate::Restored => tr!(
-                    "새 버전이 시작되지 않아 이전 버전으로 되돌렸습니다 (v{own})",
-                    "The new version didn't start, so v{own} is back"
-                ),
-            };
-            Toast {
-                text,
-                undo: None,
-                until: 15.0,
+            match outcome {
+                AfterUpdate::Updated => {
+                    let title = tr("업데이트했습니다", "Updated");
+                    Toast::done(title).detail(tr!("지금 버전 v{own}", "Now v{own}"))
+                }
+                AfterUpdate::Restored => {
+                    let title = tr(
+                        "새 버전이 시작되지 않았습니다",
+                        "The new version didn't start",
+                    );
+                    Toast::problem(title)
+                        .detail(tr!("이전 버전으로 되돌렸습니다 (v{own})", "v{own} is back"))
+                }
             }
         });
     }

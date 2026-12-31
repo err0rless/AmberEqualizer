@@ -1,10 +1,11 @@
 //! Games: switching to their presets, their page and measuring one.
 
-use super::toast::ToastUndo;
+use super::toast::{Toast, ToastUndo};
 use super::*;
 use crate::games::{FOOTSTEPS, Game};
 use crate::model::GameSwitch;
 use crate::ui::games;
+use crate::ui::widgets::Icon;
 
 /// Time between two looks at the running programs.
 const GAMES_INTERVAL: f64 = 2.0;
@@ -63,12 +64,9 @@ impl App {
     fn add_game(&mut self, ctx: &Context, name: String, program: String) {
         let games = &mut self.model.session.games;
         if let Some(game) = games.find(&program) {
-            let text = tr!(
-                "이미 목록에 있습니다: {}",
-                "Already in the list: {}",
-                game.title()
-            );
-            self.notify(ctx, text, None);
+            let toast = Toast::new(Icon::Game, game.title())
+                .detail(tr("이미 목록에 있습니다", "Already in the list"));
+            self.notify(ctx, toast);
         } else {
             let game = Game::new(name, program, FOOTSTEPS.into());
             games.list.insert(0, game);
@@ -87,28 +85,36 @@ impl App {
         } else {
             Vec::new()
         };
+        let is_left_out = games.active().is_some_and(|g| !games.follows(g));
         if let Some(switch) = self.model.follow_games(&running, now) {
             let name = |name: Option<&str>| name.unwrap_or_default().to_string();
-            let text = match switch {
-                GameSwitch::Started => tr!(
-                    "{}에 맞춰 '{}' 프리셋을 적용했습니다",
-                    "{0} is running: switched to '{1}'",
-                    name(self.model.session.games.active().map(Game::title)),
-                    name(self.model.preset().map(|p| &*p.name)),
-                ),
-                GameSwitch::Ended { lost_edits: false } => tr(
-                    "게임이 끝나 원래 소리로 돌아왔습니다",
-                    "The game has ended. Your sound is back",
-                )
-                .into(),
-                GameSwitch::Ended { lost_edits: true } => tr(
-                    "게임이 끝나 원래 소리로 돌아왔습니다. 저장하지 않은 변경은 취소했습니다",
-                    "The game has ended. Your sound is back, and unsaved changes were discarded",
-                )
-                .into(),
+            let toast = match switch {
+                GameSwitch::Started => {
+                    let game = name(self.model.session.games.active().map(Game::title));
+                    let preset = name(self.model.preset().map(|p| &*p.name));
+                    Toast::new(Icon::Game, tr!("{game} 실행 중", "{game} is running"))
+                        .lit()
+                        .detail(tr!("'{preset}' 프리셋 적용", "Switched to '{preset}'"))
+                }
+                GameSwitch::Ended { lost_edits } => {
+                    let detail = if lost_edits {
+                        tr(
+                            "게임 전 소리로 돌아왔고, 저장하지 않은 변경은 취소했습니다",
+                            "Your sound is back, and unsaved changes were discarded",
+                        )
+                    } else {
+                        tr("게임 전 소리로 돌아왔습니다", "Your sound is back")
+                    };
+                    let title = if is_left_out {
+                        tr("자동 전환을 껐습니다", "Automatic switching is off")
+                    } else {
+                        tr("게임 종료", "The game has ended")
+                    };
+                    Toast::new(Icon::Game, title).detail(detail)
+                }
             };
             let undo = ToastUndo::Edit(self.model.revision());
-            self.notify(ctx, text, Some(undo));
+            self.notify(ctx, toast.undo(undo));
         }
     }
 
@@ -121,7 +127,8 @@ impl App {
         let Some(index) = games.list.iter().position(|g| g.program == program) else {
             return;
         };
-        let (name, enabled) = (games.list[index].title().to_string(), games.enabled);
+        let game = &games.list[index];
+        let (name, enabled) = (game.title().to_string(), games.follows(game));
         let (id, result) =
             self.model
                 .store_preset(&tr!("{name} 측정", "{name} measured"), profile, false);
@@ -129,22 +136,23 @@ impl App {
         let preset = preset.unwrap_or_default();
         self.model.session.games.list[index].preset = id;
         let failed = tr(
-            "프리셋을 추가했지만 아직 파일에 저장하지 못했습니다. 다시 시도합니다",
-            "The preset was added but isn't on disk yet. Trying again",
+            "추가한 프리셋을 아직 파일에 저장하지 못했습니다",
+            "The new preset isn't on disk yet",
         );
         if self.report(ctx, failed, result) {
-            let text = if enabled {
-                tr!(
-                    "'{preset}' 프리셋을 저장했습니다. 이 게임을 켜면 자동으로 적용합니다.",
-                    "Saved '{preset}'. It will be used whenever this game runs."
+            let detail = if enabled {
+                tr(
+                    "이 게임을 켜면 자동으로 적용합니다",
+                    "Used whenever this game runs",
                 )
             } else {
-                tr!(
-                    "'{preset}' 프리셋을 저장했습니다. 소리 화면에서 고를 수 있습니다.",
-                    "Saved '{preset}'. You can pick it on the Sound page."
+                tr(
+                    "소리 화면에서 고를 수 있습니다",
+                    "You can pick it on the Sound page",
                 )
             };
-            self.notify(ctx, text, None);
+            let title = tr!("'{preset}' 저장됨", "Saved '{preset}'");
+            self.notify(ctx, Toast::done(title).detail(detail));
         }
     }
 
@@ -158,11 +166,8 @@ impl App {
         if self.measuring.as_mut().is_some_and(Measuring::update) {
             // The player comes back later, so a message would be gone.
             self.page = Page::Games;
-            self.notify(
-                ctx,
-                tr("게임 소리 측정이 끝났습니다", "Finished measuring the game"),
-                None,
-            );
+            let title = tr("게임 소리 측정 완료", "Finished measuring the game");
+            self.notify(ctx, Toast::done(title));
         }
     }
 }

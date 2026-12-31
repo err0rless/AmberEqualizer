@@ -56,7 +56,8 @@ fn a_key_does_only_one_thing() {
     pick(&mut ui, "소음 제거 켜기/끄기", "Pause (마이크 음소거)");
     assert_eq!(keys(&ui)[..2], [None, Some(HotKey::Pause)]);
     let toast = ui.app().toast.as_ref().expect("a message");
-    assert!(toast.text.contains("'마이크 음소거'"), "{}", toast.text);
+    let detail = &toast.detail;
+    assert!(detail.contains("'마이크 음소거'"), "{detail}");
 }
 
 #[test]

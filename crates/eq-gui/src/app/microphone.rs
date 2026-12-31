@@ -55,7 +55,7 @@ impl App {
             self.mic.unreached = device.map(|d| d.id.clone());
         }
         if let Some(problem) = problem {
-            self.notify(ctx, problem, None);
+            self.notify(ctx, Toast::problem(problem));
         }
 
         let Some(result) = self.mic.enrollment.as_mut().and_then(Enrollment::result) else {
@@ -70,14 +70,12 @@ impl App {
                 // Nobody enrols without wanting to use it.
                 microphone.enabled = true;
                 self.dialog = None;
-                self.notify(
-                    ctx,
-                    tr(
-                        "내 목소리를 등록했습니다. 이제 다른 사람의 목소리를 막습니다.",
-                        "Your voice is enrolled. Other voices are now blocked.",
-                    ),
-                    None,
+                let title = tr("내 목소리를 등록했습니다", "Your voice is enrolled");
+                let detail = tr(
+                    "이제 다른 사람의 목소리를 막습니다",
+                    "Other voices are now blocked",
                 );
+                self.notify(ctx, Toast::done(title).detail(detail));
             }
             Err(problem) => self.mic.enroll_error = Some(problem),
         }

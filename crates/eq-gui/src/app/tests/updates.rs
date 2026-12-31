@@ -186,7 +186,7 @@ fn the_version_before_hears_that_the_new_one_works() {
             .toast
             .as_ref()
             .unwrap()
-            .text
+            .detail
             .contains("되돌렸습니다")
     );
     assert!(!ui.log.borrow().confirmed_start);
@@ -201,7 +201,7 @@ fn the_version_before_hears_that_the_new_one_works() {
             .toast
             .as_ref()
             .unwrap()
-            .text
+            .title
             .contains("업데이트했습니다")
     );
     assert!(ui.log.borrow().confirmed_start);

@@ -43,10 +43,21 @@ The first line of an end of the bottom bar (`chrome::end`) is the device while e
 | State | Looks |
 | --- | --- |
 | Off | The icon is an empty ring. On the Sound page the curve and its small picture in the list turn gray, the line below the title says that the original sound is heard, and 'Turn on equalizer' takes the place of 'Hear original', which would have nothing to compare. No banner, as the graph would jump each time somebody compares with Space |
+| A game without automatic switching | Its card is darker and its contents are faint, but still work. Only the switch that turns it on again stays clear |
 | Not working | Yellow (`WARNING`) |
 | Muted | Red flows out of the icon over the whole end, and 'Unmute' takes the place of the switch (`chrome::Alarm`). The card on the Mic page is red, too |
 
 Small text on the red glass has the color `ON_ALARM`. The test `text_stays_readable_on_an_alarm` checks it.
+
+## Messages
+
+A message (`Toast`) looks like an end of the bottom bar: an icon in a circle, what has happened in a few words, below it what that means, and 'Undo' at the end. Without a second line it is lower. It fits beside the title of every page, so keep both lines short. Longer ones wrap.
+
+| Message | Circle |
+| --- | --- |
+| Done, or about something (`done`, `new`) | Gray, with a check mark or the icon of what it is about |
+| Something is on now (`lit`), like the preset of a game | Orange |
+| A problem (`problem`) | Yellow (`WARNING`). The second line is the reason or what the user can do |
 
 ## Glass
 
