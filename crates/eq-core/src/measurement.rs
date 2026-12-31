@@ -119,7 +119,7 @@ impl Measurement {
     /// A curve that raises what is special about the steps and lowers what
     /// only the shots have, as long as it is heard: shots are lowered while someone
     /// shoots, steps raised while nobody does.
-    pub fn suggest(&self, base: &Profile, strength: Strength) -> Profile {
+    pub fn suggest(&self, strength: Strength) -> Profile {
         /// Below this distance to its loudest octave a sound is not heard there.
         const RANGE_DB: f32 = 20.0;
         const MOST_BOOST: f32 = 5.0;
@@ -165,7 +165,7 @@ impl Measurement {
             (gain.clamp(MOST_CUT, most) * 2.0).round() / 2.0 + 0.0
         });
         let mut profile = Profile {
-            leveling: base.leveling.max(strength.leveling()),
+            leveling: strength.leveling(),
             ..Profile::octaves(gains)
         };
         for band in profile.bands.iter_mut().filter(|b| b.is_active()) {
@@ -364,14 +364,10 @@ mod tests {
     fn steps_stand_out_with_the_suggestion() {
         for (steps, shots) in [(2000.0, 300.0), (500.0, 2500.0), (3000.0, 120.0)] {
             let found = Measurement::new(&game(steps, shots)).unwrap();
-            let base = Profile {
-                leveling: 0.2,
-                ..Profile::flat()
-            };
-            let suggested = found.suggest(&base, Strength::Gentle);
-            let gain = found.change(&suggested).gain_db() - found.change(&base).gain_db();
+            let suggested = found.suggest(Strength::Gentle);
+            let gain = found.change(&suggested).gain_db();
             assert!((2.0..12.0).contains(&gain), "{gain} {suggested:?}");
-            assert_eq!(suggested.leveling, 0.2);
+            assert_eq!(suggested.leveling, 0.0);
             let near = |freq: f32| {
                 let distance = |b: &&Band| (b.freq / freq).log2().abs();
                 let bands = suggested.bands.iter();
@@ -413,22 +409,15 @@ mod tests {
         let mut recordings = game(2000.0, 300.0);
         recordings.shots.iter_mut().for_each(|x| *x *= 4.0);
         let found = Measurement::new(&recordings).unwrap();
-        let base = Profile::flat();
         let [gentle, normal, strong] =
             [Strength::Gentle, Strength::Normal, Strength::Strong].map(|strength| {
-                let suggested = found.suggest(&base, strength);
+                let suggested = found.suggest(strength);
                 found.change(&suggested)
             });
         assert!(normal.gain_db() > gentle.gain_db() + 3.0, "{normal:?}");
         assert!(strong.gain_db() > normal.gain_db() + 1.0, "{strong:?}");
         assert!(normal.steps > 2.0 && strong.steps > normal.steps + 2.0);
         assert!(normal.shots < 0.0 && strong.shots < 0.0, "{strong:?}");
-        // More than the suggestion was chosen before.
-        let base = Profile {
-            leveling: 0.9,
-            ..Profile::flat()
-        };
-        assert_eq!(found.suggest(&base, Strength::Normal).leveling, 0.9);
     }
 
     #[test]
@@ -439,7 +428,7 @@ mod tests {
             (Strength::Normal, 1),
             (Strength::Strong, 1),
         ] {
-            let bands = found.suggest(&Profile::flat(), strength).bands;
+            let bands = found.suggest(strength).bands;
             assert_eq!(bands.iter().filter(|b| **b == SHARPENER).count(), count);
             assert!(bands.is_sorted_by_key(|b| b.freq as u32));
         }
@@ -451,7 +440,7 @@ mod tests {
         recordings.steps = mix(&recordings.steps, &bursts(62.0, 0.15, 0.4, 0.1));
         let found = Measurement::new(&recordings).unwrap();
         for strength in [Strength::Gentle, Strength::Normal, Strength::Strong] {
-            let suggested = found.suggest(&Profile::flat(), strength);
+            let suggested = found.suggest(strength);
             let low = suggested.bands.iter().filter(|b| b.freq < 100.0);
             assert!(low.into_iter().all(|b| b.gain_db <= 0.0), "{suggested:?}");
         }
@@ -460,7 +449,7 @@ mod tests {
     #[test]
     fn equal_sounds_need_no_change() {
         let found = Measurement::new(&game(1000.0, 1000.0)).unwrap();
-        let suggested = found.suggest(&Profile::flat(), Strength::Gentle);
+        let suggested = found.suggest(Strength::Gentle);
         let gain = found.change(&suggested).gain_db();
         assert!((-0.5..1.5).contains(&gain), "{gain}");
     }

@@ -395,7 +395,7 @@ impl App {
 
     pub(super) fn settings_view(&mut self, ui: &mut Ui) {
         self.paint_logos(ui.ctx());
-        let is_playing = self.model.session.games.active().is_some();
+        let is_playing = self.is_playing();
         let is_heard = self.is_needed();
         let view = settings::View {
             logos: &self.logos,

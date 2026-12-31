@@ -80,42 +80,55 @@ impl App {
         }
         self.games_at = now + GAMES_INTERVAL;
         let games = &self.model.session.games;
-        let running = if games.enabled && !games.list.is_empty() {
+        // An update has to wait for a game, even if the sound does not follow it.
+        let is_needed = games.enabled || self.update().is_some();
+        let running = if is_needed && !games.list.is_empty() {
             self.backend.running_programs()
         } else {
             Vec::new()
         };
+        self.is_game_open = games.is_any_running(&running);
         let is_left_out = games.active().is_some_and(|g| !games.follows(g));
         if let Some(switch) = self.model.follow_games(&running, now) {
-            let name = |name: Option<&str>| name.unwrap_or_default().to_string();
-            let toast = match switch {
-                GameSwitch::Started => {
-                    let game = name(self.model.session.games.active().map(Game::title));
-                    let preset = name(self.model.preset().map(|p| &*p.name));
-                    Toast::new(Icon::Game, tr!("{game} 실행 중", "{game} is running"))
-                        .lit()
-                        .detail(tr!("'{preset}' 프리셋 적용", "Switched to '{preset}'"))
-                }
-                GameSwitch::Ended { lost_edits } => {
-                    let detail = if lost_edits {
-                        tr(
-                            "게임 전 소리로 돌아왔고, 저장하지 않은 변경은 취소했습니다",
-                            "Your sound is back, and unsaved changes were discarded",
-                        )
-                    } else {
-                        tr("게임 전 소리로 돌아왔습니다", "Your sound is back")
-                    };
-                    let title = if is_left_out {
-                        tr("자동 전환을 껐습니다", "Automatic switching is off")
-                    } else {
-                        tr("게임 종료", "The game has ended")
-                    };
-                    Toast::new(Icon::Game, title).detail(detail)
-                }
-            };
             let undo = ToastUndo::Edit(self.model.revision());
+            let toast = self.describe_switch(&switch, is_left_out);
             self.notify(ctx, toast.undo(undo));
         }
+    }
+
+    /// `is_left_out` says that the user turned it off while the game goes on.
+    fn describe_switch(&self, switch: &GameSwitch, is_left_out: bool) -> Toast {
+        match switch {
+            GameSwitch::Started => {
+                let game = self.model.session.games.active();
+                let game = game.map(Game::title).unwrap_or_default();
+                let preset = self.model.preset().map(|p| &*p.name).unwrap_or_default();
+                Toast::new(Icon::Game, tr!("{game} 실행 중", "{game} is running"))
+                    .lit()
+                    .detail(tr!("'{preset}' 프리셋 적용", "Switched to '{preset}'"))
+            }
+            GameSwitch::Ended { lost_edits } => {
+                let title = if is_left_out {
+                    tr("자동 전환을 껐습니다", "Automatic switching is off")
+                } else {
+                    tr("게임 종료", "The game has ended")
+                };
+                let detail = if *lost_edits {
+                    tr(
+                        "게임 전 소리로 돌아왔고, 저장하지 않은 변경은 취소했습니다",
+                        "Your sound is back, and unsaved changes were discarded",
+                    )
+                } else {
+                    tr("게임 전 소리로 돌아왔습니다", "Your sound is back")
+                };
+                Toast::new(Icon::Game, title).detail(detail)
+            }
+        }
+    }
+
+    /// Whether a restart would interrupt a game. One that is gone for a moment counts too.
+    pub(super) fn is_playing(&self) -> bool {
+        self.is_game_open || self.model.session.games.active().is_some()
     }
 
     /// Makes a measured profile the preset of its game.

@@ -170,6 +170,8 @@ pub struct App {
 
     /// When to look at the running programs again.
     games_at: f64,
+    /// Whether a game of the list runs, as far as somebody has to know.
+    is_game_open: bool,
     /// Offered for adding a game.
     programs: Vec<OpenProgram>,
     /// Finds out how a game sounds.
@@ -229,6 +231,7 @@ impl App {
             hide_in: None,
             visible: true,
             games_at: 0.0,
+            is_game_open: false,
             programs: Vec::new(),
             measuring: None,
             had_focus: false,

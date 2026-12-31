@@ -137,6 +137,16 @@ fn a_game_can_be_measured() {
     assert!(gain(2000.0) > gain(250.0));
     assert_eq!(model.session.profile.leveling, 1.0);
 
+    // Less than what the game has now is possible, too.
+    ui.click("오버워치 소리 측정");
+    ui.click("측정 시작");
+    wait_until(&mut ui, "measurement", |app| !app.is_measuring());
+    ui.run();
+    ui.click("은은하게");
+    ui.click("저장하고 사용");
+    ui.harness.run_steps(200);
+    assert_eq!(ui.app().model.session.profile.leveling, 0.0);
+
     // Afterwards the usual sound is back.
     run_programs(&mut ui, &[]);
     assert_eq!(selected(&mut ui), "factory.rock");

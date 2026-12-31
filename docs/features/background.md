@@ -58,7 +58,7 @@ The app asks GitHub about the latest release 10 seconds after the start and then
 
 1. **Download:** `fetch` first makes `amber-eq.exe.new` next to the program, to find out whether it can write there. Then it gets the signature and the program into memory. Only what is signed gets into the file.
 2. **Signature:** It covers the number and the SHA-256 (`statement`), so neither a changed file nor an old version with a new number is accepted, whoever controls the release page. The public key is in the app ([signature.rs](../../crates/eq-audio/src/signature.rs)).
-3. **Waiting:** The app doesn't restart during a game, a measurement or a recording, or while a dialog is open (`is_busy`). The card says so. During a game the update can't be started either.
+3. **Waiting:** The app doesn't restart during a game, a measurement or a recording, or while a dialog is open (`is_busy`). The card says so. During a game the update can't be started either. That holds for every game of the list, also without automatic switching (`App::is_playing`).
 4. **Exchange:** The program is renamed to `amber-eq.exe.old`, which Windows allows while it runs, and the new file gets its name. The old file stays until the next update.
 5. **Restart:** The app closes as usual. When everything is saved and `SingleInstance` is free, `restart` starts the new version with `--updated`. If the window couldn't be seen, the new one starts hidden too.
 6. **Proof:** After three frames the new version sets the event `Local\rust-eq-started`, and the old process ends. If the new one ends with an error before, the old file comes back and starts with `--restored`. Either way a message tells the user.

@@ -54,7 +54,7 @@ The networks are [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, run by a
 ## Equalizer and volume
 
 - **Equalizer:** Drag points on a curve to shape the sound. Points can react to loudness, such as lowering the bass only while something explodes. 17 presets are built in, 5 for games and 12 for music.
-- **Automatic switching:** Start a game and your sound switches to its preset. Close it and your sound is back. Overwatch and PUBG are listed from the start, and you can add others.
+- **Automatic switching:** Start a game and your sound switches to its preset. Close it and your sound is back. Overwatch and PUBG are listed from the start, and you can add others or leave some out.
 - **Measuring a game:** Records the game while you run and shoot, and suggests a preset that brings out footsteps.
 - **Volume for each app:** Remembers volumes for each game, and lowers the apps you choose during calls.
 - **Headphone correction:** Pick your model from 6,032 headphones and earphones measured by the community, and its uneven sound is corrected under every preset.

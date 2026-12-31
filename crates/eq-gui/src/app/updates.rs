@@ -206,7 +206,7 @@ impl App {
 
     /// The user is doing something that a restart would interrupt.
     fn is_busy(&self) -> bool {
-        self.model.session.games.active().is_some()
+        self.is_playing()
             || self.dialog.is_some()
             || self.measuring.is_some()
             || self.mic.test.is_active()

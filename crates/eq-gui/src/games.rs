@@ -150,7 +150,12 @@ impl Games {
         self.enabled && game.automatic
     }
 
-    /// The game that is running.
+    /// Whether one of them is running, even if the sound does not follow it.
+    pub fn is_any_running(&self, running: &[String]) -> bool {
+        running.iter().any(|program| self.has(program))
+    }
+
+    /// The game that is running and followed.
     pub fn active(&self) -> Option<&Game> {
         let program = &self.active.as_ref()?.program;
         self.list.iter().find(|g| g.program == *program)

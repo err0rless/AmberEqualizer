@@ -128,6 +128,13 @@ fn a_game_is_not_interrupted() {
     ui.run();
     ui.harness.get_by_label_contains("게임이 끝나면");
     assert_eq!(ui.log.borrow().installed_update, None);
+    // Not even if the sound does not follow it.
+    ui.app().model.session.games.list[0].automatic = false;
+    play(&mut ui, &["Overwatch.exe"]);
+    ui.app().model.session.games.enabled = false;
+    play(&mut ui, &["Overwatch.exe"]);
+    ui.harness.get_by_label_contains("게임이 끝나면");
+    assert_eq!(ui.log.borrow().installed_update, None);
     play(&mut ui, &[]);
     assert_eq!(ui.log.borrow().installed_update, Some(false));
 }

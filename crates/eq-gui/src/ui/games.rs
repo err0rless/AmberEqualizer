@@ -376,7 +376,7 @@ fn result(
 ) {
     /// A smaller difference is not worth a change.
     const CLEARLY_DB: f32 = 1.0;
-    let suggested = found.suggest(base, strength);
+    let suggested = found.suggest(strength);
     let (now, then) = (found.change(base), found.change(&suggested));
     let is_better = then.gain_db() > now.gain_db() + CLEARLY_DB;
     let title = if is_better {
