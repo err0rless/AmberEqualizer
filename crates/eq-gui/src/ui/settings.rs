@@ -2,8 +2,8 @@
 
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Label, Rect, RichText, Sense, Shape, TextureHandle, Ui, Vec2,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, Label, Layout, Rect, RichText, Sense, Shape,
+    TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use eq_audio::{Device, HotKey, KeyStatus, Shortcut};
 use eq_core::{Language, language, tr};
@@ -32,6 +32,8 @@ pub enum Action {
     Autostart(bool),
     Key(Shortcut, Option<HotKey>),
     Language(Language),
+    /// Looks for a new version now.
+    Search,
     /// Installs the new version.
     Update,
     CancelUpdate,
@@ -67,6 +69,16 @@ pub enum OfferStep<'a> {
     Failed(&'a str),
 }
 
+/// For a newer version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Search {
+    Idle,
+    Running,
+    /// This is the latest one.
+    Nothing,
+    Failed,
+}
+
 pub struct View<'a> {
     pub autostart: bool,
     pub keys: &'a KeyStatus,
@@ -74,8 +86,7 @@ pub struct View<'a> {
     pub devices: &'a [Device],
     pub check: CheckView<'a>,
     pub offer: Option<Offer<'a>>,
-    /// There is no newer version than this one, as far as the app has asked.
-    pub is_latest: bool,
+    pub search: Search,
     pub logos: &'a [(Logo, TextureHandle)],
 }
 
@@ -87,7 +98,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, view: &View) -> Option<Action> {
         |_| {},
         |ui| {
             group(ui, "about", |ui| {
-                cell(ui, |ui| about(ui, session.logo, view));
+                cell(ui, |ui| about(ui, session.logo, view, &mut action));
                 separator(ui, 0.0);
                 switch_row(
                     ui,
@@ -266,22 +277,32 @@ fn update(ui: &mut Ui, offer: &Offer, action: &mut Option<Action>) {
     }
 }
 
-/// The app with its logo and version.
-fn about(ui: &mut Ui, logo: Logo, view: &View) {
+/// The app with its logo and version, and the way to a newer one.
+fn about(ui: &mut Ui, logo: Logo, view: &View, action: &mut Option<Action>) {
     let name = tr!("{NAME} v{}", "{NAME} v{}", own_version());
-    let state = match &view.offer {
-        Some(offer) => tr!(
+    let state = match (&view.offer, view.search) {
+        (Some(offer), _) => tr!(
             "새 버전(v{})을 아래에서 받을 수 있습니다.",
             "v{} is available below.",
             offer.number
         ),
-        None if view.is_latest => tr("최신 버전입니다.", "This is the latest version.").into(),
-        None => tr(
+        (None, Search::Running) => {
+            tr("새 버전을 확인하는 중입니다.", "Looking for a new version.").into()
+        }
+        (None, Search::Nothing) => tr("최신 버전입니다.", "This is the latest version.").into(),
+        (None, Search::Failed) => tr(
+            "확인하지 못했습니다. 인터넷 연결을 확인하세요.",
+            "Couldn't check. Look at your internet connection.",
+        )
+        .into(),
+        (None, Search::Idle) => tr(
             "게임과 음악 이퀄라이저, 마이크 소음 제거",
             "Equalizer for games and music, noise removal for your microphone",
         )
         .into(),
     };
+    /// For the button.
+    const SEARCH: f32 = 110.0;
     let size = vec2(ui.available_width(), LOGO_SIZE);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response
@@ -291,13 +312,26 @@ fn about(ui: &mut Ui, logo: Logo, view: &View) {
         paint_logo(ui, picture, place);
     }
     let left = rect.left() + LOGO_SIZE + 16.0;
-    let width = rect.right() - left;
+    let search = Rect::from_min_max(pos2(rect.right() - SEARCH, rect.top()), rect.max);
+    let width = search.left() - 12.0 - left;
     let line = |y: f32, text: &str, font, color| {
         let at = pos2(left, rect.center().y + y);
         elided_text(ui, at, width, text, font, color);
     };
     line(-12.0, &name, theme::semibold(22.0), theme::TEXT);
     line(14.0, &state, theme::regular(13.0), theme::MUTED);
+    if view.offer.is_some() {
+        return;
+    }
+    let layout = Layout::right_to_left(Align::Center);
+    let builder = UiBuilder::new().max_rect(search).layout(layout);
+    ui.scope_builder(builder, |ui| {
+        if view.search == Search::Running {
+            spinner(ui);
+        } else if button(ui, tr("지금 확인", "Check now"), Emphasis::Normal, true).clicked() {
+            *action = Some(Action::Search);
+        }
+    });
 }
 
 fn paint_logo(ui: &Ui, picture: &TextureHandle, place: Rect) {

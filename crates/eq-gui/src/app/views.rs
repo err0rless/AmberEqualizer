@@ -403,7 +403,7 @@ impl App {
             keys: &self.keys.status,
             devices: &self.devices,
             offer: self.updates.offer(is_playing, is_heard),
-            is_latest: self.updates.is_latest(),
+            search: self.updates.search(),
             check: match &self.check {
                 Check::Idle => settings::CheckView::Idle,
                 Check::Running(..) => settings::CheckView::Running,
@@ -428,6 +428,7 @@ impl App {
                     .take_if(|m| matches!(m.view(), crate::measuring::View::Failed(_)));
             }
             Some(settings::Action::Key(shortcut, key)) => self.set_key(ui.ctx(), shortcut, key),
+            Some(settings::Action::Search) => self.ask_for_version(),
             Some(settings::Action::Update) => self.start_update(),
             Some(settings::Action::CancelUpdate) => self.cancel_update(),
             Some(settings::Action::Releases) => {

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::*;
 use crate::backend::Update;
-use crate::ui::settings::{Offer, OfferStep};
+use crate::ui::settings::{Offer, OfferStep, Search};
 use crate::updates::{Release, own_version};
 
 /// Seconds. The start has more important things to do.
@@ -19,6 +19,10 @@ pub(super) struct Updates {
     /// The answer that is on its way, empty if it has failed.
     asked: Option<Receiver<Option<Release>>>,
     ask_at: f64,
+    /// The user wants to know now, even if the app does not look by itself.
+    by_hand: bool,
+    /// That didn't work.
+    has_failed: bool,
     /// The latest one that is known.
     latest: Option<Release>,
     step: Step,
@@ -41,6 +45,8 @@ impl Default for Updates {
         Self {
             asked: None,
             ask_at: FIRST,
+            by_hand: false,
+            has_failed: false,
             latest: None,
             step: Step::Idle,
             proof: None,
@@ -54,9 +60,17 @@ impl Updates {
         self.latest.filter(|l| l.number > own_version())
     }
 
-    /// Nothing newer was there when it last asked.
-    pub(super) fn is_latest(&self) -> bool {
-        self.latest.is_some() && self.newer().is_none()
+    /// What is known about a newer version.
+    pub(super) fn search(&self) -> Search {
+        if self.asked.is_some() {
+            Search::Running
+        } else if self.has_failed {
+            Search::Failed
+        } else if self.latest.is_some() && self.newer().is_none() {
+            Search::Nothing
+        } else {
+            Search::Idle
+        }
     }
 
     /// What the settings show about it. `is_heard` says that a restart would be noticed.
@@ -130,12 +144,14 @@ impl App {
 
     fn look_for_updates(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
-        if !self.model.session.looks_for_updates {
+        let is_automatic = self.model.session.looks_for_updates;
+        if !is_automatic && !self.updates.by_hand {
             self.cancel_update();
             // It asks at once when it is turned on again.
             let updates = &mut self.updates;
             updates.ask_at = updates.ask_at.min(FIRST);
             (updates.asked, updates.latest) = (None, None);
+            updates.has_failed = false;
             return;
         }
         let updates = &mut self.updates;
@@ -146,11 +162,23 @@ impl App {
             };
             updates.asked = None;
             updates.latest = answer.or(updates.latest);
+            // Nobody has to know that it didn't work by itself. It tries again.
+            updates.has_failed = updates.by_hand && answer.is_none();
             let wait = if answer.is_some() { INTERVAL } else { RETRY };
             updates.ask_at = now + wait;
-        } else if now >= updates.ask_at && matches!(updates.step, Step::Idle | Step::Failed(_)) {
+            // What was found by hand stays, unless the switch is turned off after that.
+            updates.by_hand &= !is_automatic;
+        } else if is_automatic
+            && now >= updates.ask_at
+            && matches!(updates.step, Step::Idle | Step::Failed(_))
+        {
             updates.asked = Some(self.backend.ask_for_version());
         }
+    }
+
+    pub(super) fn ask_for_version(&mut self) {
+        self.updates.by_hand = true;
+        self.updates.asked = Some(self.backend.ask_for_version());
     }
 
     /// A version that the user doesn't have yet.

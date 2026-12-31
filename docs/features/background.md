@@ -46,11 +46,11 @@ Four things have a key that works in all programs: muting, noise removal, the eq
 
 ## New versions
 
-The app asks GitHub about the latest release 10 seconds after the start and then once a day ([app/updates.rs](../../crates/eq-gui/src/app/updates.rs), [updates.rs](../../crates/eq-gui/src/updates.rs)). If its number is higher than the own one, the Settings tab gets a dot and the page a card with 'Update'. The first group of the page, above that card, shows the logo with the own version, and whether that is the latest as far as the app has asked.
+The app asks GitHub about the latest release 10 seconds after the start and then once a day ([app/updates.rs](../../crates/eq-gui/src/app/updates.rs), [updates.rs](../../crates/eq-gui/src/updates.rs)). If its number is higher than the own one, the Settings tab gets a dot and the page a card with 'Update'. The first group of the page, above that card, shows the logo with the own version, whether that is the latest as far as the app has asked, and 'Check now', which also works while the app doesn't look by itself.
 
 - It never downloads or installs a version by itself, only after a click on 'Update'.
-- The requests have only the name of the app in them. Anything else about the user or the PC must stay out. The switch 'Look for new versions' turns it all off.
-- If the question fails, nothing is shown. It asks again after an hour.
+- The requests have only the name of the app in them. Anything else about the user or the PC must stay out. The switch 'Look for new versions' turns it all off, except for 'Check now'.
+- If the question fails, nothing is shown unless the user asked by hand. It asks again after an hour.
 - The number is the major version in `Cargo.toml`, and that of a release is its tag. See [releases.md](../development/releases.md).
 - A release without `amber-eq.exe.sig`, like all up to v3, only gets a link to its page.
 

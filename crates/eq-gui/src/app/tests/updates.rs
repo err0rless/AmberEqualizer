@@ -233,6 +233,29 @@ fn nobody_is_asked_when_it_is_turned_off() {
 }
 
 #[test]
+fn the_user_can_look_for_a_new_version_at_any_time() {
+    let mut ui = Ui::new("look-now").tall();
+    ui.click("설정");
+    ui.click("새 버전 확인 사용");
+    pass(&mut ui, 60);
+    assert_eq!(ui.log.borrow().asked_for_version, 0);
+    ui.click("지금 확인");
+    assert_eq!(ui.log.borrow().asked_for_version, 1);
+    ui.harness.get_by_label_contains("확인하지 못했습니다");
+
+    ui.log.borrow_mut().latest_version = Some(release(own_version()));
+    ui.click("지금 확인");
+    ui.harness.get_by_label_contains("최신 버전입니다");
+    ui.log.borrow_mut().latest_version = Some(release(1000));
+    ui.click("지금 확인");
+    ui.harness.get_by_label("업데이트");
+    // It still doesn't look by itself.
+    pass(&mut ui, 48 * 3600);
+    assert_eq!(ui.log.borrow().asked_for_version, 3);
+    assert_eq!(ui.app().update(), Some(release(1000)));
+}
+
+#[test]
 fn it_tries_again_without_the_internet() {
     let mut ui = Ui::new("offline");
     pass(&mut ui, 60);

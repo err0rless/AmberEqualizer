@@ -67,7 +67,7 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
        --repo err0rless/AmberEqualizer --verify-tag --title "AmberEQ vN" --notes-file NOTES.md
    ```
 
-7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Update an installed older version with the button. The link in the README, `releases/latest`, now leads to the new release.
+7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Update an installed older version with the button. From v4 to v5 this worked. The link in the README, `releases/latest`, now leads to the new release.
 
 ## Notes of a release
 
