@@ -58,6 +58,14 @@ impl App {
         }
     }
 
+    /// Lets the user listen on another output.
+    pub(super) fn use_output(&mut self, ctx: &Context, id: String) {
+        match self.model.session.method {
+            OutputMethod::Apo => self.choose_output(ctx, id),
+            OutputMethod::Relay => self.model.session.relay_output = Some(id),
+        }
+    }
+
     /// Makes Windows play on another output.
     pub(super) fn choose_output(&mut self, ctx: &Context, id: String) {
         let result = self.backend.set_default_device(&id);

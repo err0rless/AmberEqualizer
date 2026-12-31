@@ -57,6 +57,12 @@ impl<'a> Devices<'a> {
         let chosen = new.or_else(|| all.iter().find(|d| d.is_default));
         Self { all, chosen }
     }
+
+    /// For the relay, which plays on a device of its own.
+    pub fn of_relay(all: &'a [Device], chosen: Option<&str>) -> Self {
+        let chosen = all.iter().find(|d| Some(&*d.id) == chosen);
+        Self { all, chosen }
+    }
 }
 
 pub struct View<'a> {
@@ -318,20 +324,28 @@ fn devices(ui: &mut Ui, title: &str, devices: &Devices, lack: &str) -> Option<St
             let name = devices
                 .chosen
                 .map_or(tr("장치 선택", "Choose a device"), |d| &d.name);
-            // Without any there is no difference to tell.
-            let some_have_it = devices.all.iter().any(|d| d.has_apo);
             picker(ui, &format!("Windows {title}"), name, 300.0, |ui| {
-                for device in devices.all {
-                    let lacks_it = some_have_it && !device.has_apo;
-                    let note = if lacks_it { lack } else { "" };
-                    let is_chosen = devices.chosen.is_some_and(|d| d.id == device.id);
-                    if noted_choice(ui, &device.name, note, is_chosen).clicked() && !is_chosen {
-                        new = Some(device.id.clone());
-                    }
-                }
+                new = device_choices(ui, devices, lack);
             });
         });
     });
+    new
+}
+
+/// The items of a menu with devices. Returns the id of another one that was chosen.
+/// `lack` is said about those without Equalizer APO.
+pub fn device_choices(ui: &mut Ui, devices: &Devices, lack: &str) -> Option<String> {
+    let mut new = None;
+    // Without any there is no difference to tell.
+    let some_have_it = devices.all.iter().any(|d| d.has_apo);
+    for device in devices.all {
+        let lacks_it = some_have_it && !device.has_apo;
+        let note = if lacks_it { lack } else { "" };
+        let is_chosen = devices.chosen.is_some_and(|d| d.id == device.id);
+        if noted_choice(ui, &device.name, note, is_chosen).clicked() && !is_chosen {
+            new = Some(device.id.clone());
+        }
+    }
     new
 }
 

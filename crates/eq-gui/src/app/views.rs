@@ -1,8 +1,8 @@
 //! The bar at the bottom, the sound page and the settings page.
 
 use eframe::egui::{
-    Align, ColorImage, Id, Label, Layout, Order, Rect, RichText, UiBuilder, emath::TSTransform,
-    pos2, vec2,
+    Align, ColorImage, Id, Label, Layout, Order, Rect, RectAlign, RichText, UiBuilder,
+    emath::TSTransform, pos2, vec2,
 };
 use eq_core::tr;
 
@@ -10,7 +10,9 @@ use super::toast::ToastUndo;
 use super::*;
 use crate::ui::chrome::{self, End, GAP};
 use crate::ui::glass::{self, Look};
+use crate::ui::menus::{item, menu, separator};
 use crate::ui::motion::{self, Picture, Spring};
+use crate::ui::volume::{Devices, device_choices};
 use crate::ui::widgets::{Emphasis, Icon, button, tools};
 use crate::ui::{page, presets, settings};
 
@@ -90,7 +92,7 @@ impl App {
         self.output_end(ui, output);
     }
 
-    /// Shows where the sound goes and opens the output dialog.
+    /// Shows where the sound goes and lets the user choose another output.
     fn output_end(&mut self, ui: &mut Ui, rect: Rect) {
         let device = self.output();
         let name = device.map_or(tr("장치 없음", "No device").into(), |d| d.name.clone());
@@ -131,7 +133,7 @@ impl App {
             name: &name,
             label: &label,
             state: &state,
-            hint: tr("출력 설정 열기", "Open output setup"),
+            hint: tr("출력 장치 바꾸기", "Change the output device"),
             is_broken,
             alarm: None,
             switch: tr("이퀄라이저", "Equalizer"),
@@ -145,7 +147,32 @@ impl App {
             },
         };
         let (response, _) = chrome::end(ui, rect, &end, &mut self.model.session.enabled);
-        if response.clicked() {
+        let (mut chosen, mut is_setup) = (None, false);
+        menu(&response, RectAlign::TOP_START, |ui| {
+            let session = &self.model.session;
+            chosen = match session.method {
+                OutputMethod::Apo => {
+                    let devices = Devices::new(&self.devices, self.chosen_output.as_ref());
+                    let lack = tr("이퀄라이저 없음", "no equalizer");
+                    device_choices(ui, &devices, lack)
+                }
+                OutputMethod::Relay => {
+                    // It takes the sound from the default output, so it can't play there.
+                    let mut others = self.devices.clone();
+                    others.retain(|d| !d.is_default);
+                    let devices = Devices::of_relay(&others, session.relay_output.as_deref());
+                    device_choices(ui, &devices, "")
+                }
+            };
+            if !self.devices.is_empty() {
+                separator(ui);
+            }
+            is_setup = item(ui, tr("출력 설정", "Output setup")).clicked();
+        });
+        if let Some(id) = chosen {
+            self.use_output(ui.ctx(), id);
+        }
+        if is_setup {
             self.open(Dialog::Output);
         }
     }

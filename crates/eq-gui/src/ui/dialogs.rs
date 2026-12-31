@@ -888,8 +888,8 @@ fn apo_details(ui: &mut Ui, system: &System) -> Option<Outcome> {
         muted(
             ui,
             tr(
-                "다른 헤드폰이나 스피커로 들으려면 음량 화면에서 출력 장치를 바꾸세요.",
-                "To listen on other headphones or speakers, change the output device on the Volume page.",
+                "다른 헤드폰이나 스피커로 들으려면 화면 아래쪽의 장치 이름을 눌러 바꾸세요.",
+                "To listen on other headphones or speakers, click the name of the device at the bottom of the window.",
             ),
         );
         return footer(

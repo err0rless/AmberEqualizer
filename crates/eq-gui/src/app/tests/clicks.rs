@@ -54,13 +54,16 @@ fn a_dialog_that_changes_takes_only_one_click() {
 #[test]
 fn a_dialog_stays_open_and_can_be_typed_in() {
     let mut ui = complete("open-twice");
-    let tile = ui.center("헤드폰(FiiO K11)");
-    click_twice(&mut ui, tile);
+    ui.click("헤드폰(FiiO K11)");
+    let item = ui.center("출력 설정");
+    click_twice(&mut ui, item);
     assert!(matches!(ui.app().dialog, Some(Dialog::Output)));
     // A click next to it later on closes it.
     ui.harness.run_steps(20);
-    ui.button(tile, true);
-    ui.button(tile, false);
+    let beside = pos2(20.0, 20.0);
+    ui.event(Event::PointerMoved(beside));
+    ui.button(beside, true);
+    ui.button(beside, false);
     ui.run();
     assert!(ui.app().dialog.is_none());
 

@@ -172,13 +172,9 @@ impl App {
             return false;
         };
         let (id, name) = (next.id.clone(), next.name.clone());
-        if is_relay {
-            self.model.session.relay_output = Some(id);
-        } else {
-            self.choose_output(ctx, id.clone());
-            if self.chosen_output.as_ref().is_none_or(|(c, _)| *c != id) {
-                return false;
-            }
+        self.use_output(ctx, id.clone());
+        if !is_relay && self.chosen_output.as_ref().is_none_or(|(c, _)| *c != id) {
+            return false;
         }
         // Later it would be no news any more.
         if self.visible {

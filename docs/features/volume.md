@@ -6,6 +6,7 @@ The app changes the same values as the volume mixer of Windows. The rules are in
 
 - 'Windows volume' at the top is the volume of the default output device, the one that the volume keys and the taskbar change. Windows remembers it for each device, so the app neither saves nor restores it.
 - 'Output device' and 'Input device' change the default output and microphone of Windows ([eq-audio/default_device.rs](../../crates/eq-audio/src/default_device.rs)). There is no public API for this, so the app calls `IPolicyConfig`, the private interface behind the sound settings of Windows. An update of Windows may break it; the app then reports an error. A separate device for calls stays as it is. While relaying, the default output isn't what the user listens to, so 'Output device' is hidden. Changing 'Input device' also sets the noise removal back to 'Follow the Windows default', so that both use the same microphone.
+- The output in the bottom bar opens the same list of outputs. While relaying it chooses the device that the user listens on instead. 'Output setup' below the list opens the output dialog.
 - Click a percentage to type a number. Typing one while muted unmutes.
 - Windows remembers the usual volumes. The app only deals with **what differs** from them.
 - A volume changed while a game runs is only stored for that game (`Game::volumes`) and is restored when the game closes.

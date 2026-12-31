@@ -147,6 +147,7 @@ fn quitting_while_measuring_restores_the_profile() {
     let with_apo = |b: &mut DemoBackend| b.devices.iter_mut().for_each(|d| d.has_apo = true);
     let mut ui = Ui::with("measure-quit", with_apo);
     ui.click("헤드폰(FiiO K11)");
+    ui.click("출력 설정");
     ui.click("이 장치만 따로 설정 사용");
     ui.click("닫기");
     ui.click("베이스 부스트");

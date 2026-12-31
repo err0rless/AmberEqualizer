@@ -109,6 +109,7 @@ fn closing_the_dialog_stops_the_download_but_not_the_installer() {
 fn the_relay_is_not_offered_while_the_equalizer_works() {
     let mut ui = Ui::with("no-relay", has_apo);
     ui.click("헤드폰(FiiO K11)");
+    ui.click("출력 설정");
     ui.click("소리 설정 열기");
     let link = ui.harness.query_by_label_contains("임시로 써 보기");
     assert!(link.is_none());
