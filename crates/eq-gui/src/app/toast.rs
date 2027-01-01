@@ -14,10 +14,7 @@ use crate::ui::glass::Look;
 use crate::ui::motion::Spring;
 use crate::ui::widgets::{Emphasis, Icon, button, button_width, paint_sized_icon};
 
-pub(super) const TOAST_SECONDS: f64 = 6.0;
-
-/// Of messages at the start, when the window still has to appear.
-const FIRST_SECONDS: f64 = 15.0;
+const SECONDS: f64 = 6.0;
 /// With and without a second line.
 const HEIGHT: f32 = 52.0;
 const LOW: f32 = 44.0;
@@ -30,6 +27,7 @@ pub(super) struct Toast {
     /// What it means. May be empty.
     pub(super) detail: String,
     pub(super) undo: Option<ToastUndo>,
+    /// Infinite while nobody can see it, as at the start.
     pub(super) until: f64,
 }
 
@@ -49,7 +47,7 @@ impl Toast {
             title: title.into(),
             detail: String::new(),
             undo: None,
-            until: FIRST_SECONDS,
+            until: f64::INFINITY,
         }
     }
 
@@ -89,7 +87,7 @@ pub(super) enum ToastUndo {
 
 impl App {
     pub(super) fn notify(&mut self, ctx: &Context, mut toast: Toast) {
-        toast.until = ctx.input(|i| i.time) + TOAST_SECONDS;
+        toast.until = ctx.input(|i| i.time) + SECONDS;
         self.toast = Some(toast);
     }
 
@@ -103,9 +101,10 @@ impl App {
     /// A message that drops out of the upper edge.
     pub(super) fn show_toast(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
-        let Some(toast) = self.toast.take() else {
+        let Some(mut toast) = self.toast.take() else {
             return;
         };
+        toast.until = toast.until.min(now + SECONDS);
         // After another edit the button would undo that one.
         let is_done = match &toast.undo {
             Some(ToastUndo::Edit(at)) => at.is_none() || *at != self.model.revision(),

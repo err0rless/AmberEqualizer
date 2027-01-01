@@ -227,6 +227,20 @@ fn the_version_before_hears_that_the_new_one_works() {
 }
 
 #[test]
+fn the_first_message_counts_from_when_it_is_seen() {
+    let mut ui = Ui::new("first-message");
+    ui.log.borrow_mut().hidden = true;
+    ui.app().start_after_update(AfterUpdate::Updated);
+    pass(&mut ui, 60);
+    ui.log.borrow_mut().hidden = false;
+    ui.run();
+    pass(&mut ui, 4);
+    assert!(ui.app().toast.is_some());
+    pass(&mut ui, 3);
+    assert!(ui.app().toast.is_none());
+}
+
+#[test]
 fn nobody_is_asked_when_it_is_turned_off() {
     let mut ui = Ui::with("no-update", |b| {
         b.log.borrow_mut().latest_version = Some(release(LATER));

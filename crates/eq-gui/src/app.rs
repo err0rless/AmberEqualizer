@@ -34,7 +34,7 @@ use eq_audio::{Device, MicStatus, State, Status};
 use eq_core::{Analyzer, Band, Follower, Profile, tr};
 use eq_voice::VoiceConfig;
 use microphone::MicState;
-use toast::{TOAST_SECONDS, Toast};
+use toast::Toast;
 
 use crate::backend::{Backend, OpenProgram};
 use crate::finding::Remedy;
@@ -386,9 +386,8 @@ impl App {
         self.update_measuring(ctx);
         if !self.visible {
             // Messages wait until someone can see them.
-            let until = ctx.input(|i| i.time) + TOAST_SECONDS;
             if let Some(toast) = &mut self.toast {
-                toast.until = toast.until.max(until);
+                toast.until = f64::INFINITY;
             }
         }
         if hidden {

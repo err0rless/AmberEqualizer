@@ -51,7 +51,7 @@ Small text on the red glass has the color `ON_ALARM`. The test `text_stays_reada
 
 ## Messages
 
-A message (`Toast`) looks like an end of the bottom bar: an icon in a circle, what has happened in a few words, below it what that means, and 'Undo' at the end. Without a second line it is lower. It fits beside the title of every page, so keep both lines short. Longer ones wrap.
+A message (`Toast`) looks like an end of the bottom bar: an icon in a circle, what has happened in a few words, below it what that means, and 'Undo' at the end. Without a second line it is lower. It fits beside the title of every page, so keep both lines short. Longer ones wrap. It stays for 6 seconds, counted from when the window can be seen.
 
 | Message | Circle |
 | --- | --- |
