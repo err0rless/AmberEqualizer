@@ -41,7 +41,7 @@ pub const ACCENT: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x4c);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x14, 0x0c);
 pub const WARNING: Color32 = Color32::from_rgb(0xd6, 0xc0, 0x6c);
 pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x82, 0x7c);
-/// Nobody hears the user. The same red as the dot on the icons.
+/// Nobody hears the user.
 pub const ALARM: Color32 = Color32::from_rgb(0xdc, 0x48, 0x40);
 /// Small text on glass with that colour, which leaves less contrast.
 pub const ON_ALARM: Color32 = Color32::from_rgb(0xcb, 0xc9, 0xc6);

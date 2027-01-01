@@ -10,7 +10,6 @@ mod logo;
 mod measuring;
 mod mixer;
 mod model;
-mod mute;
 mod outputs;
 #[cfg(windows)]
 mod platform;

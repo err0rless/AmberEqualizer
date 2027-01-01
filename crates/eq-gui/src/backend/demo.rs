@@ -35,7 +35,6 @@ pub struct Log {
     pub still: bool,
     /// What the icon says.
     pub tray: String,
-    pub tray_is_marked: bool,
     pub keys: KeySettings,
     pub key_status: KeyStatus,
     /// Keys that the user presses.
@@ -526,10 +525,8 @@ impl Backend for DemoBackend {
         self.log.borrow_mut().logo = logo;
     }
 
-    fn set_tray(&mut self, title: &str, is_muted: bool) {
-        let mut log = self.log.borrow_mut();
-        log.tray = title.into();
-        log.tray_is_marked = is_muted;
+    fn set_tray(&mut self, title: &str) {
+        self.log.borrow_mut().tray = title.into();
     }
 
     fn waker(&self) -> Waker {

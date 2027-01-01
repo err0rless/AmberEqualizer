@@ -132,12 +132,11 @@ fn the_microphone_can_be_muted_for_all_programs() {
     ui.log.borrow_mut().key_status.is_muted = true;
     ui.run();
     assert!(ui.log.borrow().tray.ends_with("마이크 음소거됨"));
-    assert!(ui.log.borrow().tray_is_marked);
     ui.harness.get_by_label("음소거되어 있습니다");
     ui.click("음소거 해제");
     assert!(!ui.log.borrow().key_status.is_muted);
     ui.run();
-    assert!(!ui.log.borrow().tray_is_marked);
+    assert!(!ui.log.borrow().tray.contains("음소거"));
     ui.harness.get_by_label("꺼져 있습니다");
 
     ui.wheel(pos2(590.0, 300.0), -40.0);
@@ -175,5 +174,5 @@ fn the_microphone_can_be_muted_for_all_programs() {
 fn nothing_is_muted_without_a_microphone() {
     let mut ui = Ui::with("mute-nothing", |b| b.microphones.clear());
     command(&mut ui, TrayCommand::Mute);
-    assert!(!ui.log.borrow().key_status.is_muted && !ui.log.borrow().tray_is_marked);
+    assert!(!ui.log.borrow().key_status.is_muted);
 }

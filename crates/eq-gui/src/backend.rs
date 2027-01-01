@@ -173,8 +173,8 @@ pub trait Backend {
     fn reveal(&mut self);
     /// The logo in the title bar, the taskbar and the notification area.
     fn set_logo(&mut self, logo: Logo);
-    /// What the icon says about itself, and whether the icons show that the microphone is muted.
-    fn set_tray(&mut self, title: &str, is_muted: bool);
+    /// What the icon says about itself.
+    fn set_tray(&mut self, title: &str);
     /// Points at the icon.
     fn explain_tray(&mut self);
     fn tray_command(&mut self) -> Option<TrayCommand>;

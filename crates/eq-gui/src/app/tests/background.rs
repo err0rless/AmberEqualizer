@@ -25,7 +25,7 @@ fn the_tray_has_a_menu() {
     assert_eq!(ui.places("이퀄라이저 꺼짐").len(), 1);
     ui.click("이퀄라이저");
     ui.click("마이크 음소거");
-    assert!(ui.log.borrow().key_status.is_muted && ui.log.borrow().tray_is_marked);
+    assert!(ui.log.borrow().key_status.is_muted);
     ui.click("마이크 음소거");
     assert!(!ui.log.borrow().key_status.is_muted);
     ui.click("발소리 강조");

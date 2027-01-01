@@ -29,8 +29,6 @@ pub struct SystemBackend {
     logo: Option<Logo>,
     /// What the icon says.
     title: String,
-    /// Whether it shows that the microphone is muted.
-    is_marked: bool,
 }
 
 impl SystemBackend {
@@ -60,7 +58,6 @@ impl SystemBackend {
             tray: Tray::start(window)?,
             logo: None,
             title: String::new(),
-            is_marked: false,
         })
     }
 }
@@ -344,16 +341,12 @@ impl Backend for SystemBackend {
     fn set_logo(&mut self, logo: Logo) {
         if self.logo.replace(logo) != Some(logo) {
             self.window.set_logo(logo);
-            self.tray.set_logo(logo, self.is_marked);
+            self.tray.set_logo(logo);
             shortcut::show(logo);
         }
     }
 
-    fn set_tray(&mut self, title: &str, is_muted: bool) {
-        if self.is_marked != is_muted {
-            self.is_marked = is_muted;
-            self.tray.set_logo(self.logo.unwrap_or_default(), is_muted);
-        }
+    fn set_tray(&mut self, title: &str) {
         if self.title != title {
             self.title = title.into();
             self.tray.set_title(title);
