@@ -98,6 +98,28 @@ fn the_original_is_heard_without_the_correction() {
 }
 
 #[test]
+fn the_page_says_that_the_correction_is_heard() {
+    let (mut ui, _) = with_model("headphones-title");
+    ui.click("닫기");
+    ui.harness.get_by_label("헤드폰 보정 포함");
+    // The preset is called original, but that isn't what is heard.
+    ui.harness
+        .get_by_label(&format!("{MODEL}에 맞춘 소리입니다"));
+    assert!(ui.places("보정하지 않은 원래 소리입니다").is_empty());
+    ui.click("베이스 부스트");
+    ui.harness.get_by_label("헤드폰 보정 포함");
+    assert!(ui.places("에 맞춘 소리입니다").is_empty());
+
+    ui.click("이퀄라이저");
+    assert!(ui.places("헤드폰 보정 포함").is_empty());
+    ui.click("이퀄라이저");
+    ui.click("헤드폰 보정");
+    ui.click("헤드폰 보정 사용");
+    ui.click("닫기");
+    assert!(ui.places("헤드폰 보정 포함").is_empty());
+}
+
+#[test]
 fn a_manual_preamp_goes_on_from_the_automatic_one() {
     let (mut ui, device) = with_model("headphones-preamp");
     ui.click("닫기");

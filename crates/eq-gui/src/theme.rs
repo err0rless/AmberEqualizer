@@ -38,6 +38,8 @@ pub const MUTED: Color32 = Color32::from_rgb(0xa9, 0xa6, 0xa3);
 pub const FAINT: Color32 = Color32::from_rgb(0x78, 0x75, 0x72);
 
 pub const ACCENT: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x4c);
+/// The curve that is heard, where it isn't the one of the preset.
+pub const HEARD: Color32 = Color32::from_rgb(0xd2, 0xcf, 0xcb);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x14, 0x0c);
 pub const WARNING: Color32 = Color32::from_rgb(0xd6, 0xc0, 0x6c);
 pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x82, 0x7c);

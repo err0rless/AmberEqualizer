@@ -1,13 +1,14 @@
 //! The bar at the bottom, the sound page and the settings page.
 
 use eframe::egui::{
-    Align, ColorImage, FocusDirection, Id, Label, Layout, Order, Rect, RectAlign, RichText,
-    UiBuilder, emath::TSTransform, pos2, vec2,
+    Align, ColorImage, FocusDirection, Id, Label, Layout, Order, Rect, RectAlign, RichText, Sense,
+    Stroke, UiBuilder, emath::TSTransform, pos2, vec2,
 };
 use eq_core::tr;
 
 use super::toast::{Toast, ToastUndo};
 use super::*;
+use crate::model::NEUTRAL;
 use crate::ui::chrome::{self, End, GAP};
 use crate::ui::glass::{self, Look};
 use crate::ui::menus::{item, menu, separator};
@@ -242,6 +243,24 @@ impl App {
                 ui.label(RichText::new(note).font(theme::semibold(13.0)));
                 description = tr("원래 소리가 들립니다", "You hear the original sound").into();
             }
+            let headphones = self.output();
+            let headphones = headphones.and_then(|d| self.model.session.outputs.headphones(d));
+            if let Some(headphones) = headphones.filter(|h| h.enabled && self.model.session.enabled)
+            {
+                // It explains the second curve.
+                let (line, _) = ui.allocate_exact_size(vec2(16.0, 17.0), Sense::hover());
+                let stroke = Stroke::new(1.8, theme::HEARD);
+                ui.painter().hline(line.x_range(), line.center().y, stroke);
+                let note = tr("헤드폰 보정 포함", "With headphone correction");
+                ui.label(RichText::new(note).font(theme::semibold(13.0)));
+                if self.model.session.preset_id.as_deref() == Some(NEUTRAL) && !modified {
+                    let name = &headphones.name;
+                    description = tr!(
+                        "{name}에 맞춘 소리입니다",
+                        "The sound is evened out for {name}"
+                    );
+                }
+            }
             let description = RichText::new(description).color(theme::MUTED).size(13.0);
             ui.add(Label::new(description).truncate());
         });
@@ -386,12 +405,14 @@ impl App {
             pos2(list.right(), title.bottom() + banner),
             pos2(window.right(), panels.top()),
         );
+        let correction = self.correction().to_vec();
         self.graph.show(
             ui,
             (window, canvas),
             &mut self.model,
             self.analyzer.as_ref(),
             self.follower.as_ref(),
+            &correction,
             self.comparing,
         );
         glass::capture(ui.painter());
@@ -406,7 +427,6 @@ impl App {
         let (band, loudness) = panels.split_left_right_at_x(panels.right() - width - GAP);
         let loudness = loudness.with_min_x(loudness.left() + GAP);
         bands::editor(ui, band, &mut self.model, self.follower.as_ref());
-        let correction = self.correction().to_vec();
         bands::loudness(ui, loudness, &mut self.model, &correction, &self.meter);
     }
 

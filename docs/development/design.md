@@ -90,7 +90,8 @@ Everything is a spring. If the target changes on the way, it keeps its speed, so
 
 - Give every control a name for screen readers. Tests find it by this name too. The switch of a row is named 'Use: <title>', in Korean '<title> 사용'.
 - New controls call `focus_ring`. It shows the keyboard focus and scrolls to what the bottom bar covers. The text fields of egui don't show it themselves, so call it for them too.
-- The numbers in the graph don't overlap the curve. The scale steps aside (`aside`), and frequencies that would overlap are left out. On the color of the curve they get a little brighter (`shade`).
+- Orange is the curve of the preset. The light one (`HEARD`) is what is heard if the correction for the headphones comes on top.
+- The numbers in the graph don't overlap the curves. The scale steps aside (`aside`), and frequencies that would overlap are left out. On the color of the curve they get a little brighter (`shade`).
 - What floats first claims its area with `Sense::click_and_drag`. Otherwise clicks pass through to what is behind.
 - Draw scrolling lists with `endless`. The rows on the side where there is more fade out. When the pointer enters, the scroll bar shows this instead, so all rows that aren't cut off become clear.
 - After a click on a preset, the list doesn't scroll until the pointer leaves it. Otherwise the next click at the same place would choose another preset.

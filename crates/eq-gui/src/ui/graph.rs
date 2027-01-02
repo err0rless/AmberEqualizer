@@ -161,6 +161,7 @@ fn unstick(way: f32) -> f32 {
 impl Graph {
     /// What can be clicked lies in `canvas`, but the sound and the curve go on up to the
     /// edges of the window.
+    #[expect(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -168,6 +169,7 @@ impl Graph {
         model: &mut Model,
         spectrum: Option<&Analyzer>,
         live: Option<&Follower>,
+        correction: &[Band],
         is_original: bool,
     ) {
         let plot = Rect::from_min_max(
@@ -219,6 +221,12 @@ impl Graph {
         if moves {
             ui.ctx().request_repaint();
         }
+        let is_corrected = state.enabled && !correction.is_empty();
+        if is_corrected {
+            // The last one stays while it goes.
+            let bands = correction.iter().copied();
+            self.look.correction.update(scale, places.window, bands);
+        }
         let painting = Painting {
             ui,
             places,
@@ -230,12 +238,19 @@ impl Graph {
             held,
             lit: motion::on(ui.ctx(), id.with("lit"), state.enabled, Spring::SMOOTH),
             heard: motion::on(ui.ctx(), id.with("heard"), !is_original, Spring::QUICK),
+            corrected: motion::on(
+                ui.ctx(),
+                id.with("corrected"),
+                is_corrected && !is_original,
+                Spring::SMOOTH,
+            ),
         };
         painting.grid();
         if let Some(spectrum) = spectrum {
             painting.spectrum(spectrum);
         }
         painting.lines(live);
+        painting.corrected_curve();
         painting.curve();
         painting.knobs(id);
         painting.decibels(id);
@@ -471,6 +486,8 @@ struct Looks {
     now: Curve,
     /// As far as dynamic bands can take it.
     full: Curve,
+    /// What the headphones need, which comes on top.
+    correction: Curve,
     /// Of the last frame.
     profile: Profile,
     state: State,
@@ -633,6 +650,8 @@ struct Painting<'a> {
     lit: f32,
     /// And it plays with these settings.
     heard: f32,
+    /// And with the correction for the headphones.
+    corrected: f32,
 }
 
 impl Painting<'_> {
@@ -662,7 +681,7 @@ impl Painting<'_> {
     fn decibels(&self, id: egui::Id) {
         let painter = self.painter();
         let right = self.scale.rect.left() - 16.0;
-        let curve = self.curve_between(right - 20.0, right);
+        let curve = self.curves_between(right - 20.0, right);
         for db in GRID {
             let line = self.scale.y(db);
             let id = id.with(("number", db as i32));
@@ -688,6 +707,26 @@ impl Painting<'_> {
             self.scale.y(if is_flat { 0.0 } else { *db })
         });
         heights.fold(Rangef::NOTHING, |range, y| {
+            Rangef::new(range.min.min(y), range.max.max(y))
+        })
+    }
+
+    /// Together with the one that is heard.
+    fn curves_between(&self, left: f32, right: f32) -> Rangef {
+        let own = self.curve_between(left, right);
+        if self.corrected < 0.5 {
+            return own;
+        }
+        let [from, to] = [left, right].map(|x| Curve::index(self.places.window, x));
+        let places = self
+            .looks
+            .full
+            .values
+            .iter()
+            .zip(&self.looks.correction.values);
+        let places = places.skip(from).take(to + 1 - from);
+        places.fold(own, |range, (db, more)| {
+            let y = self.scale.y(db + more);
             Rangef::new(range.min.min(y), range.max.max(y))
         })
     }
@@ -765,6 +804,26 @@ impl Painting<'_> {
                 painter.rect_filled(bar(zero, node.y), round, color);
             }
         }
+    }
+
+    /// What is heard: the curve of the preset with the correction for the headphones. It
+    /// comes out of the other one, which the knobs belong to.
+    fn corrected_curve(&self) {
+        let window = self.places.window;
+        let values = &self.looks.correction.values;
+        let mut points = self.looks.points(&self.looks.now, self.scale, window);
+        if self.corrected < 0.01 || values.len() != points.len() {
+            return;
+        }
+        let pixels = self.scale.y(0.0) - self.scale.y(1.0);
+        for (point, more) in points.iter_mut().zip(values) {
+            point.y -= more * pixels * self.corrected;
+        }
+        let color = theme::HEARD.gamma_multiply(self.corrected.min(1.0));
+        let painter = self
+            .painter()
+            .with_clip_rect(window.with_min_y(self.places.canvas.top()));
+        painter.add(Shape::line(points, Stroke::new(1.8, color)));
     }
 
     /// The curve at the moment. A dashed one shows how far dynamic bands can take it.
@@ -902,7 +961,7 @@ impl Painting<'_> {
             20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0,
         ] {
             let at = pos2(self.scale.x(freq), bottom + FREQUENCIES);
-            let curve = self.curve_between(at.x - 10.0, at.x + 10.0);
+            let curve = self.curves_between(at.x - 10.0, at.x + 10.0);
             let is_crossed = curve.min < at.y + 8.0 && curve.max > at.y - 8.0;
             if !is_crossed && has_room(&mut below, at.x, 40.0) {
                 let (font, color) = (theme::regular(11.0), self.shade(at));
