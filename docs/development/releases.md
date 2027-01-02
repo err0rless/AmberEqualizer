@@ -73,7 +73,7 @@ The exe has no certificate for Windows, so Windows may warn before the first sta
 
    Without `--latest`, GitHub may choose by the number, and `v5` looks higher than `v1.0.6`.
 
-7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Run the test `the_latest_version_can_be_installed` on Windows. Update an installed older version with the button. From v4 to v5 this worked. v5 can't read `v1.0.6`, so the next chance is the release after that. The link in the README, `releases/latest`, now leads to the new release.
+7. **Afterwards:** Download the exe from the release and compare its `sha256sum` with `dist/amber-eq.exe`. Run the test `the_latest_version_can_be_installed` on Windows. Update an installed older version with the button. From v4 to v5 and from v1.0.6 to v1.0.7 this worked. v4 and v5 can't read the new numbers. The link in the README, `releases/latest`, now leads to the new release.
 
 ## Notes of a release
 
